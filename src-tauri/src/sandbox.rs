@@ -290,6 +290,7 @@ fn allowed_read_roots() -> Vec<PathBuf> {
     roots
 }
 
+#[allow(dead_code)]
 pub fn assert_read_sandbox(raw: &str) -> Result<PathBuf, String> {
     assert_read_sandbox_opts(raw, false, false)
 }

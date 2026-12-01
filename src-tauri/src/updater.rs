@@ -3,7 +3,7 @@
 //! Enables seamless Electron -> Rust upgrades and Rust -> Rust updates with SHA-512 verification.
 
 use crate::encoding::base64_encode;
-use crate::game_validation::{assert_allowed_https_url, ALLOWED_DOWNLOAD_DOMAINS};
+use crate::game_validation::{assert_allowed_https_url, is_allowed_domain, ALLOWED_DOWNLOAD_DOMAINS};
 use crate::horizon::is_semver_newer;
 use crate::sandbox::{rename_with_retry, safe_data_dir};
 use futures_util::StreamExt;
@@ -13,13 +13,13 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sha2::{Digest, Sha512};
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
+use tokio::io::AsyncWriteExt;
 
 const REPO_BASE: &str = "https://github.com/WilliamBossard/Gens-Launcher/releases/latest/download";
 const API_LATEST: &str = "https://api.github.com/repos/WilliamBossard/Gens-Launcher/releases/latest";
@@ -219,6 +219,9 @@ impl UpdateManager {
                 "update-available-prompt",
                 json!({ "version": info.version }),
             );
+            if !is_manual && self.auto_download.load(Ordering::SeqCst) {
+                self.download_update(app, http).await;
+            }
             return json!({
                 "success": true,
                 "version": info.version,
@@ -338,32 +341,49 @@ impl UpdateManager {
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status()));
         }
+        // Re-verify final URL host after HTTP redirects (e.g. GitHub -> release-assets.githubusercontent.com)
+        if let Some(final_host) = resp.url().host_str()
+            && (resp.url().scheme() != "https"
+                || !is_allowed_domain(final_host, ALLOWED_DOWNLOAD_DOMAINS))
+        {
+            return Err(format!(
+                "Redirection vers un domaine non autorisé bloquée ({}).",
+                final_host
+            ));
+        }
         let total = resp.content_length().unwrap_or(upd.expected_size);
         if total > MAX_UPDATE_BYTES {
             return Err("Fichier de mise à jour trop volumineux.".into());
         }
 
-        let mut file = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        let mut file = tokio::fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| e.to_string())?;
         let mut hasher = Sha512::new();
         let mut received: u64 = 0;
         let mut last_emit = Instant::now();
         let mut stream = resp.bytes_stream();
 
         while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res.map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                e.to_string()
-            })?;
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(e) => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err(e.to_string());
+                }
+            };
             received = received.saturating_add(chunk.len() as u64);
             if received > MAX_UPDATE_BYTES {
                 drop(file);
-                let _ = fs::remove_file(&tmp_path);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
                 return Err("Taille maximale dépassée.".into());
             }
-            file.write_all(&chunk).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                e.to_string()
-            })?;
+            if let Err(e) = file.write_all(&chunk).await {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(e.to_string());
+            }
             hasher.update(&chunk);
             if last_emit.elapsed() >= Duration::from_millis(120) {
                 last_emit = Instant::now();
@@ -375,15 +395,20 @@ impl UpdateManager {
                 let _ = app.emit("update-progress", pct);
             }
         }
+        file.flush().await.map_err(|e| e.to_string())?;
         drop(file);
 
         let actual_b64 = base64_encode(&hasher.finalize());
         if actual_b64 != upd.expected_sha512_b64.trim() {
-            let _ = fs::remove_file(&tmp_path);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             return Err("Échec de vérification SHA-512 de la mise à jour !".into());
         }
 
-        rename_with_retry(&tmp_path, &dest_path)?;
+        let tmp_owned = tmp_path.clone();
+        let dest_owned = dest_path.clone();
+        tokio::task::spawn_blocking(move || rename_with_retry(&tmp_owned, &dest_owned))
+            .await
+            .map_err(|e| e.to_string())??;
         if let Ok(mut guard) = self.downloaded_path.lock() {
             *guard = Some(dest_path);
         }
@@ -416,7 +441,11 @@ impl UpdateManager {
                         .is_ok();
                     if replaced {
                         let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
-                        let _ = std::process::Command::new(&target).spawn();
+                        // Delay relaunch by 1s so `app.exit(0)` releases the single-instance lock first.
+                        let _ = std::process::Command::new("sh")
+                            .args(["-c", "sleep 1; exec \"$1\"", "_"])
+                            .arg(&target)
+                            .spawn();
                         app.exit(0);
                     }
                 }
@@ -482,8 +511,27 @@ impl UpdateManager {
                     if actual != APT_KEY_SHA256 {
                         return Ok(json!({ "success": false, "error": format!("Empreinte SHA-256 invalide pour public.key ({})", actual) }));
                     }
-                    let tmp = std::env::temp_dir().join(format!("gens-apt-key-{}.asc", std::process::id()));
+                    let tmp_dir = std::env::temp_dir().join(format!(
+                        "gens-apt-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos())
+                            .unwrap_or(0)
+                    ));
+                    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700));
+                    }
+                    let tmp = tmp_dir.join("apt_key.asc");
                     fs::write(&tmp, &key_bytes).map_err(|e| e.to_string())?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+                    }
                     tmp_key_file = Some(tmp);
                     parts.push("gpg --batch --yes --dearmor -o \"$1\" \"$2\"".into());
                 }
@@ -521,13 +569,21 @@ impl UpdateManager {
                 "update-msg",
                 json!({ "key": "msg_apt_installing", "text": "Installation en cours...", "type": "info" }),
             );
-            let out = tokio::process::Command::new("pkexec")
-                .args(&pkexec_args)
-                .output()
-                .await
-                .map_err(|e| e.to_string())?;
+            let out = tokio::time::timeout(
+                Duration::from_secs(180),
+                tokio::process::Command::new("pkexec")
+                    .args(&pkexec_args)
+                    .output(),
+            )
+            .await
+            .map_err(|_| "Timeout (180s) lors de la mise à jour APT.".to_string())?
+            .map_err(|e| e.to_string())?;
             if let Some(tmp) = tmp_key_file {
-                let _ = fs::remove_file(tmp);
+                if let Some(parent) = tmp.parent() {
+                    let _ = fs::remove_dir_all(parent);
+                } else {
+                    let _ = fs::remove_file(tmp);
+                }
             }
             if out.status.success() {
                 self.deb_already_installed.store(true, Ordering::SeqCst);
@@ -549,44 +605,159 @@ impl UpdateManager {
     }
 }
 
-/// Parse an `electron-updater` YAML manifest (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`).
+#[derive(Clone, Debug)]
+struct YmlFileEntry {
+    url: String,
+    sha512: String,
+    size: u64,
+}
+
+fn arch_matches(name_lower: &str, target_arch: &str) -> bool {
+    if name_lower.contains("universal") {
+        return true;
+    }
+    let is_arm = target_arch == "aarch64" || target_arch == "arm64";
+    if is_arm {
+        name_lower.contains("arm64") || name_lower.contains("aarch64")
+    } else {
+        name_lower.contains("x64")
+            || name_lower.contains("x86_64")
+            || name_lower.contains("amd64")
+            || (!name_lower.contains("arm64") && !name_lower.contains("aarch64"))
+    }
+}
+
+/// Parse an `electron-updater` YAML manifest (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`)
+/// and select the best asset for the current OS & CPU architecture.
 pub fn parse_electron_yml(content: &str) -> Option<ElectronYmlInfo> {
+    parse_electron_yml_for_target(content, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Parse an `electron-updater` YAML manifest for an explicit `(target_os, target_arch)`.
+/// Enables multi-artifact manifests (e.g. macOS `.zip` for Squirrel.Mac + `.dmg` for Rust,
+/// or multi-arch `arm64`/`x64`) with deterministic SHA-512 matching.
+pub fn parse_electron_yml_for_target(
+    content: &str,
+    target_os: &str,
+    target_arch: &str,
+) -> Option<ElectronYmlInfo> {
     let mut version = String::new();
-    let mut path = String::new();
-    let mut sha512 = String::new();
-    let mut size: u64 = 0;
+    let mut top_path = String::new();
+    let mut top_sha512 = String::new();
+    let mut top_size: u64 = 0;
+
+    let mut files: Vec<YmlFileEntry> = Vec::new();
+    let mut cur_file: Option<YmlFileEntry> = None;
+
+    let clean_val = |v: &str| v.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
 
     for raw_line in content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let clean_val = |v: &str| v.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
-        if let Some(v) = line.strip_prefix("version:") {
-            version = clean_val(v);
-        } else if let Some(v) = line.strip_prefix("path:") {
-            path = clean_val(v);
-        } else if let Some(v) = line.strip_prefix("- url:") {
-            if path.is_empty() {
-                path = clean_val(v);
+        let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
+
+        if let Some(v) = trimmed.strip_prefix("- url:") {
+            if let Some(prev) = cur_file.take() {
+                files.push(prev);
             }
-        } else if let Some(v) = line.strip_prefix("sha512:") {
-            if sha512.is_empty() || !raw_line.starts_with(' ') {
-                sha512 = clean_val(v);
+            cur_file = Some(YmlFileEntry {
+                url: clean_val(v),
+                sha512: String::new(),
+                size: 0,
+            });
+        } else if is_indented {
+            if let Some(ref mut entry) = cur_file {
+                if let Some(v) = trimmed.strip_prefix("sha512:") {
+                    entry.sha512 = clean_val(v);
+                } else if let Some(v) = trimmed.strip_prefix("size:")
+                    && let Ok(n) = clean_val(v).parse::<u64>()
+                {
+                    entry.size = n;
+                }
             }
-        } else if let Some(v) = line.strip_prefix("size:")
-            && let Ok(n) = clean_val(v).parse::<u64>() {
-                size = n;
+        } else {
+            if let Some(prev) = cur_file.take() {
+                files.push(prev);
             }
+            if let Some(v) = trimmed.strip_prefix("version:") {
+                version = clean_val(v);
+            } else if let Some(v) = trimmed.strip_prefix("path:") {
+                top_path = clean_val(v);
+            } else if let Some(v) = trimmed.strip_prefix("sha512:") {
+                top_sha512 = clean_val(v);
+            } else if let Some(v) = trimmed.strip_prefix("size:")
+                && let Ok(n) = clean_val(v).parse::<u64>()
+            {
+                top_size = n;
+            }
+        }
+    }
+    if let Some(prev) = cur_file.take() {
+        files.push(prev);
     }
 
-    if version.is_empty() || path.is_empty() {
+    if version.is_empty() {
+        return None;
+    }
+
+    // Score entries in `files:` to pick the best native artifact for (target_os, target_arch).
+    let best = files.iter().max_by_key(|f| {
+        let low = f.url.to_lowercase();
+        let mut score: i32 = 0;
+        if !f.sha512.is_empty() {
+            score += 10;
+        }
+        if arch_matches(&low, target_arch) {
+            score += 20;
+        }
+        match target_os {
+            "macos" => {
+                // Rust updater opens .dmg directly; electron-updater uses .zip (path:)
+                if low.ends_with(".dmg") {
+                    score += 40;
+                } else if low.ends_with(".zip") {
+                    score += 15;
+                }
+            }
+            "linux" if low.ends_with(".appimage") => {
+                score += 40;
+            }
+            "windows" if low.ends_with(".exe") => {
+                score += 40;
+            }
+            _ => {}
+        }
+        score
+    });
+
+    if let Some(chosen) = best
+        && !chosen.url.is_empty()
+    {
+        return Some(ElectronYmlInfo {
+            version,
+            path: chosen.url.clone(),
+            sha512: if chosen.sha512.is_empty() {
+                top_sha512
+            } else {
+                chosen.sha512.clone()
+            },
+            size: if chosen.size > 0 {
+                chosen.size
+            } else {
+                top_size
+            },
+        });
+    }
+
+    if top_path.is_empty() {
         return None;
     }
     Some(ElectronYmlInfo {
         version,
-        path,
-        sha512,
-        size,
+        path: top_path,
+        sha512: top_sha512,
+        size: top_size,
     })
 }

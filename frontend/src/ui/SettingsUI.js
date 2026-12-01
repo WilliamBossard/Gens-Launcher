@@ -272,9 +272,9 @@ export function setupSettings() {
         }
     };
     window.addCustomJava = (/** @type {any} */ input, /** @type {any} */ selectId) => {
-        const file = input.files[0];
+        const file = input.files?.[0];
         if (!file) return;
-        const filePath = window.api.getFilePath(file);
+        const filePath = typeof file === "string" ? file : window.api.getFilePath(file);
         input.value = ""; 
         const baseName = window.api.path.basename(filePath).toLowerCase();
         const validNames = ["java", "javaw", "java.exe", "javaw.exe"];

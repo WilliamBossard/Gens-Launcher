@@ -444,7 +444,12 @@ pub fn validate_launch_overrides(opts: &Value) -> Result<(), String> {
                     assert_renderer_path_allowed(&safe, AccessMode::Write)?;
                 }
             }
-            for key in ["minecraftJar", "versionJson", "log4jConfigurationFile"] {
+            for key in [
+                "minecraftJar",
+                "versionJson",
+                "log4jConfigurationFile",
+                "logj4ConfigurationFile",
+            ] {
                 if let Some(s) = obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
                     let safe = assert_write_sandbox(s)?;
                     assert_renderer_path_allowed(&safe, AccessMode::Read)?;

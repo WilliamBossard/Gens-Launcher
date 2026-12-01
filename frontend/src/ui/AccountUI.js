@@ -203,6 +203,12 @@ export function setupAccountUI() {
                 htmlEl.classList.toggle('selected', idx === index);
             });
         }
+        const btnUse = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-use-acc"));
+        const btnDel = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-del-acc"));
+        const btnSkin = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-skin-acc"));
+        if (btnUse) btnUse.disabled = (store.uiSelectedAccRow === null || store.uiSelectedAccRow === store.selectedAccountIdx);
+        if (btnDel) btnDel.disabled = (store.uiSelectedAccRow === null);
+        if (btnSkin) btnSkin.disabled = (store.uiSelectedAccRow === null);
     };
     window.useSelectedRow = async () => {
         if (store.uiSelectedAccRow !== null) {
@@ -397,6 +403,15 @@ export function setupAccountUI() {
                         currentSkinUrl = data.skinUrl;
                     }
                     capeUrl = data.capeUrl;
+                } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in AccountUI.js:", e); }
+            } else if (!customSkin && window.isTrulyOnline) {
+                try {
+                    const rawRes = await window.api.invoke("fetch-mojang-raw-skin", { name: acc.name, uuid: null });
+                    if (seq !== skinModalSeq) return;
+                    if (rawRes && rawRes.success && rawRes.data) {
+                        currentSkinUrl = "data:image/png;base64," + rawRes.data;
+                        saveCustomSkin(acc.name, currentSkinUrl);
+                    }
                 } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in AccountUI.js:", e); }
             }
             if (seq !== skinModalSeq) return;

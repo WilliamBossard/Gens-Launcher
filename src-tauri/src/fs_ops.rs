@@ -1,6 +1,6 @@
 //! Sandboxed filesystem IPC handlers matching src/main/ipc-fs.js contract ({ ok, data, error }).
 
-use crate::encoding::{base64_decode, base64_encode, hex_encode};
+use crate::encoding::{base64_decode, base64_encode, hex_decode, hex_encode};
 use crate::sandbox::{
     assert_read_sandbox_opts, assert_renderer_write_sandbox, copy_dir_no_symlinks,
     rename_with_retry, write_atomic, AccessMode,
@@ -20,6 +20,20 @@ fn err(msg: impl Into<String>, code: Option<&str>) -> Value {
     json!({ "ok": false, "error": { "message": msg.into(), "code": code } })
 }
 
+pub(crate) fn io_err_code(e: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::NotFound => "ENOENT",
+        ErrorKind::PermissionDenied => "EACCES",
+        ErrorKind::AlreadyExists => "EEXIST",
+        ErrorKind::IsADirectory => "EISDIR",
+        ErrorKind::NotADirectory => "ENOTDIR",
+        ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
+        ErrorKind::InvalidInput => "EINVAL",
+        _ => "EIO",
+    }
+}
+
 fn validate_encoding(enc: Option<&str>) -> Result<Option<String>, String> {
     let Some(raw) = enc else { return Ok(None) };
     let low = raw.to_lowercase();
@@ -30,6 +44,29 @@ fn validate_encoding(enc: Option<&str>) -> Result<Option<String>, String> {
         Ok(Some(low))
     } else {
         Err(format!("Encodage non autorisé : {}", raw))
+    }
+}
+
+fn decode_write_payload(data_val: Option<&Value>, enc: Option<&str>) -> Result<Vec<u8>, String> {
+    if let Some(s) = data_val.and_then(|v| v.as_str()) {
+        match enc {
+            Some("base64") => base64_decode(s),
+            Some("hex") => hex_decode(s),
+            Some("latin1") => Ok(s.chars().map(|c| (c as u32 & 0xFF) as u8).collect()),
+            _ => Ok(s.as_bytes().to_vec()),
+        }
+    } else if let Some(b64) = data_val
+        .and_then(|v| v.get("__bytes_b64"))
+        .and_then(|v| v.as_str())
+    {
+        base64_decode(b64)
+    } else if let Some(arr) = data_val.and_then(|v| v.as_array()) {
+        Ok(arr
+            .iter()
+            .filter_map(|x| x.as_u64().map(|n| n as u8))
+            .collect())
+    } else {
+        Ok(Vec::new())
     }
 }
 
@@ -75,7 +112,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                     Some("hex") => ok(json!(hex_encode(&bytes))),
                     _ => ok(json!({ "__bytes_b64": base64_encode(&bytes) })),
                 },
-                Err(e) => err(e.to_string(), Some("ENOENT")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:readTail" => {
@@ -94,7 +131,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                     let _ = f.take(limit).read_to_end(&mut buf);
                     ok(json!(String::from_utf8_lossy(&buf).into_owned()))
                 }
-                Err(e) => err(e.to_string(), Some("ENOENT")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:writeFile" => {
@@ -102,23 +139,13 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                 Ok(p) => p,
                 Err(e) => return err(e, Some("EACCES")),
             };
-            let data_val = a.get(1);
-            let bytes: Vec<u8> = if let Some(s) = data_val.and_then(|v| v.as_str()) {
-                s.as_bytes().to_vec()
-            } else if let Some(b64) = data_val
-                .and_then(|v| v.get("__bytes_b64"))
-                .and_then(|v| v.as_str())
-            {
-                match base64_decode(b64) {
-                    Ok(b) => b,
-                    Err(e) => return err(e, Some("EINVAL")),
-                }
-            } else if let Some(arr) = data_val.and_then(|v| v.as_array()) {
-                arr.iter()
-                    .filter_map(|x| x.as_u64().map(|n| n as u8))
-                    .collect()
-            } else {
-                Vec::new()
+            let enc = match validate_encoding(a.get(2).and_then(|v| v.as_str())) {
+                Ok(e) => e,
+                Err(e) => return err(e, Some("EINVAL")),
+            };
+            let bytes = match decode_write_payload(a.get(1), enc.as_deref()) {
+                Ok(b) => b,
+                Err(e) => return err(e, Some("EINVAL")),
             };
             match write_atomic(&p, &bytes) {
                 Ok(()) => ok(Value::Null),
@@ -130,16 +157,23 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                 Ok(p) => p,
                 Err(e) => return err(e, Some("EACCES")),
             };
+            let enc = match validate_encoding(a.get(2).and_then(|v| v.as_str())) {
+                Ok(e) => e,
+                Err(e) => return err(e, Some("EINVAL")),
+            };
+            let bytes = match decode_write_payload(a.get(1), enc.as_deref()) {
+                Ok(b) => b,
+                Err(e) => return err(e, Some("EINVAL")),
+            };
             if let Some(parent) = p.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let text = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
             match fs::OpenOptions::new().create(true).append(true).open(&p) {
-                Ok(mut f) => match f.write_all(text.as_bytes()) {
+                Ok(mut f) => match f.write_all(&bytes) {
                     Ok(()) => ok(Value::Null),
-                    Err(e) => err(e.to_string(), Some("EIO")),
+                    Err(e) => err(e.to_string(), Some(io_err_code(&e))),
                 },
-                Err(e) => err(e.to_string(), Some("EIO")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:readdir" => {
@@ -155,7 +189,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                         .collect();
                     ok(json!(names))
                 }
-                Err(e) => err(e.to_string(), Some("ENOENT")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:stat" => {
@@ -186,7 +220,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                         "birthtime": btime_ms
                     }))
                 }
-                Err(e) => err(e.to_string(), Some("ENOENT")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:mkdir" => {
@@ -194,9 +228,19 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                 Ok(p) => p,
                 Err(e) => return err(e, Some("EACCES")),
             };
-            match fs::create_dir_all(&p) {
+            let recursive = a
+                .get(1)
+                .and_then(|v| v.get("recursive"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let res = if recursive {
+                fs::create_dir_all(&p)
+            } else {
+                fs::create_dir(&p)
+            };
+            match res {
                 Ok(()) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some("EIO")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:rm" => {
@@ -204,17 +248,33 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                 Ok(p) => p,
                 Err(e) => return err(e, Some("EACCES")),
             };
+            let opts = a.get(1);
+            let recursive = opts
+                .and_then(|v| v.get("recursive"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let force = opts
+                .and_then(|v| v.get("force"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             if !p.exists() {
-                return ok(Value::Null);
+                if force {
+                    return ok(Value::Null);
+                }
+                return err("Fichier ou dossier introuvable", Some("ENOENT"));
             }
             let res = if p.is_dir() {
-                fs::remove_dir_all(&p)
+                if recursive {
+                    fs::remove_dir_all(&p)
+                } else {
+                    fs::remove_dir(&p)
+                }
             } else {
                 fs::remove_file(&p)
             };
             match res {
                 Ok(()) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some("EIO")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:unlink" => {
@@ -224,7 +284,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
             };
             match fs::remove_file(&p) {
                 Ok(()) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some("ENOENT")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:rename" => {
@@ -257,7 +317,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
             }
             match fs::copy(&src, &dst) {
                 Ok(_) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some("EIO")),
+                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
             }
         }
         "fs:cp" => {
@@ -308,7 +368,7 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                     .unwrap_or(0o644) as u32;
                 match fs::set_permissions(&p, fs::Permissions::from_mode(mode & 0o777)) {
                     Ok(()) => ok(Value::Null),
-                    Err(e) => err(e.to_string(), Some("EIO")),
+                    Err(e) => err(e.to_string(), Some(io_err_code(&e))),
                 }
             }
             #[cfg(not(unix))]

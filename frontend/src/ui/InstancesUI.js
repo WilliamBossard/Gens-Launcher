@@ -70,7 +70,7 @@ async function fetchLoaderVersions(loader, mcVer) {
         }
         if (loader === "neoforge") {
             const parts = mcVer.split(".");
-            let prefix;
+            let prefix = "";
             if (parts[0] === "1") {
                 const p1 = parts[1] || "0";
                 const p2 = parts[2] || "0";
@@ -902,12 +902,36 @@ async function fetchLoaderVersions(loader, mcVer) {
             }
         }
     };
-    window.previewInstanceIcon = (/** @type {any} */ input) => {
-        const file = input.files[0];
+    window.previewInstanceIcon = async (/** @type {any} */ input) => {
+        const file = input.files?.[0];
         if (file) {
-            const filePath = window.api.getFilePath(file);
+            const filePath = typeof file === "string" ? file : window.api.getFilePath(file);
             store.pendingIconPath = filePath;
-            $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+            if (typeof file !== "string" && typeof FileReader !== "undefined") {
+                try {
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        if (typeof reader.result === "string") {
+                            $("edit-icon-preview").src = reader.result;
+                        }
+                    };
+                    reader.readAsDataURL(file);
+                } catch (_) {
+                    $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+                }
+            } else {
+                try {
+                    const previewRes = await window.api.copyImageToSandbox(filePath, "preview_icon", "temp");
+                    if (previewRes && previewRes.success && previewRes.destPath) {
+                        store.pendingIconPath = previewRes.destPath;
+                        $("edit-icon-preview").src = window.pathToFileUrl(previewRes.destPath.replace(/\\/g, "/")) + "?t=" + Date.now();
+                    } else {
+                        $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+                    }
+                } catch (_) {
+                    $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+                }
+            }
         }
         input.value = "";
     };
@@ -939,9 +963,7 @@ async function fetchLoaderVersions(loader, mcVer) {
         defaultGalleryIcons.forEach(icon => {
             const img = document.createElement("img");
             img.src = icon;
-            img.style.cssText = "width:64px;height:64px;cursor:pointer;border:2px solid transparent;border-radius:4px;";
-            img.addEventListener("mouseover", () => img.style.borderColor = "var(--accent)");
-            img.addEventListener("mouseout",  () => img.style.borderColor = "transparent");
+            img.className = "icon-gallery-thumb";
             img.addEventListener("click",     () => window.selectGalleryIcon(icon));
             grid.appendChild(img);
         });

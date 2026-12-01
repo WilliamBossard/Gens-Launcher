@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod archive;
+mod commands;
 mod crypto;
 mod discord;
 mod encoding;
@@ -13,6 +14,8 @@ mod network;
 mod ping;
 mod sandbox;
 mod system;
+#[cfg(test)]
+mod tests_suite;
 mod updater;
 
 use reqwest::Client;
@@ -21,13 +24,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-struct AppState {
-    http: Client,
-    discord: discord::DiscordRpc,
-    game: Arc<game::GameManager>,
-    updater: Arc<updater::UpdateManager>,
-    cancel_ms_auth: Arc<AtomicBool>,
-    offline_mode: Arc<AtomicBool>,
+pub(crate) struct AppState {
+    pub(crate) http: Client,
+    pub(crate) discord: Arc<discord::DiscordRpc>,
+    pub(crate) game: Arc<game::GameManager>,
+    pub(crate) updater: Arc<updater::UpdateManager>,
+    pub(crate) cancel_ms_auth: Arc<AtomicBool>,
+    pub(crate) offline_mode: Arc<AtomicBool>,
+    pub(crate) renderer_shown: Arc<AtomicBool>,
+    pub(crate) pending_auto_launch: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 fn percent_decode(input: &str) -> String {
@@ -64,399 +69,6 @@ fn parse_auto_launch_arg(argv: &[String]) -> Option<String> {
 }
 
 #[tauri::command]
-async fn ipc_invoke(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    channel: String,
-    args: Value,
-) -> Result<Value, String> {
-    if channel.starts_with("fs:") {
-        let ch = channel.clone();
-        return tokio::task::spawn_blocking(move || fs_ops::handle_fs(&ch, &args))
-            .await
-            .map_err(|e| e.to_string());
-    }
-
-    let first = args
-        .as_array()
-        .and_then(|a| a.first())
-        .cloned()
-        .unwrap_or(Value::Null);
-
-    match channel.as_str() {
-        "ping-server" => {
-            let ip = first.as_str().unwrap_or("");
-            match ping::ping_server(ip).await {
-                Ok(v) => Ok(v),
-                Err(e) => Ok(json!({ "success": true, "data": { "online": false, "error": e } })),
-            }
-        }
-        "encrypt-string" => {
-            let txt = first.as_str().unwrap_or("").to_string();
-            tokio::task::spawn_blocking(move || crypto::encrypt_string(&txt).map(|s| json!(s)))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "decrypt-string" => {
-            let txt = first.as_str().unwrap_or("").to_string();
-            tokio::task::spawn_blocking(move || match crypto::decrypt_string(&txt) {
-                Ok(plain) => Ok(json!(plain)),
-                Err(_) => Ok(Value::Null),
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        "hash-file" => {
-            let path = first
-                .get("filePath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let algo = first
-                .get("algo")
-                .and_then(|v| v.as_str())
-                .unwrap_or("sha256")
-                .to_string();
-            tokio::task::spawn_blocking(move || {
-                let safe = sandbox::assert_read_sandbox_opts(&path, true, false)?;
-                match crypto::hash_file(&safe, &algo) {
-                    Ok(h) => Ok(json!({ "success": true, "hash": h })),
-                    Err(e) => Ok(json!({ "success": false, "error": e })),
-                }
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        "hash-buffer" => {
-            const MAX_HASH_BUFFER_BYTES: usize = 32 * 1024 * 1024;
-            let algo = first
-                .get("algo")
-                .and_then(|v| v.as_str())
-                .unwrap_or("sha256");
-            let bytes: Vec<u8> = if let Some(b64) = first.get("bufferB64").and_then(|v| v.as_str()) {
-                if b64.len() > (MAX_HASH_BUFFER_BYTES / 3 + 2) * 4 {
-                    return Ok(json!({ "success": false, "error": "Buffer trop volumineux (> 32 Mo). Utilisez hash-file." }));
-                }
-                encoding::base64_decode(b64)?
-            } else if let Some(arr) = first.get("buffer").and_then(|v| v.as_array()) {
-                if arr.len() > MAX_HASH_BUFFER_BYTES {
-                    return Ok(json!({ "success": false, "error": "Buffer trop volumineux (> 32 Mo). Utilisez hash-file." }));
-                }
-                arr.iter()
-                    .filter_map(|x| x.as_u64().map(|n| n as u8))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if bytes.len() > MAX_HASH_BUFFER_BYTES {
-                return Ok(json!({ "success": false, "error": "Buffer trop volumineux (> 32 Mo). Utilisez hash-file." }));
-            }
-            match crypto::hash_bytes(&bytes, algo) {
-                Ok(h) => Ok(json!({ "success": true, "hash": h })),
-                Err(e) => Ok(json!({ "success": false, "error": e })),
-            }
-        }
-        "nbt:parse" => {
-            const MAX_NBT_INPUT_BYTES: usize = 5 * 1024 * 1024;
-            let bytes: Vec<u8> = if let Some(b64) = first.as_str() {
-                if b64.len() > (MAX_NBT_INPUT_BYTES / 3 + 2) * 4 {
-                    return Ok(json!({ "success": false, "error": "Fichier NBT trop volumineux (> 5 Mo)." }));
-                }
-                encoding::base64_decode(b64)?
-            } else if let Some(arr) = first.as_array() {
-                if arr.len() > MAX_NBT_INPUT_BYTES {
-                    return Ok(json!({ "success": false, "error": "Fichier NBT trop volumineux (> 5 Mo)." }));
-                }
-                arr.iter()
-                    .filter_map(|x| x.as_u64().map(|n| n as u8))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if bytes.len() > MAX_NBT_INPUT_BYTES {
-                return Ok(json!({ "success": false, "error": "Fichier NBT trop volumineux (> 5 Mo)." }));
-            }
-            match nbt::parse_nbt(&bytes) {
-                Ok(data) => Ok(json!({ "success": true, "data": data })),
-                Err(e) => Ok(json!({ "success": false, "error": e })),
-            }
-        }
-        "reconnect-discord" => match state.discord.connect() {
-            Ok(()) => Ok(json!({ "success": true })),
-            Err(e) => Ok(json!({ "success": false, "error": e })),
-        },
-        "download-file-stream" => network::download_file_stream(&app, &state.http, &first).await,
-        "search-modrinth" => {
-            let url = first.as_str().unwrap_or("");
-            network::search_modrinth(&state.http, url).await
-        }
-        "fetch-curseforge" => network::fetch_curseforge(&state.http, &first).await,
-        "fetch-mojang-raw-skin" => network::fetch_mojang_raw_skin(&state.http, &first).await,
-        "fetch-mojang-profile" => network::fetch_mojang_profile(&state.http, &first).await,
-        "upload-mojang-skin" => network::upload_mojang_skin(&state.http, &first).await,
-        "login-microsoft" => {
-            network::login_microsoft(&app, &state.http, &state.cancel_ms_auth).await
-        }
-        "refresh-microsoft" => {
-            network::refresh_microsoft(&state.http, first.as_str().unwrap_or("")).await
-        }
-        "delete-msa-cache" => Ok(network::delete_msa_cache(first.as_str().unwrap_or(""))),
-        "check-internet" => {
-            if state.offline_mode.load(Ordering::SeqCst) {
-                Ok(json!(false))
-            } else {
-                Ok(network::check_internet(&state.http).await)
-            }
-        }
-        "check-for-updates" => Ok(state.updater.check_for_updates(&app, &state.http, true).await),
-        "extract-tar" => {
-            let ap = first
-                .get("archivePath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let dd = first
-                .get("destDir")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            tokio::task::spawn_blocking(move || archive::extract_tar(&ap, &dd))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "java:install-adoptium" => game::install_adoptium_java(&app, &state.http, &first).await,
-        "java:delete" => Ok(game::delete_java(&first)),
-        "install-horizon" => horizon::install_horizon(&app, &state.http).await,
-        "system:export-diagnostic" => {
-            let app_c = app.clone();
-            let opts = first.clone();
-            tokio::task::spawn_blocking(move || system::export_diagnostic(&app_c, &opts))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "extract-zip" => {
-            let zip_path = first
-                .get("zipPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let dest_dir = first
-                .get("destDir")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let app_c = app.clone();
-            tokio::task::spawn_blocking(move || {
-                archive::extract_zip_with_progress(Some(&app_c), &zip_path, &dest_dir)
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        "read-zip-text" => {
-            let zip_path = first
-                .get("zipPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let names: Vec<String> = first
-                .get("entryNames")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            tokio::task::spawn_blocking(move || archive::read_zip_text(&zip_path, &names))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "read-zip-text-batch" => {
-            let items = first
-                .get("items")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let names: Vec<String> = first
-                .get("entryNames")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            tokio::task::spawn_blocking(move || archive::read_zip_text_batch(&items, &names))
-                .await
-                .map_err(|e| e.to_string())
-        }
-        "compress-folder" => {
-            let src = first
-                .get("src")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let dest = first
-                .get("dest")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let excl: Vec<String> = first
-                .get("exclude")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let app_c = app.clone();
-            tokio::task::spawn_blocking(move || {
-                archive::compress_folder(Some(&app_c), &src, &dest, &excl)
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        "check-java" => {
-            let jp = first.as_str().unwrap_or("").to_string();
-            tokio::task::spawn_blocking(move || game::check_java(&jp))
-                .await
-                .map_err(|e| e.to_string())
-        }
-        "scan-java-versions" => {
-            let opts = first.clone();
-            tokio::task::spawn_blocking(move || game::scan_java_versions_with_opts(&opts))
-                .await
-                .map_err(|e| e.to_string())
-        }
-        "run-forge-installer" => {
-            let jp = first
-                .get("javaPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("java");
-            let ip = first
-                .get("installerPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let rp = first.get("rootPath").and_then(|v| v.as_str()).unwrap_or("");
-            game::run_forge_installer(jp, ip, rp).await
-        }
-        "get-still-running" => Ok(json!(state.game.still_running())),
-        "force-stop-game" => Ok(state.game.force_stop(first.as_str().unwrap_or(""))),
-        "get-horizon-settings" => Ok(horizon::get_horizon_settings()),
-        "save-horizon-settings" => horizon::save_horizon_settings(&first),
-        "check-horizon-status" => {
-            let offline = state.offline_mode.load(Ordering::SeqCst);
-            Ok(horizon::check_horizon_status_online(&state.http, offline).await)
-        }
-        "call-horizon" => {
-            let args_vec: Vec<String> = if let Some(arr) = first.as_array() {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect()
-            } else if let Some(s) = first.as_str() {
-                vec![s.to_string()]
-            } else {
-                vec!["--status".into()]
-            };
-            horizon::run_horizon_args(&app, &state.http, &args_vec, None, false).await
-        }
-        "horizon:set-e2e-key" => {
-            let key = first
-                .get("passphrase")
-                .or_else(|| first.get("key"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            horizon::run_horizon_args(&app, &state.http, &["--set-e2e-key".into()], Some(key), true)
-                .await
-        }
-        "horizon:get-e2e-key" => {
-            horizon::run_horizon_args(&app, &state.http, &["--get-e2e-key".into()], None, true)
-                .await
-        }
-        "horizon:disconnect" => {
-            horizon::run_horizon_args(&app, &state.http, &["--logout".into()], None, true).await
-        }
-        "system:get-mem-info" => {
-            let (total, free) = system::get_mem_info();
-            Ok(json!({ "totalmem": total, "freemem": free }))
-        }
-        "system:open-external" => {
-            let app_c = app.clone();
-            let url = first.as_str().unwrap_or("").to_string();
-            tokio::task::spawn_blocking(move || system::open_external(&app_c, &url))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "system:open-path" => system::open_path(&app, first.as_str().unwrap_or("")),
-        "system:show-item-in-folder" => {
-            system::show_item_in_folder(&app, first.as_str().unwrap_or(""))
-        }
-        "system:clipboard-write-text" => {
-            Ok(system::write_clipboard(&app, first.as_str().unwrap_or("")))
-        }
-        "get-folder-size" => {
-            let p = first.as_str().unwrap_or("").to_string();
-            tokio::task::spawn_blocking(move || system::get_folder_size_cmd(&p))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "duplicate-instance-folder" => {
-            let src = first
-                .get("srcPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let dst = first
-                .get("destPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            tokio::task::spawn_blocking(move || system::duplicate_instance_folder(&src, &dst))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        "copy-image-to-sandbox" | "copy-file-to-sandbox" => {
-            let is_image = channel == "copy-image-to-sandbox";
-            let dest_name = first
-                .get("destName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("file");
-            let sub_dir = first
-                .get("subDir")
-                .and_then(|v| v.as_str())
-                .unwrap_or("imports");
-            if let Some(b64) = first.get("bytesB64").and_then(|v| v.as_str()) {
-                network::save_uploaded_bytes(b64, dest_name, sub_dir, is_image)
-            } else {
-                let src = first.get("srcPath").and_then(|v| v.as_str()).unwrap_or("");
-                network::save_temp_copy(src, dest_name, sub_dir, is_image)
-            }
-        }
-        "check-shortcut-exists" => {
-            let sn = first.get("safeName").and_then(|v| v.as_str()).unwrap_or("");
-            Ok(system::check_shortcut_exists(sn))
-        }
-        "create-desktop-shortcut" => {
-            let name = first
-                .get("instanceName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            Ok(system::create_desktop_shortcut(name))
-        }
-        "delete-desktop-shortcut" => {
-            let name = first
-                .get("instanceName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            Ok(system::delete_desktop_shortcut(name))
-        }
-        "do-deb-update" => state.updater.do_deb_update(&app, &state.http).await,
-        _ => Ok(json!({ "success": false, "error": format!("Canal non implémenté: {}", channel) })),
-    }
-}
-
-#[tauri::command]
 async fn ipc_send(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -465,15 +77,10 @@ async fn ipc_send(
 ) -> Result<(), String> {
     match channel.as_str() {
         "update-discord" => {
-            let details = data
-                .get("details")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Dans les menus");
-            let st = data
-                .get("state")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Gens Launcher");
-            let _ = state.discord.set_activity(details, st);
+            let discord = Arc::clone(&state.discord);
+            tokio::task::spawn_blocking(move || {
+                let _ = discord.update_activity(&data);
+            });
         }
         "cancel-login-microsoft" => {
             state.cancel_ms_auth.store(true, Ordering::SeqCst);
@@ -488,6 +95,11 @@ async fn ipc_send(
         }
         "hide-window" => {
             if let Some(w) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = w.set_skip_taskbar(true);
+                    let _ = w.minimize();
+                }
                 let _ = w.hide();
             }
         }
@@ -496,8 +108,28 @@ async fn ipc_send(
                 let _ = w.minimize();
             }
         }
-        "show-window" | "restore-main-window" | "overlay-ready" => {
+        "show-window" | "overlay-ready" => {
+            state.renderer_shown.store(true, Ordering::SeqCst);
             if let Some(w) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                let _ = w.set_skip_taskbar(false);
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+        "restore-main-window" => {
+            state.renderer_shown.store(true, Ordering::SeqCst);
+            if let Some(w) = app.get_webview_window("main") {
+                use tauri::{LogicalSize, Size};
+                #[cfg(target_os = "linux")]
+                let _ = w.set_skip_taskbar(false);
+                let _ = w.set_decorations(true);
+                let _ = w.set_resizable(true);
+                let _ = w.set_maximizable(true);
+                let _ = w.set_min_size(Some(Size::Logical(LogicalSize::new(1000.0, 600.0))));
+                let _ = w.set_size(Size::Logical(LogicalSize::new(1200.0, 800.0)));
+                let _ = w.center();
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
@@ -534,7 +166,11 @@ async fn ipc_send(
                         progress: None,
                     }
                 } else {
-                    let norm = if pct <= 1.0 { (pct * 100.0).round() as u64 } else { pct.round() as u64 };
+                    let norm = if pct > 0.0 && pct < 1.0 {
+                        (pct * 100.0).round() as u64
+                    } else {
+                        pct.round() as u64
+                    };
                     ProgressBarState {
                         status: Some(ProgressBarStatus::Normal),
                         progress: Some(norm.min(100)),
@@ -569,6 +205,9 @@ fn build_boot_script(is_auto_launch: bool) -> String {
         .unwrap_or_else(|_| "localhost".into());
     let temp = std::env::temp_dir().to_string_lossy().to_string();
     let (totalmem, freemem) = system::get_mem_info();
+    let cpu_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     let platform = if cfg!(target_os = "windows") {
         "win32"
     } else if cfg!(target_os = "macos") {
@@ -593,26 +232,50 @@ fn build_boot_script(is_auto_launch: bool) -> String {
         "tempdir": temp,
         "totalmem": totalmem,
         "freemem": freemem,
+        "cpuCount": cpu_count,
         "isAutoLaunch": is_auto_launch,
         "isAppImage": std::env::var("APPIMAGE").is_ok()
     });
     format!("window.__GENS_BOOT__ = {};", boot)
 }
 
+fn read_saved_settings() -> Value {
+    std::fs::read_to_string(sandbox::safe_data_dir().join("settings.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn load_tray_labels() -> (String, String) {
+    let lang = read_saved_settings()
+        .get("language")
+        .and_then(|l| l.as_str())
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| "fr".into());
+    let locale_json = if lang.starts_with("en") {
+        include_str!("../../frontend/src/locales/en.json")
+    } else {
+        include_str!("../../frontend/src/locales/fr.json")
+    };
+    let parsed = serde_json::from_str::<Value>(locale_json).unwrap_or(Value::Null);
+    let show_lbl = parsed
+        .get("ctx_tray_show")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Afficher Gens Launcher")
+        .to_string();
+    let quit_lbl = parsed
+        .get("ctx_tray_quit")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Quitter")
+        .to_string();
+    (show_lbl, quit_lbl)
+}
+
 fn setup_system_tray(app: &tauri::App) {
     use tauri::menu::{MenuBuilder, MenuItemBuilder};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    // Localized tray labels based on saved settings.json language
-    let is_en = std::fs::read_to_string(sandbox::safe_data_dir().join("settings.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("language").and_then(|l| l.as_str()).map(|s| s.to_lowercase()))
-        .map(|l| l.starts_with("en"))
-        .unwrap_or(false);
-
-    let show_lbl = if is_en { "Show Gens Launcher" } else { "Afficher Gens Launcher" };
-    let quit_lbl = if is_en { "Quit" } else { "Quitter" };
+    let (show_lbl, quit_lbl) = load_tray_labels();
 
     let Ok(show_item) = MenuItemBuilder::with_id("tray_show", show_lbl).build(app) else {
         return;
@@ -635,6 +298,8 @@ fn setup_system_tray(app: &tauri::App) {
         .on_menu_event(|app_handle, event| match event.id().as_ref() {
             "tray_show" => {
                 if let Some(w) = app_handle.get_webview_window("main") {
+                    #[cfg(target_os = "linux")]
+                    let _ = w.set_skip_taskbar(false);
                     let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.set_focus();
@@ -652,6 +317,8 @@ fn setup_system_tray(app: &tauri::App) {
                 ..
             } = event
                 && let Some(w) = tray.app_handle().get_webview_window("main") {
+                    #[cfg(target_os = "linux")]
+                    let _ = w.set_skip_taskbar(false);
                     let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.set_focus();
@@ -669,63 +336,204 @@ fn setup_system_tray(app: &tauri::App) {
 fn main() {
     system::init_main_log();
     system::main_log("Gens Launcher (Rust + Tauri v2) démarré.");
+    horizon::migrate_legacy_bin();
+
+    let saved_settings = read_saved_settings();
+    let initial_offline = saved_settings
+        .get("offlineMode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disable_rpc = saved_settings
+        .get("disableRPC")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
     let cli_args: Vec<String> = std::env::args().collect();
     let initial_auto_launch = parse_auto_launch_arg(&cli_args);
-    let boot_script = build_boot_script(initial_auto_launch.is_some());
+    let is_initial_auto = initial_auto_launch.is_some();
+    let boot_script = build_boot_script(is_initial_auto);
+    let renderer_shown = Arc::new(AtomicBool::new(false));
+    let pending_auto_launch = Arc::new(std::sync::Mutex::new(initial_auto_launch));
     let state = AppState {
         http: network::build_http_client(),
-        discord: discord::DiscordRpc::new(),
+        discord: Arc::new(discord::DiscordRpc::new()),
         game: Arc::new(game::GameManager::new()),
         updater: Arc::new(updater::UpdateManager::new()),
         cancel_ms_auth: Arc::new(AtomicBool::new(false)),
-        offline_mode: Arc::new(AtomicBool::new(false)),
+        offline_mode: Arc::new(AtomicBool::new(initial_offline)),
+        renderer_shown: Arc::clone(&renderer_shown),
+        pending_auto_launch: Arc::clone(&pending_auto_launch),
     };
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
+            if let Some(inst) = parse_auto_launch_arg(&argv) {
+                let _ = app.emit("trigger-auto-launch", inst);
+                // Safety fallback: show window after 2.5s if overlay-ready didn't already show it
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                    if let Some(w) = handle.get_webview_window("main") {
+                        let _ = w.unminimize();
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                });
+            } else if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
-            if let Some(inst) = parse_auto_launch_arg(&argv) {
-                let _ = app.emit("trigger-auto-launch", inst);
-            }
         }))
         .manage(state)
-        .invoke_handler(tauri::generate_handler![ipc_invoke, ipc_send])
+        .invoke_handler(tauri::generate_handler![
+            ipc_send,
+            commands::cmd_fs_op,
+            commands::cmd_ping_server,
+            commands::cmd_hash_file,
+            commands::cmd_hash_buffer,
+            commands::cmd_nbt_parse,
+            commands::cmd_reconnect_discord,
+            commands::cmd_download_file_stream,
+            commands::cmd_search_modrinth,
+            commands::cmd_fetch_curseforge,
+            commands::cmd_fetch_mojang_raw_skin,
+            commands::cmd_fetch_mojang_profile,
+            commands::cmd_upload_mojang_skin,
+            commands::cmd_login_microsoft,
+            commands::cmd_refresh_microsoft,
+            commands::cmd_delete_msa_cache,
+            commands::cmd_check_internet,
+            commands::cmd_check_for_updates,
+            commands::cmd_install_adoptium_java,
+            commands::cmd_delete_java,
+            commands::cmd_install_horizon,
+            commands::cmd_export_diagnostic,
+            commands::cmd_extract_zip,
+            commands::cmd_extract_tar,
+            commands::cmd_compress_folder,
+            commands::cmd_read_zip_text,
+            commands::cmd_read_zip_text_batch,
+            commands::cmd_check_java,
+            commands::cmd_scan_java_versions,
+            commands::cmd_run_forge_installer,
+            commands::cmd_get_still_running,
+            commands::cmd_force_stop_game,
+            commands::cmd_get_horizon_settings,
+            commands::cmd_save_horizon_settings,
+            commands::cmd_check_horizon_status,
+            commands::cmd_call_horizon,
+            commands::cmd_horizon_set_e2e_key,
+            commands::cmd_horizon_get_e2e_key,
+            commands::cmd_horizon_disconnect,
+            commands::cmd_get_mem_info,
+            commands::cmd_open_external,
+            commands::cmd_open_path,
+            commands::cmd_show_item_in_folder,
+            commands::cmd_write_clipboard,
+            commands::cmd_get_folder_size,
+            commands::cmd_duplicate_instance_folder,
+            commands::cmd_copy_image_to_sandbox,
+            commands::cmd_copy_file_to_sandbox,
+            commands::cmd_check_shortcut_exists,
+            commands::cmd_create_desktop_shortcut,
+            commands::cmd_delete_desktop_shortcut,
+            commands::cmd_open_file_dialog,
+            commands::cmd_consume_pending_auto_launch,
+            commands::cmd_do_deb_update,
+            commands::cmd_read_secure_json,
+            commands::cmd_write_secure_json,
+            commands::cmd_auto_backup_instance,
+            commands::cmd_collect_crash_logs,
+        ])
         .setup(move |app| {
             setup_system_tray(app);
-            let is_auto = initial_auto_launch.is_some();
-            let win = tauri::WebviewWindowBuilder::new(
+            let is_auto = is_initial_auto;
+            let _win = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("Gens Launcher")
-            .inner_size(if is_auto { 420.0 } else { 1200.0 }, if is_auto { 360.0 } else { 740.0 })
-            .min_inner_size(if is_auto { 420.0 } else { 960.0 }, if is_auto { 360.0 } else { 620.0 })
+            .inner_size(if is_auto { 420.0 } else { 1200.0 }, if is_auto { 360.0 } else { 800.0 })
+            .min_inner_size(if is_auto { 420.0 } else { 1000.0 }, if is_auto { 360.0 } else { 600.0 })
             .resizable(!is_auto)
             .decorations(!is_auto)
+            .visible(false)
             .center()
             .initialization_script(&boot_script)
+            .on_navigation(|url| {
+                let s = url.as_str();
+                s == "about:blank"
+                    || s.starts_with("tauri://")
+                    || s.starts_with("http://tauri.localhost")
+                    || s.starts_with("https://tauri.localhost")
+            })
             .build()?;
 
-            if let Some(inst_name) = initial_auto_launch {
+            // Safety show timer (3s normal, 2.5s auto-launch) if renderer doesn't emit show-window / overlay-ready in time (parité Node main.js:600-629)
+            {
                 let handle = app.handle().clone();
-                let _ = win.show();
+                let shown_flag = Arc::clone(&renderer_shown);
+                let delay_ms = if is_auto { 2500 } else { 3000 };
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-                    let _ = handle.emit("trigger-auto-launch", inst_name);
+                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                    if !shown_flag.swap(true, Ordering::SeqCst)
+                        && let Some(w) = handle.get_webview_window("main")
+                    {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
                 });
             }
+
+            // Auto-connect Discord RPC on startup (matching Node main.js)
+            if disable_rpc || initial_offline {
+                app.state::<AppState>().discord.set_enabled(false);
+            } else {
+                let st = app.state::<AppState>();
+                let discord = Arc::clone(&st.discord);
+                tauri::async_runtime::spawn_blocking(move || {
+                    match discord.connect() {
+                        Ok(()) => system::main_log("Discord RPC connecté."),
+                        Err(_) => system::main_log("Discord RPC: Impossible de se connecter pour le moment."),
+                    }
+                });
+            }
+
+            // Automatic startup update check after 3s (matching Node main.js)
+            {
+                let st = app.state::<AppState>();
+                let upd = Arc::clone(&st.updater);
+                let http = st.http.clone();
+                let offline_flag = Arc::clone(&st.offline_mode);
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    if offline_flag.load(Ordering::SeqCst) {
+                        system::main_log("Info : Vérification des MAJ annulée (offlineMode actif).");
+                        return;
+                    }
+                    let _ = upd.check_for_updates(&handle, &http, false).await;
+                });
+            }
+
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Erreur démarrage Gens Launcher (Tauri)");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let st = app_handle.state::<AppState>();
+            st.discord.disconnect();
+            horizon::shutdown_active_child();
+            system::flush_main_log();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -736,8 +544,8 @@ mod tests {
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-    fn with_temp_sandbox<F: FnOnce(&std::path::Path)>(f: F) {
-        let _guard = TEST_LOCK.lock().unwrap();
+    pub(crate) fn with_temp_sandbox<F: FnOnce(&std::path::Path)>(f: F) {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = std::env::temp_dir().join(format!(
             "gens_launcher_test_{}",
             std::process::id()
@@ -818,13 +626,24 @@ mod tests {
 
     #[test]
     fn test_crypto_roundtrip() {
-        with_temp_sandbox(|_| {
+        with_temp_sandbox(|root| {
             let enc = crypto::encrypt_string("{\"list\":[]}").unwrap();
             let dec = crypto::decrypt_string(&enc).unwrap();
             assert_eq!(dec, "{\"list\":[]}");
             assert_eq!(crypto::hash_bytes(b"abc", "md5").unwrap(), "900150983cd24fb0d6963f7d28e17f72");
             assert_eq!(crypto::hash_bytes(b"abc", "sha1").unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
             assert_eq!(crypto::hash_bytes(b"abc", "sha256").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+            // Streaming hash_file (> 64 KiB to exercise multi-chunk reading across all algorithms)
+            let big_data: Vec<u8> = (0..150_000usize).map(|i| ((i * 31 + 7) % 256) as u8).collect();
+            let big_path = root.join("stream_hash_test.bin");
+            std::fs::write(&big_path, &big_data).unwrap();
+            for algo in ["md5", "sha1", "sha256", "sha512"] {
+                assert_eq!(
+                    crypto::hash_file(&big_path, algo).unwrap(),
+                    crypto::hash_bytes(&big_data, algo).unwrap()
+                );
+            }
         });
     }
 
@@ -1122,5 +941,147 @@ releaseDate: '2026-11-27T15:00:00.000Z'
             .unwrap();
             assert!(system::is_trusted_external_host("custom-trusted.example"));
         });
+    }
+
+    #[test]
+    fn test_secure_json_allowlist_and_migration() {
+        with_temp_sandbox(|root| {
+            let accounts = root.join("accounts.json");
+            let data = json!({ "accounts": [{ "name": "Steve" }] });
+            crypto::write_secure_json(&accounts.to_string_lossy(), &data).unwrap();
+            let raw = std::fs::read_to_string(&accounts).unwrap();
+            assert!(!raw.starts_with('{'), "accounts.json must be encrypted on disk");
+            let read_back = crypto::read_secure_json(&accounts.to_string_lossy()).unwrap();
+            assert_eq!(read_back, data);
+
+            // Plaintext legacy migration
+            let cf = root.join("cf_api_key.enc");
+            std::fs::write(&cf, r#"{"key":"abc123"}"#).unwrap();
+            let migrated = crypto::read_secure_json(&cf.to_string_lossy()).unwrap();
+            assert_eq!(migrated, json!({ "key": "abc123" }));
+            let raw_after = std::fs::read_to_string(&cf).unwrap();
+            assert!(!raw_after.starts_with('{'), "legacy plaintext must be re-encrypted");
+
+            // Disallowed paths must be rejected
+            let evil = root.join("evil.json");
+            assert!(crypto::write_secure_json(&evil.to_string_lossy(), &data).is_err());
+            assert!(crypto::read_secure_json(&evil.to_string_lossy()).is_err());
+            let settings = root.join("settings.json");
+            assert!(crypto::write_secure_json(&settings.to_string_lossy(), &data).is_err());
+        });
+    }
+
+    #[test]
+    fn test_fs_ops_io_error_codes() {
+        with_temp_sandbox(|root| {
+            let missing = root.join("does_not_exist.txt");
+            let res = fs_ops::handle_fs("fs:readFile", &json!([missing.to_string_lossy(), "utf8"]));
+            assert_eq!(res.pointer("/error/code").and_then(|v| v.as_str()), Some("ENOENT"));
+
+            let dir = root.join("a_dir");
+            std::fs::create_dir_all(&dir).unwrap();
+            let res_dir = fs_ops::handle_fs("fs:readFile", &json!([dir.to_string_lossy(), "utf8"]));
+            assert_eq!(res_dir.get("ok").and_then(|v| v.as_bool()), Some(false));
+            assert_ne!(
+                res_dir.pointer("/error/code").and_then(|v| v.as_str()),
+                Some("ENOENT"),
+                "reading a directory must not report ENOENT"
+            );
+        });
+    }
+
+    #[test]
+    fn test_auto_backup_rotation_and_crash_log_collection() {
+        with_temp_sandbox(|root| {
+            let inst = root.join("instances").join("TestWorld");
+            let world = inst.join("saves").join("MyWorld");
+            std::fs::create_dir_all(&world).unwrap();
+            std::fs::write(world.join("level.dat"), b"world-bytes").unwrap();
+
+            // Pre-seed 2 older auto-backups to verify rotation with limit=2
+            let backups = inst.join("backups");
+            std::fs::create_dir_all(&backups).unwrap();
+            std::fs::write(backups.join("MyWorld_backup_auto_2020-01-01T00-00-00-000Z.zip"), b"old1").unwrap();
+            std::fs::write(backups.join("MyWorld_backup_auto_2020-01-02T00-00-00-000Z.zip"), b"old2").unwrap();
+
+            let res = archive::auto_backup_instance(None, &inst.to_string_lossy(), 2).unwrap();
+            assert_eq!(res.get("success").and_then(|v| v.as_bool()), Some(true));
+            assert_eq!(res.get("created").and_then(|v| v.as_array()).map(|a| a.len()), Some(1));
+            let remaining = std::fs::read_dir(&backups).unwrap().flatten().count();
+            assert_eq!(remaining, 2, "backup rotation must keep only `limit` archives");
+
+            // Crash logs collection
+            std::fs::create_dir_all(inst.join("crash-reports")).unwrap();
+            std::fs::create_dir_all(inst.join("logs")).unwrap();
+            std::fs::write(inst.join("crash-reports").join("crash-1.txt"), "OutOfMemoryError").unwrap();
+            std::fs::write(inst.join("logs").join("latest.log"), "line1\nline2").unwrap();
+            std::fs::write(inst.join("hs_err_pid1234.log"), "EXCEPTION_ACCESS_VIOLATION").unwrap();
+
+            let logs = system::collect_crash_logs(&inst.to_string_lossy()).unwrap();
+            assert_eq!(logs.get("latestReport").and_then(|v| v.as_str()), Some("OutOfMemoryError"));
+            assert_eq!(logs.get("logData").and_then(|v| v.as_str()), Some("line1\nline2"));
+            assert_eq!(logs.get("hsErrLog").and_then(|v| v.as_str()), Some("EXCEPTION_ACCESS_VIOLATION"));
+            assert_eq!(logs.get("debugTail").and_then(|v| v.as_str()), Some(""));
+        });
+    }
+
+    #[test]
+    fn test_main_log_pruning_and_horizon_legacy_migration() {
+        with_temp_sandbox(|root| {
+            // 1. Main log pruning keeps only 4 newest main-process_*.log files
+            let logs_dir = root.join("logs");
+            std::fs::create_dir_all(&logs_dir).unwrap();
+            for i in 1..=6 {
+                std::fs::write(logs_dir.join(format!("main-process_{}.log", i)), "log").unwrap();
+            }
+            std::fs::write(logs_dir.join("other.log"), "keep").unwrap();
+            system::prune_old_main_logs(&logs_dir, 4);
+            let main_count = std::fs::read_dir(&logs_dir)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("main-process_"))
+                .count();
+            assert_eq!(main_count, 4);
+            assert!(logs_dir.join("other.log").exists());
+
+            // 2. Horizon legacy bin/ migration (>= 1.4.2 purges bin/) + root temp cleanup
+            let bin = root.join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("horizon_version.json"), r#"{"version":"1.5.0"}"#).unwrap();
+            std::fs::write(bin.join("token_google.json"), "{}").unwrap();
+            std::fs::write(bin.join("meta_survival.json"), "{}").unwrap();
+            std::fs::write(bin.join("manifest_survival.json"), "{}").unwrap();
+            std::fs::write(root.join("horizon_temp.txt"), "tmp").unwrap();
+
+            horizon::migrate_legacy_bin();
+            assert!(root.join("Horizon").join("horizon_version.json").is_file());
+            assert!(root.join("Horizon").join("auth").join("token_google.json").is_file());
+            assert!(root.join("Horizon").join("metadata").join("meta_survival.json").is_file());
+            assert!(root.join("Horizon").join("manifests").join("manifest_survival.json").is_file());
+            assert!(!bin.exists(), "legacy bin/ should be purged when Horizon >= 1.4.2");
+            assert!(!root.join("horizon_temp.txt").exists());
+        });
+    }
+
+    #[test]
+    fn test_discord_activity_and_clear_payloads() {
+        let clear = discord::build_activity_payload(&json!("clear"));
+        assert_eq!(clear.pointer("/cmd").and_then(|v| v.as_str()), Some("SET_ACTIVITY"));
+        assert!(clear.pointer("/args/activity").is_some_and(|v| v.is_null()));
+
+        let full = discord::build_activity_payload(&json!({
+            "details": "En jeu — Survival",
+            "state": "Minecraft 1.21.4",
+            "startTimestamp": 1700000000000u64,
+            "largeImageKey": "mc_icon",
+            "largeImageText": "Survival",
+            "smallImageKey": "fabric",
+            "smallImageText": "Fabric",
+            "buttons": [{ "label": "Gens Launcher", "url": "https://example.com" }]
+        }));
+        assert_eq!(full.pointer("/args/activity/details").and_then(|v| v.as_str()), Some("En jeu — Survival"));
+        assert_eq!(full.pointer("/args/activity/timestamps/start").and_then(|v| v.as_u64()), Some(1700000000));
+        assert_eq!(full.pointer("/args/activity/assets/small_image").and_then(|v| v.as_str()), Some("fabric"));
+        assert_eq!(full.pointer("/args/activity/buttons/0/label").and_then(|v| v.as_str()), Some("Gens Launcher"));
     }
 }

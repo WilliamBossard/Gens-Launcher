@@ -27,7 +27,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (checkOffline(e)) return;
         window.openBuilderModal();
     });
-    $('btn-import-upload')?.addEventListener('click', () => $('import-upload').click());
+    $('btn-import-upload')?.addEventListener('click', async () => {
+        const dialogApi = /** @type {any} */ (window.api)?.dialog;
+        if (dialogApi && typeof dialogApi.openFile === 'function') {
+            try {
+                const selectedPath = await dialogApi.openFile({
+                    title: window.t ? window.t("toolbar_import", "Importer un Modpack") : "Importer un Modpack",
+                    filters: [{ name: "Modpacks (.zip, .mrpack)", extensions: ["zip", "mrpack"] }]
+                });
+                if (selectedPath && window.handleImport) {
+                    await window.handleImport(/** @type {any} */ ({ files: [selectedPath], value: "" }));
+                }
+                return;
+            } catch (_) { /* fallback to HTML file input */ }
+        }
+        $('import-upload')?.click();
+    });
     $('import-upload')?.addEventListener('change', (/** @type {any} */ e) => {
         if (window.handleImport) window.handleImport(e.target);
     });
@@ -69,10 +84,37 @@ document.addEventListener('DOMContentLoaded', () => {
     $('tab-btn-glob-horizon')?.addEventListener('click', () => window.switchTabGlob('tab-glob-horizon'));
     $('btn-reconnect-discord')?.addEventListener('click', () => window.reconnectDiscord());
     $('btn-scan-java')?.addEventListener('click', () => window.scanJavaVersions());
-    $('btn-custom-java-browse')?.addEventListener('click', () => $('custom-java-file').click());
+    const openNativeFile = async (/** @type {any} */ opts, /** @type {() => void} */ fallbackClick, /** @type {(p: string) => void | Promise<void>} */ onPicked) => {
+        const dialogApi = /** @type {any} */ (window.api)?.dialog;
+        if (dialogApi && typeof dialogApi.openFile === 'function') {
+            try {
+                const selectedPath = await dialogApi.openFile(opts);
+                if (selectedPath) await onPicked(selectedPath);
+                return;
+            } catch (_) { /* fallback to HTML file input */ }
+        }
+        fallbackClick();
+    };
+    const javaDialogOpts = () => ({
+        title: window.t ? window.t("lbl_select_java", "Sélectionner l'exécutable Java") : "Sélectionner Java",
+        filters: window.api?.platform === "win32" ? [{ name: "Java (java.exe, javaw.exe)", extensions: ["exe"] }] : undefined
+    });
+    const imageDialogOpts = () => ({
+        title: window.t ? window.t("lbl_select_image", "Sélectionner une image") : "Sélectionner une image",
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }]
+    });
+
+    $('btn-custom-java-browse')?.addEventListener('click', () => {
+        openNativeFile(javaDialogOpts(), () => $('custom-java-file')?.click(), (p) => window.addCustomJava({ files: [p], value: "" }, 'global-java'));
+    });
     $('btn-save-default-options')?.addEventListener('click', () => window.saveDefaultOptions());
     $('btn-save-default-servers')?.addEventListener('click', () => window.saveDefaultServers());
-    $('btn-bg-upload')?.addEventListener('click', () => $('bg-upload').click());
+    $('btn-bg-upload')?.addEventListener('click', () => {
+        openNativeFile(imageDialogOpts(), () => $('bg-upload')?.click(), (p) => {
+            const target = $('global-bg-path');
+            if (target) target.value = p;
+        });
+    });
     $('btn-clear-bg')?.addEventListener('click', () => { $('global-bg-path').value = ''; });
     $('btn-start-update')?.addEventListener('click', () => window.startLauncherUpdate());
     $('btn-check-launcher')?.addEventListener('click', (/** @type {any} */ e) => { if (checkOffline(e)) return; window.checkLauncherUpdates(); });
@@ -87,7 +129,9 @@ document.addEventListener('DOMContentLoaded', () => {
     $('tab-btn-backups')?.addEventListener('click', () => window.switchTab('tab-backups'));
     $('tab-btn-java')?.addEventListener('click', () => window.switchTab('tab-java'));
     $('tab-btn-notes')?.addEventListener('click', () => window.switchTab('tab-notes'));
-    $('btn-edit-icon-upload')?.addEventListener('click', () => $('edit-icon-upload').click());
+    $('btn-edit-icon-upload')?.addEventListener('click', () => {
+        openNativeFile(imageDialogOpts(), () => $('edit-icon-upload')?.click(), (p) => window.previewInstanceIcon({ files: [p], value: "" }));
+    });
     $('btn-open-icon-gallery')?.addEventListener('click', () => window.openIconGallery());
     $('btn-force-inject-options')?.addEventListener('click', () => window.forceInjectOptions());
     $('btn-check-mod-updates')?.addEventListener('click', (/** @type {any} */ e) => { if (checkOffline(e)) return; window.checkModUpdates(); });
@@ -100,7 +144,9 @@ document.addEventListener('DOMContentLoaded', () => {
     $('btn-add-server')?.addEventListener('click', () => window.addServer());
     $('btn-open-dir-backups-edit')?.addEventListener('click', () => window.openDir('backups'));
     $('btn-scan-java-edit')?.addEventListener('click', () => window.scanJavaVersions());
-    $('btn-custom-edit-java-browse')?.addEventListener('click', () => $('custom-edit-java-file').click());
+    $('btn-custom-edit-java-browse')?.addEventListener('click', () => {
+        openNativeFile(javaDialogOpts(), () => $('custom-edit-java-file')?.click(), (p) => window.addCustomJava({ files: [p], value: "" }, 'edit-javapath'));
+    });
     $('btn-close-edit-modal')?.addEventListener('click', () => window.closeEditModal());
     $('btn-save-edit')?.addEventListener('click', () => window.saveEdit());
     $('ms-device-btn-copy')?.addEventListener('click', () => window.copyMsDeviceCode());

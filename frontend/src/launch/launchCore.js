@@ -241,62 +241,34 @@ export async function performAutoBackup(inst, mode, ui) {
     if (inst._backupRunning) { sysLog(`Auto-backup ${inst.name} : déjà en cours, ignoré.`); return; }
     inst._backupRunning = true;
     const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-    const savesDir = path.join(instDir, "saves");
-    const backupDir = path.join(instDir, "backups");
-    if (!(await window.existsSafe(savesDir))) { inst._backupRunning = false; return; }
-    const saves = await fs.promises.readdir(savesDir);
-    if (saves.length === 0) { inst._backupRunning = false; return; }
-    if (!(await window.existsSafe(backupDir))) {
-        await fs.promises.mkdir(backupDir, { recursive: true });
-    }
-    
+    const limit = inst.backupLimit || 5;
+
     if (ui && ui.showLoading) ui.showLoading(window.t("msg_autobackup_running", "Auto-Backup en cours..."));
     await yieldUI();
-    try {
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-        for (const saveDir of saves) {
-            const src = path.join(savesDir, saveDir);
-            const statSave = await fs.promises.stat(src);
-            const isDir = typeof statSave.isDirectory === 'function' ? statSave.isDirectory() : Boolean(statSave.isDirectory);
-            if (!isDir) continue;
-
-            const zipPath = path.join(backupDir, `${saveDir}_backup_auto_${timestamp}.zip`);
-            
-            /**
-             * @param {any} eventOrData
-             * @param {any} [maybeData]
-             */
-            const onProg = (eventOrData, maybeData) => {
-                const data = maybeData !== undefined ? maybeData : eventOrData;
-                if (!data || typeof data.percent !== "number") return;
-                if (ui && ui.showLoading) {
-                    ui.showLoading(window.t("msg_autobackup_running", "Auto-Backup en cours...") + ` ${data.percent}%`);
-                }
-            };
-            const cleanupProgress = window.api.on("zip-progress", onProg);
-            try { await window.api.invoke("compress-folder", { src, dest: zipPath }); } finally { if (cleanupProgress) cleanupProgress(); }
-
-            const limit = inst.backupLimit || 5;
-            const allBackups = await fs.promises.readdir(backupDir);
-            let backups = [];
-            for (const f of allBackups) {
-                if (f.startsWith(`${saveDir}_backup_auto_`) && f.endsWith(".zip")) {
-                    const stat = await fs.promises.stat(path.join(backupDir, f));
-                    backups.push({ name: f, time: stat.mtime.getTime() });
-                }
-            }
-            backups.sort((a, b) => b.time - a.time);
-            if (backups.length > limit) {
-                for (let i = limit; i < backups.length; i++) {
-                    await fs.promises.unlink(path.join(backupDir, backups[i].name));
-                }
-            }
-            sysLog(`Auto-backup créé : ${zipPath}`);
+    /**
+     * @param {any} eventOrData
+     * @param {any} [maybeData]
+     */
+    const onProg = (eventOrData, maybeData) => {
+        const data = maybeData !== undefined ? maybeData : eventOrData;
+        if (!data || typeof data.percent !== "number") return;
+        if (ui && ui.showLoading) {
+            ui.showLoading(window.t("msg_autobackup_running", "Auto-Backup en cours...") + ` ${data.percent}%`);
         }
-    } catch (/** @type {any} */ e) { 
-        sysLog(`Auto-backup erreur: ${e.message}`, true); 
-    } finally { 
-        inst._backupRunning = false; 
+    };
+    const cleanupProgress = window.api.on("zip-progress", onProg);
+    try {
+        const res = await window.api.invoke("auto-backup-instance", { instDir, limit });
+        if (res && Array.isArray(res.created)) {
+            for (const zipPath of res.created) {
+                sysLog(`Auto-backup créé : ${zipPath}`);
+            }
+        }
+    } catch (/** @type {any} */ e) {
+        sysLog(`Auto-backup erreur: ${e.message}`, true);
+    } finally {
+        if (cleanupProgress) cleanupProgress();
+        inst._backupRunning = false;
         if (ui && ui.hideLoading) ui.hideLoading();
     }
 }
@@ -368,7 +340,7 @@ export async function detectRequiredJavaVersion(inst, instancePath) {
                         const cacheDir = path.join(instancePath, "cache", "json");
                         await fs.promises.mkdir(cacheDir, { recursive: true });
                         const destJson = path.join(cacheDir, `${mcVersion}.json`);
-                        const tmpJson = `${destJson}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+                        const tmpJson = `${destJson}.tmp.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
                         try {
                             await fs.promises.writeFile(tmpJson, body, "utf8");
                             await fs.promises.rename(tmpJson, destJson);
@@ -396,59 +368,16 @@ export async function analyzeCrash(instanceName, exitCode = null) {
     await new Promise(resolve => setTimeout(resolve, 500));
     
     const instDir = path.join(store.instancesRoot, window.safeDir(instanceName));
-    const crashDir = path.join(instDir, "crash-reports");
     /** @type {{ cause: string, action: string, logExcerpt: string, mod: string | null, javaNeeded?: string }} */
     let result = { cause: window.t("cause_unknown", "Raison inconnue"), action: window.t("action_unknown", "Aucune action spécifique recommandée. Vérifiez les logs complets."), logExcerpt: "", mod: null };
     let latestReport = "";
     let logData = "";
     try {
-        if (await window.existsSafe(crashDir)) {
-            try {
-                const reports = (await fs.promises.readdir(crashDir)).filter(f => f.endsWith(".txt"));
-                if (reports.length > 0) {
-                    const stats = await Promise.all(reports.map(async f => ({ file: f, stat: await fs.promises.stat(path.join(crashDir, f)) })));
-                    stats.sort((a, b) => b.stat.mtime.getTime() - a.stat.mtime.getTime());
-                    const now = Date.now();
-                    if (now - stats[0].stat.mtime.getTime() < 60000) {
-                        latestReport = await fs.promises.readFile(path.join(crashDir, stats[0].file), 'utf8');
-                    }
-                }
-            } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in launchCore.js:", e); }
-        }
-        const logPath = path.join(instDir, "logs", "latest.log");
-        if (await window.existsSafe(logPath)) {
-            try {
-                logData = fs.promises.readTail
-                    ? await fs.promises.readTail(logPath, 512 * 1024)
-                    : await fs.promises.readFile(logPath, 'utf8');
-                if (logData.length > 200000) {
-                    logData = logData.substring(logData.length - 200000);
-                }
-            } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in launchCore.js:", e); }
-        }
-        let debugTail = "";
-        const debugLogPath = path.join(instDir, "logs", "debug.log");
-        if (!latestReport && await window.existsSafe(debugLogPath)) {
-            try {
-                debugTail = fs.promises.readTail
-                    ? await fs.promises.readTail(debugLogPath, 128 * 1024)
-                    : "";
-            } catch (_) {}
-        }
-        let hsErrLog = "";
-        try {
-            const instFiles = await fs.promises.readdir(instDir);
-            const hsFiles = instFiles.filter(f => /^hs_err_pid\d+\.log$/i.test(f));
-            if (hsFiles.length > 0) {
-                const hsStats = await Promise.all(hsFiles.map(async f => ({ file: f, stat: await fs.promises.stat(path.join(instDir, f)) })));
-                hsStats.sort((a, b) => b.stat.mtime.getTime() - a.stat.mtime.getTime());
-                if (Date.now() - hsStats[0].stat.mtime.getTime() < 120000) {
-                    hsErrLog = fs.promises.readTail
-                        ? await fs.promises.readTail(path.join(instDir, hsStats[0].file), 64 * 1024)
-                        : await fs.promises.readFile(path.join(instDir, hsStats[0].file), 'utf8');
-                }
-            }
-        } catch (_) {}
+        const collected = await window.api.invoke("collect-crash-logs", { instDir });
+        latestReport = collected?.latestReport || "";
+        logData = collected?.logData || "";
+        const debugTail = collected?.debugTail || "";
+        const hsErrLog = collected?.hsErrLog || "";
         let uiLogs = "";
         const logOutput = document.getElementById("log-output");
         if (logOutput) {

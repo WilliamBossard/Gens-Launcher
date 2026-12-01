@@ -9,7 +9,7 @@
 Gens-Launcher is the official Graphical User Interface (GUI) of the Gens ecosystem. Built on **Rust + Tauri v2**, its primary role is to orchestrate:
 
 1. Secure player authentication via Microsoft and Xbox Live APIs.
-2. Asset verification, dependency downloading, and launching Minecraft natively in Rust (`src-tauri/src/game.rs`).
+2. Asset verification, dependency downloading, and launching Minecraft natively in Rust (`src-tauri/src/game/`).
 3. Asynchronous execution and communication with **Gens-Horizon**, the companion differential cloud sync engine.
 
 ---
@@ -21,11 +21,11 @@ The architecture strictly separates privileged native operations from the UI acr
 ```text
 +-------------------------------------------------------------------+
 |                   RUST BACKEND (src-tauri/src/)                   |
-|  - main.rs: Tauri v2 lifecycle, tray, single-instance, IPC router |
-|  - game.rs & game_validation.rs: MC launch engine, JVM/URL guards |
+|  - main.rs & commands.rs: Tauri v2 lifecycle, typed commands      |
+|  - game/ (launch, download, forge, java, rules) & game_validation |
 |  - sandbox.rs & fs_ops.rs: Lexical + anti-symlink sandboxed FS    |
 |  - network.rs: Microsoft OAuth2, Mojang/Modrinth/CurseForge proxy |
-|  - crypto.rs: Windows DPAPI, Electron migration, PBKDF2/AES-GCM   |
+|  - crypto.rs: Win DPAPI, Keychain/Secret Service, PBKDF2/AES-GCM  |
 |  - archive.rs, horizon.rs, updater.rs, system.rs, discord.rs,     |
 |    ping.rs, nbt.rs                                                |
 +---------------------------------+---------------------------------+
@@ -57,12 +57,12 @@ The architecture strictly separates privileged native operations from the UI acr
 
 Compiled natively (Rust edition 2024, LTO + strip, ~11 MB binary) with Tokio async I/O:
 
-- **`main.rs`**: Application entry point. Initializes Tauri v2, system tray, single-instance plugin, `--auto-launch=` handling, `AppState`, and async IPC dispatch (`ipc_invoke` / `ipc_send`).
-- **`game.rs` & `game_validation.rs`**: Native Minecraft launch engine (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper, Mojang OS/arch rules, concurrent SHA-1 verified downloads, Java scanner, SHA-256 verified Adoptium JRE installer, and strict JVM/URL/override validators.
+- **`main.rs` & `commands.rs`**: Application entry point. Initializes Tauri v2, system tray, single-instance plugin, `--auto-launch=` handling, `AppState`, typed `#[tauri::command]` handlers, and async IPC dispatch (`ipc_invoke` / `ipc_send`).
+- **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`) & `game_validation.rs`**: Modular native Minecraft launch engine (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper, Mojang OS/arch rules, concurrent SHA-1 verified downloads, Java scanner, async SHA-256 verified Adoptium JRE installer, and strict JVM/URL/override validators.
 - **`sandbox.rs` & `fs_ops.rs`**: Sandboxed filesystem service enforcing both lexical boundaries and canonical `realpath` symlink/junction checks, UNC path blocking, renderer denylist, and atomic file writes.
-- **`network.rs`**: Streaming HTTPS downloads (`reqwest` + `rustls`), Microsoft Device Code OAuth2, Mojang profile/skin proxy, Modrinth/CurseForge APIs, and Magic Bytes upload validation.
+- **`network.rs`**: Streaming HTTPS downloads (`reqwest` + `rustls` + `tokio::fs`), Microsoft Device Code OAuth2, Mojang profile/skin proxy, Modrinth/CurseForge APIs, and Magic Bytes upload validation.
 - **`horizon.rs`**: Exclusive communication bridge for `Horizon.exe` / `Horizon` with GitHub SHA-256 verification and strict CLI flag whitelisting.
-- **`crypto.rs`**: Windows DPAPI (direct FFI to `crypt32.dll`), transparent decryption of legacy Electron `safeStorage:` (`Local State`), and **PBKDF2 (600,000 iterations) + AES-256-GCM** encryption.
+- **`crypto.rs`**: Windows DPAPI (direct FFI to `crypt32.dll`), native macOS Keychain / Linux Secret Service keyring support (with transparent fallback), decryption of legacy Electron `safeStorage:` (`Local State`), **PBKDF2 (600,000 iterations) + AES-256-GCM**, and O(1)-memory 64 KiB streaming file hashing.
 - **`updater.rs`**: Native auto-updater compatible with `electron-updater` manifests (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) with mandatory SHA-512 verification and Linux APT `.deb` support.
 
 ### 2. The Security Bridge (`frontend/src/tauri-bridge.js`)

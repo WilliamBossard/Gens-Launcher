@@ -35,6 +35,10 @@ jobs:
         with:
           components: clippy
 
+      - name: Add macOS Universal targets (Apple Silicon + Intel)
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
         with:
@@ -55,13 +59,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: .
+          args: ${{ matrix.platform == 'macos-latest' && '--target universal-apple-darwin' || '' }}
           tagName: v__VERSION__
           releaseName: "Gens Launcher v__VERSION__"
           releaseBody: "Gens Launcher (Rust + Tauri v2) — Compatible mise à jour automatique depuis Electron."
           releaseDraft: true
           prerelease: false
 
-      - name: Generate & Upload latest.yml (Windows NSIS for Electron -> Rust & Rust -> Rust)
+      - name: Generate & Upload latest.yml (Windows NSIS — Electron -> Rust & Rust -> Rust)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         env:
@@ -71,24 +76,32 @@ jobs:
           $tag = "v$version"
           $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
           if (-not $installer) { throw "NSIS installer not found" }
-          $bytes = [System.IO.File]::ReadAllBytes($installer.FullName)
+
+          # Space-free asset name so GitHub Releases never rewrites spaces to dots
+          $cleanName = "Gens-Launcher_${version}_x64-setup.exe"
+          Copy-Item $installer.FullName $cleanName -Force
+          gh release upload $tag $cleanName --clobber
+
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $cleanName))
           $sha512 = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
-          $size = $installer.Length
+          $size = (Get-Item $cleanName).Length
           $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
-          $yml = @"
-          version: $version
-          files:
-            - url: $($installer.Name)
-              sha512: $sha512
-              size: $size
-          path: $($installer.Name)
-          sha512: $sha512
-          releaseDate: '$date'
-          "@
-          Set-Content -Path "latest.yml" -Value $yml -Encoding UTF8
+
+          $lines = @(
+            "version: $version",
+            "files:",
+            "  - url: $cleanName",
+            "    sha512: $sha512",
+            "    size: $size",
+            "path: $cleanName",
+            "sha512: $sha512",
+            "releaseDate: '$date'"
+          )
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "latest.yml"), ($lines -join "`n") + "`n", $utf8NoBom)
           gh release upload $tag latest.yml --clobber
 
-      - name: Generate & Upload latest-linux.yml (Linux AppImage)
+      - name: Generate & Upload latest-linux.yml (Linux AppImage — Electron -> Rust & Rust -> Rust)
         if: matrix.platform == 'ubuntu-latest'
         shell: bash
         env:
@@ -97,23 +110,18 @@ jobs:
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
           TAG="v${VERSION}"
           APPIMG=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)
-          NAME=$(basename "$APPIMG")
-          SHA512=$(openssl dgst -sha512 -binary "$APPIMG" | base64 -w 0)
-          SIZE=$(stat -c%s "$APPIMG")
+          CLEAN_NAME="Gens-Launcher_${VERSION}_x86_64.AppImage"
+          cp "$APPIMG" "$CLEAN_NAME"
+          gh release upload "$TAG" "$CLEAN_NAME" --clobber
+
+          SHA512=$(openssl dgst -sha512 -binary "$CLEAN_NAME" | base64 -w 0)
+          SIZE=$(stat -c%s "$CLEAN_NAME")
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-          cat <<EOF > latest-linux.yml
-          version: ${VERSION}
-          files:
-            - url: ${NAME}
-              sha512: ${SHA512}
-              size: ${SIZE}
-          path: ${NAME}
-          sha512: ${SHA512}
-          releaseDate: '${DATE}'
-          EOF
+          printf 'version: %s\nfiles:\n  - url: %s\n    sha512: %s\n    size: %s\npath: %s\nsha512: %s\nreleaseDate: '\''%s'\''\n' \
+            "$VERSION" "$CLEAN_NAME" "$SHA512" "$SIZE" "$CLEAN_NAME" "$SHA512" "$DATE" > latest-linux.yml
           gh release upload "$TAG" latest-linux.yml --clobber
 
-      - name: Generate & Upload latest-mac.yml (macOS DMG)
+      - name: Generate & Upload latest-mac.yml (macOS Universal ZIP for Electron Squirrel.Mac + DMG for Rust)
         if: matrix.platform == 'macos-latest'
         shell: bash
         env:
@@ -121,19 +129,26 @@ jobs:
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
           TAG="v${VERSION}"
-          DMG=$(ls src-tauri/target/release/bundle/dmg/*.dmg | head -n 1)
-          NAME=$(basename "$DMG")
-          SHA512=$(openssl dgst -sha512 -binary "$DMG" | base64 | tr -d '\n')
-          SIZE=$(stat -f%z "$DMG")
+
+          BUNDLE_ROOT="src-tauri/target/universal-apple-darwin/release/bundle"
+          APP_BUNDLE=$(ls -d "${BUNDLE_ROOT}/macos/"*.app | head -n 1)
+          DMG=$(ls "${BUNDLE_ROOT}/dmg/"*.dmg | head -n 1)
+          ZIP_NAME="Gens-Launcher_${VERSION}_universal.app.zip"
+          DMG_NAME="Gens-Launcher_${VERSION}_universal.dmg"
+
+          # Create Squirrel.Mac-compatible Universal ZIP of the .app bundle (Apple Silicon + Intel)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ZIP_NAME"
+          cp "$DMG" "$DMG_NAME"
+          gh release upload "$TAG" "$ZIP_NAME" "$DMG_NAME" --clobber
+
+          ZIP_SHA512=$(openssl dgst -sha512 -binary "$ZIP_NAME" | base64 | tr -d '\n')
+          ZIP_SIZE=$(stat -f%z "$ZIP_NAME")
+          DMG_SHA512=$(openssl dgst -sha512 -binary "$DMG_NAME" | base64 | tr -d '\n')
+          DMG_SIZE=$(stat -f%z "$DMG_NAME")
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-          cat <<EOF > latest-mac.yml
-          version: ${VERSION}
-          files:
-            - url: ${NAME}
-              sha512: ${SHA512}
-              size: ${SIZE}
-          path: ${NAME}
-          sha512: ${SHA512}
-          releaseDate: '${DATE}'
-          EOF
+
+          # path points to .zip for electron-updater (Squirrel.Mac); files includes both .zip and .dmg
+          # so Rust updater selects the .dmg with its verified SHA-512 on both Apple Silicon and Intel.
+          printf 'version: %s\nfiles:\n  - url: %s\n    sha512: %s\n    size: %s\n  - url: %s\n    sha512: %s\n    size: %s\npath: %s\nsha512: %s\nreleaseDate: '\''%s'\''\n' \
+            "$VERSION" "$ZIP_NAME" "$ZIP_SHA512" "$ZIP_SIZE" "$DMG_NAME" "$DMG_SHA512" "$DMG_SIZE" "$ZIP_NAME" "$ZIP_SHA512" "$DATE" > latest-mac.yml
           gh release upload "$TAG" latest-mac.yml --clobber

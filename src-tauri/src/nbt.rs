@@ -5,7 +5,7 @@ use flate2::read::GzDecoder;
 use serde_json::{json, Map, Value};
 use std::io::Read;
 
-const MAX_NBT_DECOMPRESSED_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB
+const MAX_NBT_DECOMPRESSED_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB (parité Node)
 const MAX_NBT_ARRAY_LEN: usize = 1_000_000;
 const MAX_NBT_DEPTH: usize = 64;
 
@@ -16,12 +16,12 @@ pub fn parse_nbt(raw: &[u8]) -> Result<Value, String> {
         let mut buf = Vec::new();
         limited.read_to_end(&mut buf).map_err(|e| e.to_string())?;
         if (buf.len() as u64) > MAX_NBT_DECOMPRESSED_BYTES {
-            return Err("Archive NBT Gzip trop volumineuse (> 16 Mio).".into());
+            return Err("Archive NBT Gzip trop volumineuse (> 20 Mio).".into());
         }
         buf
     } else {
         if (raw.len() as u64) > MAX_NBT_DECOMPRESSED_BYTES {
-            return Err("Flux NBT trop volumineux (> 16 Mio).".into());
+            return Err("Flux NBT trop volumineux (> 20 Mio).".into());
         }
         raw.to_vec()
     };
@@ -31,14 +31,17 @@ pub fn parse_nbt(raw: &[u8]) -> Result<Value, String> {
         pos: 0,
     };
     let root_type = cur.read_u8()?;
-    if root_type != 10 {
+    if root_type == 0 {
+        return Ok(json!({ "name": "", "type": "end", "value": Value::Null }));
+    }
+    if root_type > 12 {
         return Err(format!("Tag racine NBT invalide: {}", root_type));
     }
     let name = cur.read_string()?;
-    let val = cur.read_payload(10, 0)?;
+    let val = cur.read_payload(root_type, 0)?;
     Ok(json!({
         "name": name,
-        "type": "compound",
+        "type": Cursor::type_name(root_type),
         "value": val
     }))
 }
@@ -151,7 +154,7 @@ impl<'a> Cursor<'a> {
             7 => {
                 let len = self.read_checked_len(1)?;
                 let b = self.read_bytes(len)?;
-                Ok(json!(b.iter().map(|&x| x as i8).collect::<Vec<_>>()))
+                Ok(json!(b.to_vec()))
             }
             8 => Ok(json!(self.read_string()?)),
             9 => {

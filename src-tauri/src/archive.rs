@@ -1,8 +1,8 @@
 //! Zip-Slip-safe ZIP & pure-Rust .tar.gz extraction, inspection, and folder compression.
 
 use crate::sandbox::{
-    assert_read_sandbox, assert_read_sandbox_opts, assert_renderer_write_sandbox,
-    assert_write_sandbox, is_under, normalize_lexical, safe_data_dir, AccessMode,
+    assert_read_sandbox_opts, assert_renderer_write_sandbox, assert_write_sandbox, is_under,
+    normalize_lexical, rename_with_retry, safe_data_dir, AccessMode,
 };
 use flate2::read::GzDecoder;
 use serde_json::{json, Map, Value};
@@ -14,8 +14,28 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const MAX_UNCOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024; // 4 GiB anti-Zip-Bomb
+const MAX_EXTRACT_ENTRIES: usize = 25_000;
 const MAX_TEXT_ENTRY_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB anti-OOM
 const MAX_BATCH_ITEMS: usize = 500;
+
+const ALWAYS_EXCLUDED_COMPRESS_NAMES: &[&str] = &[
+    ".secret_key",
+    ".key_salt",
+    "horizon_seal.key",
+    "msa-cache",
+    "trusted_external_domains.json",
+    "github_release_cache.json",
+];
+
+fn is_precompressed_ext(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "jar" | "zip" | "png" | "jpg" | "jpeg" | "webp" | "ogg" | "mp3" | "gz" | "7z" | "rar" | "mrpack"
+    )
+}
 
 #[allow(dead_code)]
 pub fn extract_zip(zip_path: &str, dest_dir: &str) -> Result<Value, String> {
@@ -50,6 +70,13 @@ fn extract_zip_internal(
 
     let file = fs::File::open(&src).map_err(|e| e.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    if archive.len() > MAX_EXTRACT_ENTRIES {
+        return Err(format!(
+            "Zip Bomb bloquée : trop d'entrées ({} > {}).",
+            archive.len(),
+            MAX_EXTRACT_ENTRIES
+        ));
+    }
     let total_entries = archive.len().max(1);
     let mut total_bytes: u64 = 0;
 
@@ -72,6 +99,11 @@ fn extract_zip_internal(
         } else {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            if let Ok(meta) = fs::symlink_metadata(&target)
+                && meta.file_type().is_symlink()
+            {
+                let _ = fs::remove_file(&target);
             }
             let remaining = MAX_UNCOMPRESSED_BYTES.saturating_sub(total_bytes);
             let mut out = fs::File::create(&target).map_err(|e| e.to_string())?;
@@ -164,6 +196,7 @@ fn extract_tar_internal(
     let mut reader = GzDecoder::new(file);
     let mut header = [0u8; 512];
     let mut total_bytes: u64 = 0;
+    let mut entry_count: usize = 0;
     let mut next_long_name: Option<String> = None;
 
     loop {
@@ -175,6 +208,13 @@ fn extract_tar_internal(
         // Two consecutive zero blocks mark end-of-archive
         if header.iter().all(|&b| b == 0) {
             break;
+        }
+        entry_count += 1;
+        if entry_count > MAX_EXTRACT_ENTRIES {
+            return Err(format!(
+                "Tar Bomb bloquée : trop d'entrées (> {}).",
+                MAX_EXTRACT_ENTRIES
+            ));
         }
 
         let size = parse_tar_octal(&header[124..136]);
@@ -232,12 +272,51 @@ fn extract_tar_internal(
             }
         };
 
-        // Block symlinks ('2') and hardlinks ('1')
-        if typeflag == b'1' || typeflag == b'2' {
+        // Block hardlinks ('1') always; block symlinks ('2') for renderer, allow safe internal relative symlinks for privileged (Adoptium JRE)
+        if typeflag == b'1' {
             return Err(format!(
-                "Tar-Slip bloqué : lien symbolique/dur interdit ({})",
+                "Tar-Slip bloqué : lien dur interdit ({})",
                 raw_name
             ));
+        }
+        if typeflag == b'2' {
+            if enforce_renderer_guard {
+                return Err(format!(
+                    "Tar-Slip bloqué : lien symbolique/dur interdit ({})",
+                    raw_name
+                ));
+            }
+            let link_target = parse_tar_cstr(&header[157..257]);
+            if link_target.starts_with('/') || link_target.starts_with('\\') {
+                return Err(format!("Tar-Slip bloqué : lien symbolique absolu ({})", raw_name));
+            }
+            if let Some(rel) = sanitize_tar_rel_path(&raw_name)? {
+                let target = normalize_lexical(&dst.join(&rel));
+                if !is_under(&target, &dst) {
+                    return Err(format!("Tar-Slip bloqué : sortie hors répertoire ({})", raw_name));
+                }
+                if let Some(parent) = target.parent() {
+                    let resolved_link = normalize_lexical(&parent.join(&link_target));
+                    if !is_under(&resolved_link, &dst) {
+                        return Err(format!("Tar-Slip bloqué : lien symbolique sortant ({})", raw_name));
+                    }
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    #[cfg(unix)]
+                    {
+                        let _ = fs::remove_file(&target);
+                        let _ = std::os::unix::fs::symlink(&link_target, &target);
+                    }
+                }
+            }
+            if size > 0 {
+                std::io::copy(&mut reader.by_ref().take(size), &mut std::io::sink())
+                    .map_err(|e| e.to_string())?;
+            }
+            if pad > 0 {
+                std::io::copy(&mut reader.by_ref().take(pad), &mut std::io::sink())
+                    .map_err(|e| e.to_string())?;
+            }
+            continue;
         }
 
         let rel_opt = sanitize_tar_rel_path(&raw_name)?;
@@ -296,12 +375,14 @@ fn extract_tar_internal(
 }
 
 pub fn read_zip_text(zip_path: &str, entry_names: &[String]) -> Result<Value, String> {
-    let src = assert_read_sandbox(zip_path)?;
+    let src = assert_read_sandbox_opts(zip_path, true, false)?;
     let file = fs::File::open(&src).map_err(|e| e.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
 
-    for name in entry_names {
-        if let Ok(entry) = archive.by_name(name) {
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let name = entry.name().map_err(|e| e.to_string())?.to_string();
+        if entry_names.iter().any(|n| n == &name) {
             if entry.size() > MAX_TEXT_ENTRY_BYTES {
                 return Err("Entrée ZIP trop volumineuse (> 10 Mio)".into());
             }
@@ -361,21 +442,53 @@ pub fn compress_folder(
     collect_files_recursive(&src, &src, exclude, &mut files)?;
     let total = files.len().max(1);
 
-    let file = fs::File::create(&dst).map_err(|e| e.to_string())?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dst = dst.with_extension(format!("zip.tmp.{}.{}", std::process::id(), nanos));
+    let file = fs::File::create(&tmp_dst).map_err(|e| e.to_string())?;
     let mut zip = ZipWriter::new(file);
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let opts_deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let opts_store = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
     for (idx, (path, rel)) in files.iter().enumerate() {
-        zip.start_file(rel, opts).map_err(|e| e.to_string())?;
-        let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
-        std::io::copy(&mut f, &mut zip).map_err(|e| e.to_string())?;
+        let opts = if is_precompressed_ext(path) {
+            opts_store
+        } else {
+            opts_deflate
+        };
+        if let Err(e) = zip.start_file(rel, opts) {
+            drop(zip);
+            let _ = fs::remove_file(&tmp_dst);
+            return Err(e.to_string());
+        }
+        let mut f = match fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) => {
+                drop(zip);
+                let _ = fs::remove_file(&tmp_dst);
+                return Err(e.to_string());
+            }
+        };
+        if let Err(e) = std::io::copy(&mut f, &mut zip) {
+            drop(zip);
+            let _ = fs::remove_file(&tmp_dst);
+            return Err(e.to_string());
+        }
         if let Some(handle) = app
             && (idx % 10 == 0 || idx + 1 == total) {
                 let pct = (((idx + 1) as f64 / total as f64) * 100.0).round() as u64;
                 let _ = handle.emit("zip-progress", json!({ "percent": pct }));
             }
     }
-    zip.finish().map_err(|e| e.to_string())?;
+    if let Err(e) = zip.finish() {
+        let _ = fs::remove_file(&tmp_dst);
+        return Err(e.to_string());
+    }
+    rename_with_retry(&tmp_dst, &dst).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp_dst);
+    })?;
     if let Some(handle) = app {
         let _ = handle.emit("zip-progress", json!({ "percent": 100 }));
     }
@@ -397,6 +510,18 @@ fn collect_files_recursive(
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
+        if ALWAYS_EXCLUDED_COMPRESS_NAMES
+            .iter()
+            .any(|ex| ex.eq_ignore_ascii_case(&name))
+        {
+            continue;
+        }
+        if let Ok(rel_p) = path.strip_prefix(base) {
+            let rel_norm = rel_p.to_string_lossy().replace('\\', "/").to_lowercase();
+            if rel_norm == "horizon/auth" || rel_norm.starts_with("horizon/auth/") {
+                continue;
+            }
+        }
         if exclude.iter().any(|ex| ex.eq_ignore_ascii_case(&name)) {
             continue;
         }
@@ -412,4 +537,100 @@ fn collect_files_recursive(
         }
     }
     Ok(())
+}
+
+/// Format a `SystemTime` as `YYYY-MM-DDTHH-MM-SS-mmmZ` (matching JS `toISOString().replace(/[:.]/g, "-")`).
+fn format_backup_timestamp(t: std::time::SystemTime) -> String {
+    let dur = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let total_secs = dur.as_secs();
+    let millis = dur.subsec_millis();
+    let days = (total_secs / 86_400) as i64;
+    let secs_of_day = total_secs % 86_400;
+    let hour = secs_of_day / 3600;
+    let min = (secs_of_day % 3600) / 60;
+    let sec = secs_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (UTC, zero external dependencies)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+
+    format!(
+        "{:04}-{:02}-{:02}T{:02}-{:02}-{:02}-{:03}Z",
+        year, m, d, hour, min, sec, millis
+    )
+}
+
+/// Compress every world directory in `<inst_dir>/saves` into `<inst_dir>/backups` and rotate old auto-backups.
+pub fn auto_backup_instance(
+    app: Option<&AppHandle>,
+    inst_dir: &str,
+    limit: usize,
+) -> Result<Value, String> {
+    let root = assert_renderer_write_sandbox(inst_dir, AccessMode::Write)?;
+    let saves_dir = root.join("saves");
+    if !saves_dir.is_dir() {
+        return Ok(json!({ "success": true, "created": [] }));
+    }
+
+    let mut save_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for entry in fs::read_dir(&saves_dir).map_err(|e| e.to_string())?.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p)
+            && !meta.file_type().is_symlink()
+            && meta.is_dir()
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            save_dirs.push((name, p));
+        }
+    }
+    if save_dirs.is_empty() {
+        return Ok(json!({ "success": true, "created": [] }));
+    }
+
+    let backup_dir = root.join("backups");
+    fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+
+    let keep = limit.clamp(1, 100);
+    let ts = format_backup_timestamp(std::time::SystemTime::now());
+    let mut created: Vec<String> = Vec::new();
+
+    for (save_name, save_path) in save_dirs {
+        let zip_path = backup_dir.join(format!("{}_backup_auto_{}.zip", save_name, ts));
+        let zip_str = zip_path.to_string_lossy().to_string();
+        compress_folder(app, &save_path.to_string_lossy(), &zip_str, &[])?;
+        created.push(zip_str);
+
+        let prefix = format!("{}_backup_auto_", save_name);
+        let mut backups: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+        if let Ok(entries) = fs::read_dir(&backup_dir) {
+            for entry in entries.flatten() {
+                if let Ok(fname) = entry.file_name().into_string()
+                    && fname.starts_with(&prefix)
+                    && fname.ends_with(".zip")
+                {
+                    let p = entry.path();
+                    let mtime = fs::metadata(&p)
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    backups.push((p, mtime));
+                }
+            }
+        }
+        backups.sort_by_key(|b| std::cmp::Reverse(b.1));
+        for (old_path, _) in backups.into_iter().skip(keep) {
+            let _ = fs::remove_file(old_path);
+        }
+    }
+
+    Ok(json!({ "success": true, "created": created }))
 }

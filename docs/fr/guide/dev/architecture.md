@@ -9,7 +9,7 @@
 Gens-Launcher est l'interface graphique officielle (GUI) de l'écosystème Gens. Construit sur **Rust + Tauri v2**, son rôle principal est d'orchestrer :
 
 1. L'authentification sécurisée des joueurs via les APIs Microsoft et Xbox Live.
-2. La vérification des assets, le téléchargement des dépendances et le lancement de Minecraft nativement en Rust (`src-tauri/src/game.rs`).
+2. La vérification des assets, le téléchargement des dépendances et le lancement de Minecraft nativement en Rust (`src-tauri/src/game/`).
 3. L'exécution asynchrone et la communication avec **Gens-Horizon**, le moteur de synchronisation cloud différentielle.
 
 ---
@@ -21,11 +21,11 @@ L'architecture sépare strictement les opérations système privilégiées de l'
 ```text
 +-------------------------------------------------------------------+
 |                   BACKEND RUST (src-tauri/src/)                   |
-|  - main.rs : Cycle de vie Tauri v2, tray, single-instance, IPC    |
-|  - game.rs & game_validation.rs : Moteur MC, gardes JVM/URL       |
+|  - main.rs & commands.rs : Cycle de vie Tauri v2, commandes typées  |
+|  - game/ (launch, download, forge, java, rules) & game_validation |
 |  - sandbox.rs & fs_ops.rs : FS confiné (lexical + anti-symlink)   |
 |  - network.rs : OAuth2 Microsoft, proxy Mojang/Modrinth/CF        |
-|  - crypto.rs : DPAPI Windows, migration Electron, PBKDF2/AES-GCM  |
+|  - crypto.rs : DPAPI Win, Keychain/Secret Service, PBKDF2/AES-GCM |
 |  - archive.rs, horizon.rs, updater.rs, system.rs, discord.rs,     |
 |    ping.rs, nbt.rs                                                |
 +---------------------------------+---------------------------------+
@@ -57,12 +57,12 @@ L'architecture sépare strictement les opérations système privilégiées de l'
 
 Compilé nativement (Rust édition 2024, LTO + strip, binaire ~11 Mo) avec le runtime asynchrone Tokio :
 
-- **`main.rs`** : Point d'entrée Tauri v2. Initialise la barre d'état système, le verrou single-instance, le parsing `--auto-launch=`, `AppState` et le routeur IPC (`ipc_invoke` / `ipc_send`).
-- **`game.rs` & `game_validation.rs`** : Moteur de lancement Minecraft natif (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper, règles OS/arch Mojang, téléchargements parallèles vérifiés par SHA-1, scanner Java, installeur Adoptium vérifié par SHA-256 et validateurs JVM/URL/overrides.
+- **`main.rs` & `commands.rs`** : Point d'entrée Tauri v2. Initialise la barre d'état système, le verrou single-instance, le parsing `--auto-launch=`, `AppState`, les commandes `#[tauri::command]` typées et le routeur IPC (`ipc_invoke` / `ipc_send`).
+- **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`) & `game_validation.rs`** : Moteur de lancement Minecraft natif modulaire (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper, règles OS/arch Mojang, téléchargements parallèles vérifiés par SHA-1, scanner Java, installeur Adoptium asynchrone vérifié par SHA-256 et validateurs JVM/URL/overrides.
 - **`sandbox.rs` & `fs_ops.rs`** : Service de fichiers confiné appliquant les bornes lexicales et la résolution canonique `realpath` (anti-symlink/junction), le blocage UNC, la denylist renderer et les écritures atomiques.
-- **`network.rs`** : Téléchargements streamés HTTPS (`reqwest` + `rustls`), OAuth2 Device Code Microsoft, proxy Mojang skins/profils, APIs Modrinth/CurseForge et validation Magic Bytes des fichiers importés.
+- **`network.rs`** : Téléchargements streamés HTTPS (`reqwest` + `rustls` + `tokio::fs`), OAuth2 Device Code Microsoft, proxy Mojang skins/profils, APIs Modrinth/CurseForge et validation Magic Bytes des fichiers importés.
 - **`horizon.rs`** : Pont exclusif vers `Horizon.exe` / `Horizon` avec vérification SHA-256 contre GitHub Releases et liste blanche stricte des arguments CLI.
-- **`crypto.rs`** : DPAPI Windows (FFI direct `crypt32.dll`), déchiffrement transparent de l'ancien format Electron `safeStorage:` (`Local State`), et chiffrement **PBKDF2 (600 000 itérations) + AES-256-GCM**.
+- **`crypto.rs`** : DPAPI Windows (FFI direct `crypt32.dll`), trousseau natif macOS Keychain / Linux Secret Service (avec fallback transparent), déchiffrement de l'ancien format Electron `safeStorage:` (`Local State`), **PBKDF2 (600 000 itérations) + AES-256-GCM** et hachage de fichiers en streaming (64 Kio).
 - **`updater.rs`** : Auto-updater natif compatible avec les manifestes `electron-updater` (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) avec vérification SHA-512 obligatoire et support APT `.deb` sur Linux.
 
 ### 2. Pont de Sécurité (`frontend/src/tauri-bridge.js`)

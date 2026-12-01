@@ -20,7 +20,7 @@ export const INVOKE_CHANNELS = [
   "fs:unlink", "fs:rename", "fs:cp", "fs:copyFile", "fs:chmod", "fs:appendFile",
   "fs:access", "fs:exists", "system:open-external", "system:open-path",
   "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info", "system:export-diagnostic", "hash-buffer",
-  "nbt:parse"
+  "nbt:parse", "auto-backup-instance", "collect-crash-logs"
 ] as const;
 
 export const RECEIVE_CHANNELS = [
@@ -291,6 +291,8 @@ export interface InvokeArgByChannel {
   "save-horizon-settings": HorizonSettings;
   "check-horizon-status": boolean;
   "hash-file": { filePath: string; algo: "sha1" | "sha256" | "sha512" | "md5" };
+  "auto-backup-instance": { instDir: string; limit?: number };
+  "collect-crash-logs": { instDir: string };
 }
 
 export interface InvokeResultByChannel {
@@ -301,6 +303,8 @@ export interface InvokeResultByChannel {
   "call-horizon": HorizonCallResult;
   "check-internet": boolean;
   "hash-file": OperationResult & { hash?: string };
+  "auto-backup-instance": OperationResult & { created?: string[] };
+  "collect-crash-logs": { latestReport: string; logData: string; debugTail: string; hsErrLog: string };
 }
 
 export interface ReceivePayloadByChannel {
@@ -366,18 +370,18 @@ export interface GensLauncherApi {
 
   fs: {
     promises: {
-      readFile: (p: string, enc?: BufferEncoding | string) => Promise<any>;
+      readFile: (p: string, enc?: string) => Promise<any>;
       readTail?: (p: string, maxBytes?: number) => Promise<string>;
       readdir: (p: string) => Promise<string[]>;
       stat: (p: string) => Promise<ApiFsStat>;
-      writeFile: (p: string, d: any, enc?: BufferEncoding | string) => Promise<void>;
+      writeFile: (p: string, d: any, enc?: string) => Promise<void>;
       rm: (p: string, opts?: any) => Promise<void>;
       cp: (src: string, dest: string, opts?: any) => Promise<void>;
       unlink: (p: string) => Promise<void>;
       chmod: (p: string, mode: any) => Promise<void>;
       mkdir: (p: string, opts?: any) => Promise<void>;
       rename: (oldPath: string, newPath: string) => Promise<void>;
-      appendFile: (p: string, d: any, enc?: BufferEncoding | string) => Promise<void>;
+      appendFile: (p: string, d: any, enc?: string) => Promise<void>;
       access: (p: string, mode?: number) => Promise<void>;
       copyFile: (src: string, dest: string) => Promise<void>;
       exists: (p: string) => Promise<boolean>;

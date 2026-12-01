@@ -21,12 +21,15 @@
         tempdir: "",
         totalmem: 8 * 1024 * 1024 * 1024,
         freemem: 4 * 1024 * 1024 * 1024,
+        cpuCount: (typeof navigator !== "undefined" && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 1,
         isAutoLaunch: false,
         isAppImage: false
     };
 
     const isWin = boot.platform === "win32";
     const sep = isWin ? "\\" : "/";
+    let _cachedFreemem = boot.freemem;
+    let _lastFreememRefresh = 0;
 
     /**
      * @param {string[]} parts
@@ -55,12 +58,20 @@
             if (!paths.length) return ".";
             let joined = paths.join(sep);
             if (isWin) joined = joined.replace(/\//g, "\\");
-            const isAbs = isWin ? /^[a-zA-Z]:\\|^\\\\|^\\/.test(joined) : joined.startsWith("/");
+            if (isWin && joined.startsWith("\\\\")) {
+                const rest = joined.replace(/^\\+/, "");
+                const parts = normalizeArray(rest.split(/[\\\/]+/), false);
+                return "\\\\" + parts.join("\\");
+            }
             const drive = isWin ? joined.match(/^([a-zA-Z]:)(.*)/) : null;
-            const prefix = drive ? drive[1] : (isAbs && !isWin ? "/" : "");
-            const rest = drive ? drive[2] : joined;
-            const parts = normalizeArray(rest.split(/[\\\/]+/), !isAbs);
-            return prefix + (isAbs && isWin && prefix ? "\\" : "") + parts.join(sep);
+            if (drive) {
+                const isDriveAbs = drive[2].startsWith("\\");
+                const parts = normalizeArray(drive[2].split(/[\\\/]+/), !isDriveAbs);
+                return drive[1] + (isDriveAbs ? "\\" : "") + parts.join("\\");
+            }
+            const isAbs = isWin ? joined.startsWith("\\") : joined.startsWith("/");
+            const parts = normalizeArray(joined.split(/[\\\/]+/), !isAbs);
+            return (isAbs ? sep : "") + parts.join(sep);
         },
         /** @param {...string} args */
         resolve(...args) {
@@ -69,15 +80,21 @@
                 const p = args[i];
                 if (!p) continue;
                 out = p + (out ? sep + out : "");
-                if (isWin ? /^[a-zA-Z]:[\\\/]/.test(p) : p.startsWith("/")) break;
+                if (isWin ? (/^[a-zA-Z]:[\\\/]/.test(p) || p.startsWith("\\\\")) : p.startsWith("/")) break;
             }
             return pathShim.join(out);
         },
         /** @param {string} p */
         dirname(p) {
-            const s = isWin ? String(p || "").replace(/\//g, "\\") : String(p || "");
+            let s = isWin ? String(p || "").replace(/\//g, "\\") : String(p || "");
+            if (!s) return ".";
+            if (s.length > 1) s = s.replace(/[\\\/]+$/, "");
+            if (!s) return sep;
             const idx = s.lastIndexOf(sep);
-            return idx <= 0 ? "." : s.slice(0, idx);
+            if (idx === -1) return ".";
+            if (idx === 0) return sep;
+            if (isWin && idx === 2 && /^[a-zA-Z]:\\/.test(s)) return s.slice(0, 3);
+            return s.slice(0, idx);
         },
         /**
          * @param {string} p
@@ -99,13 +116,18 @@
     };
 
     /**
+     * Chunked Uint8Array -> base64 conversion to avoid quadratic string concatenation on large files.
      * @param {Uint8Array} u8
      * @returns {string}
      */
     function bytesToBase64(u8) {
-        let bin = "";
-        for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
-        return btoa(bin);
+        const CHUNK = 0x8000;
+        /** @type {string[]} */
+        const parts = [];
+        for (let i = 0; i < u8.length; i += CHUNK) {
+            parts.push(String.fromCharCode.apply(null, /** @type {any} */ (u8.subarray(i, i + CHUNK))));
+        }
+        return btoa(parts.join(""));
     }
 
     /**
@@ -120,19 +142,82 @@
     }
 
     /**
+     * Direct routing for strongly-typed Tauri v2 commands (bypassing generic ipc_invoke).
+     * @type {Record<string, (arg: any) => Promise<any>>}
+     */
+    const TYPED_COMMANDS = {
+        "ping-server": (ip) => tauriInvoke("cmd_ping_server", { ip: String(ip || "") }),
+        "hash-file": (p) => tauriInvoke("cmd_hash_file", { filePath: String(p?.filePath || ""), algo: p?.algo || null }),
+        "hash-buffer": (p) => tauriInvoke("cmd_hash_buffer", { algo: p?.algo || null, bufferB64: typeof p?.bufferB64 === "string" ? p.bufferB64 : null, buffer: Array.isArray(p?.buffer) ? p.buffer : null }),
+        "nbt:parse": (d) => tauriInvoke("cmd_nbt_parse", { dataB64: typeof d === "string" ? d : null, data: Array.isArray(d) ? d : null }),
+        "reconnect-discord": () => tauriInvoke("cmd_reconnect_discord"),
+        "download-file-stream": (opts) => tauriInvoke("cmd_download_file_stream", { opts: opts ?? null }),
+        "search-modrinth": (url) => tauriInvoke("cmd_search_modrinth", { url: String(url || "") }),
+        "fetch-curseforge": (opts) => tauriInvoke("cmd_fetch_curseforge", { opts: opts ?? null }),
+        "fetch-mojang-raw-skin": (opts) => tauriInvoke("cmd_fetch_mojang_raw_skin", { opts: opts ?? null }),
+        "fetch-mojang-profile": (opts) => tauriInvoke("cmd_fetch_mojang_profile", { opts: opts ?? null }),
+        "upload-mojang-skin": (opts) => tauriInvoke("cmd_upload_mojang_skin", { opts: opts && typeof opts === "object" && (opts.skinData instanceof Uint8Array || opts.skinData instanceof ArrayBuffer) ? { ...opts, skinData: bytesToBase64(opts.skinData instanceof Uint8Array ? opts.skinData : new Uint8Array(opts.skinData)) } : (opts ?? null) }),
+        "login-microsoft": () => tauriInvoke("cmd_login_microsoft"),
+        "refresh-microsoft": (rt) => tauriInvoke("cmd_refresh_microsoft", { refreshToken: String(rt || "") }),
+        "delete-msa-cache": (id) => tauriInvoke("cmd_delete_msa_cache", { accountId: String(id || "") }),
+        "check-internet": () => tauriInvoke("cmd_check_internet"),
+        "check-for-updates": () => tauriInvoke("cmd_check_for_updates"),
+        "java:install-adoptium": (opts) => tauriInvoke("cmd_install_adoptium_java", { opts: opts ?? null }),
+        "java:delete": (opts) => tauriInvoke("cmd_delete_java", { opts: opts ?? null }),
+        "install-horizon": () => tauriInvoke("cmd_install_horizon"),
+        "system:export-diagnostic": (opts) => tauriInvoke("cmd_export_diagnostic", { opts: opts ?? null }),
+        "extract-zip": (p) => tauriInvoke("cmd_extract_zip", { zipPath: String(p?.zipPath || ""), destDir: String(p?.destDir || "") }),
+        "extract-tar": (p) => tauriInvoke("cmd_extract_tar", { archivePath: String(p?.archivePath || ""), destDir: String(p?.destDir || "") }),
+        "compress-folder": (p) => tauriInvoke("cmd_compress_folder", { src: String(p?.src || ""), dest: String(p?.dest || ""), exclude: Array.isArray(p?.exclude) ? p.exclude : [] }),
+        "read-zip-text": (p) => tauriInvoke("cmd_read_zip_text", { zipPath: String(p?.zipPath || ""), entryNames: Array.isArray(p?.entryNames) ? p.entryNames : [] }),
+        "read-zip-text-batch": (p) => tauriInvoke("cmd_read_zip_text_batch", { items: Array.isArray(p?.items) ? p.items : [], entryNames: Array.isArray(p?.entryNames) ? p.entryNames : [] }),
+        "check-java": (jp) => tauriInvoke("cmd_check_java", { javaPath: String(jp || "") }),
+        "scan-java-versions": (opts) => tauriInvoke("cmd_scan_java_versions", { opts: opts ?? null }),
+        "run-forge-installer": (p) => tauriInvoke("cmd_run_forge_installer", { javaPath: String(p?.javaPath || "java"), installerPath: String(p?.installerPath || ""), rootPath: String(p?.rootPath || "") }),
+        "get-still-running": () => tauriInvoke("cmd_get_still_running"),
+        "force-stop-game": (id) => tauriInvoke("cmd_force_stop_game", { instanceId: String(id || "") }),
+        "get-horizon-settings": () => tauriInvoke("cmd_get_horizon_settings"),
+        "save-horizon-settings": (s) => tauriInvoke("cmd_save_horizon_settings", { settings: s ?? {} }),
+        "check-horizon-status": (forceBypassCache) => tauriInvoke("cmd_check_horizon_status", { forceBypassCache: Boolean(forceBypassCache) }),
+        "call-horizon": (args) => tauriInvoke("cmd_call_horizon", { args: args ?? null }),
+        "horizon:set-e2e-key": (p) => tauriInvoke("cmd_horizon_set_e2e_key", { passphrase: typeof p === "string" ? p : String(p?.passphrase ?? p?.key ?? "") }),
+        "horizon:get-e2e-key": () => tauriInvoke("cmd_horizon_get_e2e_key"),
+        "horizon:disconnect": (p) => tauriInvoke("cmd_horizon_disconnect", { provider: typeof p === "string" ? p : (p?.provider ?? null) }),
+        "system:get-mem-info": () => tauriInvoke("cmd_get_mem_info"),
+        "system:open-external": (url) => tauriInvoke("cmd_open_external", { url: String(url || "") }),
+        "system:open-path": (path) => tauriInvoke("cmd_open_path", { path: String(path || "") }),
+        "system:show-item-in-folder": (path) => tauriInvoke("cmd_show_item_in_folder", { path: String(path || "") }),
+        "system:clipboard-write-text": (text) => tauriInvoke("cmd_write_clipboard", { text: String(text || "") }),
+        "get-folder-size": (path) => tauriInvoke("cmd_get_folder_size", { path: String(path || "") }),
+        "duplicate-instance-folder": (p) => tauriInvoke("cmd_duplicate_instance_folder", { srcPath: String(p?.srcPath || ""), destPath: String(p?.destPath || "") }),
+        "copy-image-to-sandbox": (p) => tauriInvoke("cmd_copy_image_to_sandbox", { srcPath: p?.srcPath ?? null, bytesB64: p?.bytesB64 ?? null, destName: p?.destName ?? null, subDir: p?.subDir ?? null }),
+        "copy-file-to-sandbox": (p) => tauriInvoke("cmd_copy_file_to_sandbox", { srcPath: p?.srcPath ?? null, bytesB64: p?.bytesB64 ?? null, destName: p?.destName ?? null, subDir: p?.subDir ?? null }),
+        "check-shortcut-exists": (p) => tauriInvoke("cmd_check_shortcut_exists", { safeName: String(p?.safeName || "") }),
+        "create-desktop-shortcut": (p) => tauriInvoke("cmd_create_desktop_shortcut", { instanceName: String(p?.instanceName || ""), iconPath: p?.iconPath ?? null }),
+        "delete-desktop-shortcut": (p) => tauriInvoke("cmd_delete_desktop_shortcut", { instanceName: String(p?.instanceName || "") }),
+        "do-deb-update": () => tauriInvoke("cmd_do_deb_update"),
+        "auto-backup-instance": (p) => tauriInvoke("cmd_auto_backup_instance", { instDir: String(p?.instDir || ""), limit: typeof p?.limit === "number" ? p.limit : 5 }),
+        "collect-crash-logs": (p) => tauriInvoke("cmd_collect_crash_logs", { instDir: String(p?.instDir || "") })
+    };
+
+    /**
      * @param {string} channel
      * @param {...any} args
      * @returns {Promise<any>}
      */
     async function invoke(channel, ...args) {
-        const mapped = args.map((a) => {
-            if (a instanceof Uint8Array) return { __bytes_b64: bytesToBase64(a) };
-            if (a && typeof a === "object" && a.skinData instanceof Uint8Array) {
-                return { ...a, skinData: { __bytes_b64: bytesToBase64(a.skinData) } };
-            }
-            return a;
-        });
-        return tauriInvoke("ipc_invoke", { channel, args: mapped });
+        if (Object.prototype.hasOwnProperty.call(TYPED_COMMANDS, channel)) {
+            return TYPED_COMMANDS[channel](args[0]);
+        }
+        if (channel.startsWith("fs:")) {
+            const mapped = args.map((a) => {
+                if (a instanceof Uint8Array) return { __bytes_b64: bytesToBase64(a) };
+                if (a instanceof ArrayBuffer) return { __bytes_b64: bytesToBase64(new Uint8Array(a)) };
+                return a;
+            });
+            return tauriInvoke("cmd_fs_op", { channel, args: mapped });
+        }
+        throw new Error("Canal non implémenté: " + channel);
     }
 
     /**
@@ -183,21 +268,73 @@
             off += b.length;
         };
         /**
-         * @param {number} t
          * @param {any} v
          */
-        const wTag = (t, v) => {
+        const wLong = (v) => {
+            grow(8);
+            if (Array.isArray(v)) {
+                view.setInt32(off, v[0], false);
+                view.setInt32(off + 4, v[1], false);
+            } else if (typeof v === "bigint") {
+                view.setBigInt64(off, v, false);
+            } else {
+                view.setBigInt64(off, BigInt(Math.trunc(Number(v) || 0)), false);
+            }
+            off += 8;
+        };
+        /**
+         * @param {number} t
+         * @param {any} v
+         * @param {number} [depth]
+         */
+        const wTag = (t, v, depth = 0) => {
+            if (depth > 64) throw new RangeError("Profondeur maximale NBT dépassée (> 64).");
             if (t === 1) { grow(1); view.setInt8(off++, v); }
             else if (t === 2) { grow(2); view.setInt16(off, v, false); off += 2; }
             else if (t === 3) { grow(4); view.setInt32(off, v, false); off += 4; }
-            else if (t === 4) { grow(8); if (Array.isArray(v)) { view.setInt32(off, v[0], false); view.setInt32(off + 4, v[1], false); } else view.setBigInt64(off, BigInt(v || 0), false); off += 8; }
+            else if (t === 4) { wLong(v); }
             else if (t === 5) { grow(4); view.setFloat32(off, v, false); off += 4; }
             else if (t === 6) { grow(8); view.setFloat64(off, v, false); off += 8; }
+            else if (t === 7) {
+                const bytes = v instanceof Uint8Array ? v : Uint8Array.from(v || []);
+                grow(4 + bytes.length);
+                view.setInt32(off, bytes.length, false); off += 4;
+                buf.set(bytes, off); off += bytes.length;
+            }
             else if (t === 8) wStr(v);
-            else if (t === 9) { const lt = typeIds[v.type] || 0; grow(5); view.setInt8(off++, lt); view.setInt32(off, v.value.length, false); off += 4; for (const it of v.value) wTag(lt, it); }
-            else if (t === 10) { for (const [k, tv] of Object.entries(v)) { const ct = typeIds[tv.type]; grow(1); view.setInt8(off++, ct); wStr(k); wTag(ct, tv.value); } grow(1); view.setInt8(off++, 0); }
+            else if (t === 9) {
+                const lt = v.type === "end" ? 0 : typeIds[v.type];
+                if (lt === undefined) throw new TypeError(`Type de liste NBT inconnu : ${v?.type}`);
+                grow(5); view.setInt8(off++, lt); view.setInt32(off, v.value.length, false); off += 4;
+                for (const it of v.value) wTag(lt, it, depth + 1);
+            }
+            else if (t === 10) {
+                for (const [k, tv] of Object.entries(v)) {
+                    const ct = typeIds[tv?.type];
+                    if (ct === undefined) throw new TypeError(`Type de tag NBT inconnu pour "${k}" : ${tv?.type}`);
+                    grow(1); view.setInt8(off++, ct); wStr(k); wTag(ct, tv.value, depth + 1);
+                }
+                grow(1); view.setInt8(off++, 0);
+            }
+            else if (t === 11) {
+                const arr = Array.isArray(v) ? v : Array.from(v || []);
+                grow(4 + arr.length * 4);
+                view.setInt32(off, arr.length, false); off += 4;
+                for (const it of arr) { view.setInt32(off, it, false); off += 4; }
+            }
+            else if (t === 12) {
+                const arr = Array.isArray(v) ? v : Array.from(v || []);
+                grow(4);
+                view.setInt32(off, arr.length, false); off += 4;
+                for (const it of arr) wLong(it);
+            }
+            else {
+                throw new TypeError(`Type de tag NBT non supporté : ${t}`);
+            }
         };
-        const rt = typeIds[root.type]; grow(1); view.setInt8(off++, rt); wStr(root.name || ""); wTag(rt, root.value);
+        const rt = typeIds[root?.type];
+        if (rt === undefined) throw new TypeError(`Type racine NBT inconnu : ${root?.type}`);
+        grow(1); view.setInt8(off++, rt); wStr(root.name || ""); wTag(rt, root.value, 0);
         return buf.subarray(0, off);
     }
 
@@ -224,7 +361,8 @@
         "fs:unlink", "fs:rename", "fs:cp", "fs:copyFile", "fs:chmod", "fs:appendFile",
         "fs:access", "fs:exists", "system:open-external", "system:open-path",
         "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info",
-        "system:export-diagnostic", "hash-buffer", "nbt:parse"
+        "system:export-diagnostic", "hash-buffer", "nbt:parse",
+        "auto-backup-instance", "collect-crash-logs"
     ]);
 
     const VALID_RECEIVE_CHANNELS = new Set([
@@ -262,11 +400,9 @@
         if (!_allowedEncryptedWritePaths.has(writeKey)) {
             throw new Error("Accès refusé : security.writeJSON est réservé aux fichiers sécurisés autorisés (accounts.json, cf_api_key.enc).");
         }
-        const jsonString = JSON.stringify(data, null, 2);
         const previousWrite = _pendingWrites.get(writeKey) || Promise.resolve();
         const currentWrite = previousWrite.catch(() => {}).then(async () => {
-            const encrypted = await invoke("encrypt-string", jsonString);
-            await fsCall("fs:writeFile", resolved, encrypted, "utf8");
+            await tauriInvoke("cmd_write_secure_json", { filePath: resolved, data });
         });
         const tailWrite = currentWrite.catch(() => {});
         _pendingWrites.set(writeKey, tailWrite);
@@ -289,31 +425,12 @@
         if (!_allowedMigrationReadPaths.has(normKey)) {
             throw new Error("Accès refusé : security.readJSON est restreint aux fichiers autorisés.");
         }
-        const exists = await invoke("fs:exists", resolved);
-        if (!exists?.data) return null;
-        const raw = await fsCall("fs:readFile", resolved, "utf8");
-        let parsedData = null;
-        let needsMigration = false;
-        if (raw.startsWith("{") || raw.startsWith("[")) {
-            parsedData = JSON.parse(raw);
-            needsMigration = true;
-        } else {
-            const dec = await invoke("decrypt-string", raw);
-            if (dec) {
-                parsedData = JSON.parse(dec);
-                if (raw.startsWith("aes:")) needsMigration = true;
-            }
-        }
-        if (parsedData && needsMigration && _allowedEncryptedWritePaths.has(normKey)) {
-            try {
-                await _writeJSONAsync(resolved, parsedData);
-            } catch (_) {}
-        }
-        return parsedData;
+        return tauriInvoke("cmd_read_secure_json", { filePath: resolved });
     };
 
     /** @type {Map<string, File>} */
     const _uploadedFiles = new Map();
+    const MAX_CACHED_UPLOAD_FILES = 64;
     let _uploadSeq = 0;
 
     /**
@@ -325,6 +442,7 @@
     async function _copyMaybeUploaded(channel, srcPath, destName, subDir) {
         if (typeof srcPath === "string" && _uploadedFiles.has(srcPath)) {
             const file = _uploadedFiles.get(srcPath);
+            _uploadedFiles.delete(srcPath);
             if (!file) return invoke(channel, { srcPath, destName, subDir });
             const buf = new Uint8Array(await file.arrayBuffer());
             return invoke(channel, {
@@ -378,8 +496,20 @@
             let cancelled = false;
             tauriListen(channel, (ev) => { if (!cancelled) func(ev.payload); })
                 .then((u) => {
-                    if (cancelled) u();
-                    else unlisten = u;
+                    if (cancelled) {
+                        u();
+                    } else {
+                        unlisten = u;
+                        if (channel === "trigger-auto-launch") {
+                            tauriInvoke("cmd_consume_pending_auto_launch")
+                                .then((pending) => {
+                                    if (!cancelled && typeof pending === "string" && pending.length > 0) {
+                                        func(pending);
+                                    }
+                                })
+                                .catch(() => {});
+                        }
+                    }
                 })
                 .catch(() => {});
             return () => {
@@ -479,14 +609,31 @@
                 /** @param {string} src @param {string} dest */
                 copyFile: (src, dest) => fsCall("fs:copyFile", src, dest),
                 /** @param {string} p */
-                exists: async (p) => Boolean((await invoke("fs:exists", p))?.data)
+                exists: async (p) => {
+                    try {
+                        return Boolean((await invoke("fs:exists", p))?.data);
+                    } catch {
+                        return false;
+                    }
+                }
             }
         },
         os: {
             totalmem: () => boot.totalmem,
-            freemem: () => boot.freemem,
+            freemem: () => {
+                const now = Date.now();
+                if (now - _lastFreememRefresh > 2000) {
+                    _lastFreememRefresh = now;
+                    invoke("system:get-mem-info")
+                        .then((info) => {
+                            if (info && typeof info.freemem === "number") _cachedFreemem = info.freemem;
+                        })
+                        .catch(() => {});
+                }
+                return _cachedFreemem;
+            },
             getMemInfo: () => invoke("system:get-mem-info"),
-            cpus: () => [],
+            cpus: () => Array.from({ length: Math.max(1, Number(boot.cpuCount) || 1) }, () => ({ model: "CPU", speed: 0 })),
             hostname: () => boot.hostname,
             userInfo: () => ({ username: boot.username, homedir: boot.homedir })
         },
@@ -502,6 +649,17 @@
             /** @param {string} text */
             writeText: (text) => invoke("system:clipboard-write-text", text)
         },
+        dialog: {
+            /** @param {{ title?: string; filters?: { name: string; extensions: string[] }[] }} [opts] */
+            openFile: async (opts) => {
+                const filters = opts?.filters;
+                const selected = await tauriInvoke("cmd_open_file_dialog", {
+                    title: opts?.title ?? null,
+                    filters: Array.isArray(filters) ? filters : null
+                });
+                return typeof selected === "string" ? selected : null;
+            }
+        },
         appData: boot.appData,
         platform: boot.platform,
         arch: boot.arch,
@@ -512,6 +670,10 @@
         getFilePath: (file) => {
             if (!file) return "";
             if (typeof file.path === "string" && file.path.length > 0) return file.path;
+            if (_uploadedFiles.size >= MAX_CACHED_UPLOAD_FILES) {
+                const oldestKey = _uploadedFiles.keys().next().value;
+                if (oldestKey !== undefined) _uploadedFiles.delete(oldestKey);
+            }
             const token = `__tauri_file__:${++_uploadSeq}:${file.name || "file"}`;
             _uploadedFiles.set(token, file);
             return token;
