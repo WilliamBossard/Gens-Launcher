@@ -1069,3 +1069,49 @@ fn test_100_percent_parity_asset_scope_logj4_aes_cbc_and_icon_ext() {
         assert!(dest_b64.ends_with("icon.png"), "Expected icon.png, got: {}", dest_b64);
     });
 }
+
+#[test]
+fn test_remaining_node_parity_gaps() {
+    // 1. Arch regex matching in eval_rules_full
+    let features = std::collections::HashSet::new();
+    let rule_alt = json!([{ "action": "allow", "os": { "arch": "x86|amd64|x86_64" } }]);
+    assert!(game::eval_rules_full(Some(&rule_alt), "windows", "x86_64", &features));
+    assert!(!game::eval_rules_full(Some(&rule_alt), "windows", "arm64", &features));
+
+    let rule_invalid = json!([{ "action": "allow", "os": { "arch": "x86;rm -rf" } }]);
+    assert!(!game::eval_rules_full(Some(&rule_invalid), "windows", "x86", &features));
+
+    // 2. Horizon >= 1.4.3 version guard
+    assert!(!crate::horizon::is_version_at_least("1.4.2", "1.4.3"));
+    assert!(crate::horizon::is_version_at_least("v1.4.3", "1.4.3"));
+    assert!(crate::horizon::is_version_at_least("1.5.0", "1.4.3"));
+
+    // 3. run_forge_installer restricts installerPath to installers/ and rootPath to instances/
+    with_temp_sandbox(|dir| {
+        let inst_dir = dir.join("instances").join("my_inst");
+        let installers_dir = dir.join("installers");
+        std::fs::create_dir_all(&inst_dir).unwrap();
+        std::fs::create_dir_all(&installers_dir).unwrap();
+        let outside_jar = dir.join("evil.jar");
+        std::fs::write(&outside_jar, b"PK\x03\x04").unwrap();
+        let fake_java = dir.join(if cfg!(windows) { "java.exe" } else { "java" });
+        std::fs::write(&fake_java, b"fake").unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let res = rt.block_on(game::run_forge_installer(
+            &fake_java.to_string_lossy(),
+            &outside_jar.to_string_lossy(),
+            &inst_dir.to_string_lossy(),
+        ));
+        assert!(res.is_err(), "Expected outside installerPath to be rejected");
+
+        let valid_jar = installers_dir.join("forge-installer.jar");
+        std::fs::write(&valid_jar, b"PK\x03\x04").unwrap();
+        let res_root = rt.block_on(game::run_forge_installer(
+            &fake_java.to_string_lossy(),
+            &valid_jar.to_string_lossy(),
+            &dir.join("other").to_string_lossy(),
+        ));
+        assert!(res_root.is_err(), "Expected non-instances rootPath to be rejected");
+    });
+}

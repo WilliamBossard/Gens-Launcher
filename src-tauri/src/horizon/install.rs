@@ -190,7 +190,7 @@ fn platform_asset_keywords() -> (&'static str, &'static str, &'static str) {
     (os_kw, arch_kw, arch_alt)
 }
 
-fn read_local_horizon_version() -> Option<String> {
+pub(super) fn read_local_horizon_version() -> Option<String> {
     let dir = horizon_dir();
     let legacy_bin = safe_data_dir().join("bin");
     for vpath in [

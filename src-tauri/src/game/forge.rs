@@ -3,12 +3,16 @@
 use super::rules::is_modern_forge;
 use crate::game_validation::validate_java_executable;
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, write_atomic, AccessMode,
+    assert_read_sandbox_opts, assert_renderer_write_sandbox, safe_data_dir, write_atomic,
+    AccessMode,
 };
+use futures_util::future::join_all;
+use reqwest::Client;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::time::Duration;
 use tokio::process::Command;
 
 const DEFAULT_FW_VERSION: &str = "1.6.0";
@@ -17,7 +21,8 @@ const DEFAULT_FW_BASE_URL: &str =
 const DEFAULT_FW_SHA1: &str = "035a51fe6439792a61507630d89382f621da0f1f";
 const DEFAULT_FW_SIZE: u64 = 28679;
 
-pub(super) fn resolve_forged_wrapped(
+pub(super) async fn resolve_forged_wrapped(
+    http: &Client,
     root: &Path,
     ver_number: &str,
     forge_jar: &Path,
@@ -164,27 +169,109 @@ pub(super) fn resolve_forged_wrapped(
         }
     }
 
-    // Legacy Forge libraries without URL -> default to overrides.url.mavenForge or Forge Maven repo
+    // Legacy Forge libraries without URL -> default to overrides.url.mavenForge / defaultRepoForge
+    // and probe HTTP 404 -> fallbackMaven (Node forge-wrapper.js parity)
     let maven_forge_base = opts
         .pointer("/overrides/url/mavenForge")
         .and_then(|v| v.as_str())
         .map(|s| s.trim())
         .filter(|s| s.starts_with("https://"))
         .unwrap_or("https://maven.minecraftforge.net/");
+    let default_repo_forge = opts
+        .pointer("/overrides/url/defaultRepoForge")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| s.starts_with("https://"))
+        .unwrap_or(maven_forge_base);
+    let fallback_maven = opts
+        .pointer("/overrides/url/fallbackMaven")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| s.starts_with("https://"))
+        .unwrap_or("https://search.maven.org/remotecontent?filepath=");
+    let is_offline = opts
+        .get("offline")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
     if !modern && let Some(libs_arr) = doc.get_mut("libraries").and_then(|v| v.as_array_mut()) {
-        for lib in libs_arr.iter_mut() {
-            let has_art = lib.pointer("/downloads/artifact/url").and_then(|v| v.as_str()).is_some_and(|u| !u.is_empty());
-            let has_url = lib.get("url").and_then(|v| v.as_str()).is_some_and(|u| !u.is_empty());
-            if !has_art && !has_url && let Some(obj) = lib.as_object_mut() {
-                let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                if name.starts_with("net.minecraftforge:")
-                    || name.starts_with("de.oceanlabs.")
-                    || name.starts_with("com.typesafe")
-                    || name.starts_with("org.scala-lang")
-                    || name.starts_with("lzma:")
-                    || name.starts_with("java3d:")
-                {
-                    obj.insert("url".into(), Value::String(maven_forge_base.to_string()));
+        let mut probe_targets: Vec<(usize, String)> = Vec::new();
+        for (idx, lib) in libs_arr.iter_mut().enumerate() {
+            let has_art = lib
+                .pointer("/downloads/artifact/url")
+                .and_then(|v| v.as_str())
+                .is_some_and(|u| !u.is_empty());
+            if has_art {
+                continue;
+            }
+            let Some(obj) = lib.as_object_mut() else {
+                continue;
+            };
+            let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let parts: Vec<&str> = name.split(':').collect();
+            if parts.len() >= 3
+                && ((parts[0] == "net.minecraftforge" && parts[1].contains("forge"))
+                    || (parts[0] == "net.neoforged" && parts[1].contains("neoforge")))
+            {
+                continue;
+            }
+
+            let existing_url = obj
+                .get("url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let has_req = obj.get("serverreq").and_then(|v| v.as_bool()).unwrap_or(false)
+                || obj.get("clientreq").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_legacy_prefix = name.starts_with("net.minecraftforge:")
+                || name.starts_with("de.oceanlabs.")
+                || name.starts_with("com.typesafe")
+                || name.starts_with("org.scala-lang")
+                || name.starts_with("lzma:")
+                || name.starts_with("java3d:");
+
+            let chosen_url = if let Some(u) = existing_url {
+                u
+            } else if has_req {
+                default_repo_forge.to_string()
+            } else if is_legacy_prefix {
+                maven_forge_base.to_string()
+            } else {
+                continue;
+            };
+
+            obj.insert("url".into(), Value::String(chosen_url.clone()));
+            if !is_offline && parts.len() >= 3 && chosen_url.starts_with("https://") {
+                let base = if chosen_url.ends_with('/') {
+                    chosen_url
+                } else {
+                    format!("{}/", chosen_url)
+                };
+                let probe_url = format!(
+                    "{}{}/{}/{}/{}-{}.jar",
+                    base,
+                    parts[0].replace('.', "/"),
+                    parts[1],
+                    parts[2],
+                    parts[1],
+                    parts[2]
+                );
+                probe_targets.push((idx, probe_url));
+            }
+        }
+
+        if !probe_targets.is_empty() {
+            let checks = join_all(probe_targets.into_iter().map(|(idx, probe_url)| async move {
+                let is_404 = matches!(
+                    http.head(&probe_url).timeout(Duration::from_secs(8)).send().await,
+                    Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND
+                );
+                (idx, is_404)
+            }))
+            .await;
+            for (idx, is_404) in checks {
+                if is_404 && let Some(obj) = libs_arr.get_mut(idx).and_then(|v| v.as_object_mut()) {
+                    obj.insert("url".into(), Value::String(fallback_maven.to_string()));
                 }
             }
         }
@@ -246,14 +333,23 @@ pub async fn run_forge_installer(
     validate_java_executable(java_path)?;
     let safe_root = assert_renderer_write_sandbox(root_path, AccessMode::Write)?;
     let safe_installer = assert_read_sandbox_opts(installer_path, true, false)?;
-    if safe_installer
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .as_deref()
-        != Some("jar")
+    let data_dir = safe_data_dir();
+    let installers_root = std::fs::canonicalize(data_dir.join("installers"))
+        .unwrap_or_else(|_| data_dir.join("installers"));
+    let instances_root = std::fs::canonicalize(data_dir.join("instances"))
+        .unwrap_or_else(|_| data_dir.join("instances"));
+    if !safe_installer.starts_with(&installers_root)
+        || safe_installer
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .as_deref()
+            != Some("jar")
     {
-        return Err("L'installeur Forge doit être un fichier .jar.".into());
+        return Err("Installeur Forge invalide : doit être un fichier .jar dans installers/.".into());
+    }
+    if !safe_root.starts_with(&instances_root) {
+        return Err("Dossier cible Forge invalide : doit se trouver dans instances/.".into());
     }
     let profiles = safe_root.join("launcher_profiles.json");
     if !profiles.exists() {

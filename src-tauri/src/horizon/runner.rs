@@ -116,6 +116,19 @@ pub async fn run_horizon_args(
         }));
     }
 
+    if is_e2e
+        && let Some(local_ver) = super::install::read_local_horizon_version()
+        && !super::is_version_at_least(&local_ver, "1.4.3")
+    {
+        let msg = "Cette fonctionnalité requiert Horizon v1.4.3 ou supérieur.";
+        return Ok(json!({
+            "exitCode": -1,
+            "lastJson": { "type": "ERROR", "message": msg },
+            "success": false,
+            "error": msg
+        }));
+    }
+
     if let Err(err) = verify_horizon_binary_integrity(client, &exe).await {
         let _ = app.emit("horizon-status", json!({ "type": "ERROR", "message": err }));
         return Ok(json!({

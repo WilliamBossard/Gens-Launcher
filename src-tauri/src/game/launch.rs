@@ -25,7 +25,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Semaphore;
@@ -402,7 +402,11 @@ impl GameManager {
             return Err("Lancement annulé par l'utilisateur.".into());
         }
 
-        // 2. Client JAR (ou override)
+        // 2. Client JAR (ou override + copie vers versions/<custom>/<custom>.jar si absent)
+        let has_mc_jar_override = opts
+            .pointer("/overrides/minecraftJar")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty());
         let client_jar = opts
             .pointer("/overrides/minecraftJar")
             .and_then(|v| v.as_str())
@@ -436,6 +440,25 @@ impl GameManager {
                 );
             }
         }
+        let client_jar = if let Some(cust) = ver_custom.filter(|_| !has_mc_jar_override) {
+            let custom_jar = root
+                .join("versions")
+                .join(cust)
+                .join(format!("{}.jar", cust));
+            if !custom_jar.is_file() && client_jar.is_file() {
+                if let Some(parent) = custom_jar.parent() {
+                    let _ = tokio::fs::create_dir_all(parent).await;
+                }
+                let _ = tokio::fs::copy(&client_jar, &custom_jar).await;
+            }
+            if custom_jar.is_file() {
+                custom_jar
+            } else {
+                client_jar
+            }
+        } else {
+            client_jar
+        };
         if abort_flag.load(Ordering::SeqCst) {
             return Err("Lancement annulé par l'utilisateur.".into());
         }
@@ -451,16 +474,16 @@ impl GameManager {
         {
             let forge_jar = assert_read_sandbox_opts(forge_path_raw, true, false)?;
             let forge_jar_for_legacy = forge_jar.clone();
-            let root_c = root.clone();
-            let ver_c = ver_number.to_string();
-            let libs_c = libs_dir.clone();
-            let client_c = client_jar.clone();
-            let opts_c = opts.clone();
-            let (fw_json, extra_jvm, is_legacy) = tokio::task::spawn_blocking(move || {
-                resolve_forged_wrapped(&root_c, &ver_c, &forge_jar, &libs_c, &client_c, &opts_c)
-            })
-            .await
-            .map_err(|e| e.to_string())??;
+            let (fw_json, extra_jvm, is_legacy) = resolve_forged_wrapped(
+                http,
+                &root,
+                ver_number,
+                &forge_jar,
+                &libs_dir,
+                &client_jar,
+                opts,
+            )
+            .await?;
             fw_extra_jvm = extra_jvm;
             if is_legacy {
                 legacy_forge_jar = Some(forge_jar_for_legacy);
@@ -567,8 +590,14 @@ impl GameManager {
                 }
             }
 
-            // Native classifier (avec fallback natives-macos sur macOS et vérif cache hors-ligne)
-            let native_obj = if cfg!(target_os = "windows") {
+            let parsed_ver_nat = parse_mc_version(ver_number);
+            let is_modern_natives =
+                parsed_ver_nat.0 >= 26 || (parsed_ver_nat.0 == 1 && parsed_ver_nat.1 >= 19);
+
+            // Native classifier (ignoré pour MC >= 1.19, avec fallback natives-macos sur macOS)
+            let native_obj = if is_modern_natives {
+                None
+            } else if cfg!(target_os = "windows") {
                 lib.pointer("/downloads/classifiers/natives-windows")
             } else if cfg!(target_os = "macos") {
                 lib.pointer("/downloads/classifiers/natives-osx")
@@ -675,9 +704,18 @@ impl GameManager {
             }
         }
 
-        // Extraire les natives si le marqueur .natives_complete est absent
+        // Extraire les natives si MC < 1.19 et que .natives_complete est absent ;
+        // pour MC >= 1.19, créer les sous-dossiers java/jna/lwjgl/netty (Node handler.js parity).
+        let parsed_ver_nat = parse_mc_version(ver_number);
+        let is_modern_natives =
+            parsed_ver_nat.0 >= 26 || (parsed_ver_nat.0 == 1 && parsed_ver_nat.1 >= 19);
+        if is_modern_natives {
+            for sub in ["java", "jna", "lwjgl", "netty"] {
+                let _ = tokio::fs::create_dir_all(natives_dir.join(sub)).await;
+            }
+        }
         let natives_stamp = natives_dir.join(".natives_complete");
-        if !native_jars.is_empty() && !natives_stamp.is_file() {
+        if !is_modern_natives && !native_jars.is_empty() && !natives_stamp.is_file() {
             let nat_dir_c = natives_dir.clone();
             let jars_c = native_jars;
             tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -1192,11 +1230,21 @@ impl GameManager {
             args.push(s);
         }
 
-        let log_file_path = opts
+        let log_file_path = if let Some(p) = opts
             .get("logFilePath")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-            .and_then(|p| assert_renderer_write_sandbox(p, AccessMode::Write).ok());
+        {
+            let validated = assert_renderer_write_sandbox(p, AccessMode::Write)?;
+            let logs_root = std::fs::canonicalize(safe_data_dir().join("logs"))
+                .unwrap_or_else(|_| safe_data_dir().join("logs"));
+            if !validated.starts_with(&logs_root) {
+                return Err("Chemin de log invalide : doit se trouver dans logs/.".into());
+            }
+            Some(validated)
+        } else {
+            None
+        };
 
         let detached = opts
             .pointer("/overrides/detached")
@@ -1228,6 +1276,16 @@ impl GameManager {
             }
         }
         let _ = app.emit("mc-started", json!({ "instanceId": inst_id }));
+
+        if std::env::args().any(|a| a.starts_with("--auto-launch=")) {
+            let app_hide = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if let Some(win) = app_hide.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            });
+        }
 
         let secret_tok = if auth_token.len() > 8 {
             Some(auth_token)

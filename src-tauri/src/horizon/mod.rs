@@ -17,7 +17,7 @@ use crate::sandbox::safe_data_dir;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
-fn is_version_at_least(ver: &str, min_ver: &str) -> bool {
+pub(crate) fn is_version_at_least(ver: &str, min_ver: &str) -> bool {
     let parse = |s: &str| -> (u64, u64, u64) {
         let mut parts = s
             .trim()

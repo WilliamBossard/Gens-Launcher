@@ -116,7 +116,7 @@ pub(super) fn default_os_jvm_arg(os_name: &str) -> &'static str {
 }
 
 pub(super) fn match_arch(current_arch: &str, rule_arch: &str) -> bool {
-    if rule_arch.is_empty() {
+    if rule_arch.is_empty() || rule_arch.len() > 32 {
         return false;
     }
     if rule_arch == current_arch {
@@ -125,14 +125,48 @@ pub(super) fn match_arch(current_arch: &str, rule_arch: &str) -> bool {
     if current_arch == "arm64" && rule_arch == "aarch64" {
         return true;
     }
-    if rule_arch == "^x86$" {
-        return current_arch == "x86";
-    }
-    if rule_arch == "^x86_64$" || rule_arch == "^amd64$" {
+    if rule_arch == "^amd64$" {
         return current_arch == "x86_64";
     }
-    if rule_arch == "^arm64$" || rule_arch == "^aarch64$" {
+    if rule_arch == "^aarch64$" {
         return current_arch == "arm64";
+    }
+    if !rule_arch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_^$|()-".contains(&b))
+    {
+        return false;
+    }
+    let trimmed = rule_arch
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(rule_arch);
+    for branch in trimmed.split('|') {
+        let mut pat = branch.trim();
+        let anchored_start = pat.starts_with('^');
+        if anchored_start {
+            pat = &pat[1..];
+        }
+        let anchored_end = pat.ends_with('$');
+        if anchored_end {
+            pat = &pat[..pat.len() - 1];
+        }
+        let pat = pat
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(pat);
+        if pat.is_empty() {
+            continue;
+        }
+        let matched = match (anchored_start, anchored_end) {
+            (true, true) => current_arch == pat,
+            (true, false) => current_arch.starts_with(pat),
+            (false, true) => current_arch.ends_with(pat),
+            (false, false) => current_arch.contains(pat),
+        };
+        if matched {
+            return true;
+        }
     }
     false
 }
