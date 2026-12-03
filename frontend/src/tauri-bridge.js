@@ -14,7 +14,7 @@
         appData: "",
         platform: navigator.userAgent.includes("Windows") ? "win32" : (navigator.userAgent.includes("Mac") ? "darwin" : "linux"),
         arch: "x64",
-        version: "1.9.4",
+        version: "2.0.0",
         homedir: "",
         username: "user",
         hostname: "localhost",

@@ -1,6 +1,6 @@
 [package]
 name = "gens-launcher"
-version = "1.9.4"
+version = "2.0.0"
 description = "Gens Launcher — Minecraft Launcher (Rust + Tauri v2)"
 authors = ["William Bossard"]
 edition = "2024"
