@@ -235,9 +235,31 @@ pub fn save_temp_copy(
     let same = {
         #[cfg(target_os = "windows")]
         {
-            norm_src
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&norm_real.to_string_lossy())
+            fn strip_verbatim(s: &str) -> std::borrow::Cow<'_, str> {
+                if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                    std::borrow::Cow::Owned(format!(r"\\{rest}"))
+                } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+                    std::borrow::Cow::Borrowed(rest)
+                } else {
+                    std::borrow::Cow::Borrowed(s)
+                }
+            }
+            let src_s = norm_src.to_string_lossy();
+            let real_s = norm_real.to_string_lossy();
+            let src_clean = strip_verbatim(&src_s);
+            let real_clean = strip_verbatim(&real_s);
+            if src_clean.eq_ignore_ascii_case(&real_clean) {
+                true
+            } else if src_clean.contains('~') {
+                norm_src.ancestors().all(|a| {
+                    a.as_os_str().is_empty()
+                        || fs::symlink_metadata(a)
+                            .map(|m| !m.file_type().is_symlink())
+                            .unwrap_or(false)
+                })
+            } else {
+                false
+            }
         }
         #[cfg(target_os = "macos")]
         {
