@@ -93,7 +93,7 @@ export function setup() {
                 const modPath = path.join(instDir, relModPath);
                 const _resolvedMod = path.resolve(modPath);
                 const _resolvedInst = path.resolve(instDir);
-                if (!relModPath || BLOCKED_OVERRIDE_ROOTS.has(topSeg) || !window.isPathInsideDir(_resolvedMod, _resolvedInst) || _resolvedMod.toLowerCase() === _resolvedInst.toLowerCase()) {
+                if (!relModPath || BLOCKED_OVERRIDE_ROOTS.includes(topSeg) || !window.isPathInsideDir(_resolvedMod, _resolvedInst) || _resolvedMod.toLowerCase() === _resolvedInst.toLowerCase()) {
                     failedCount++;
                     downloadedCount++;
                     continue;
@@ -268,7 +268,7 @@ export function setup() {
                 const modPath = path.join(instDir, relModPath);
                 const _resolvedMod = path.resolve(modPath);
                 const _resolvedInst = path.resolve(instDir);
-                if (!relModPath || BLOCKED_OVERRIDE_ROOTS.has(topSeg) || !window.isPathInsideDir(_resolvedMod, _resolvedInst) || _resolvedMod.toLowerCase() === _resolvedInst.toLowerCase()) {
+                if (!relModPath || BLOCKED_OVERRIDE_ROOTS.includes(topSeg) || !window.isPathInsideDir(_resolvedMod, _resolvedInst) || _resolvedMod.toLowerCase() === _resolvedInst.toLowerCase()) {
                     sysLog(`SECURITE : Path traversal bloque dans mrpack : ${modFile.path}`, true);
                     failedCount++;
                     downloadedCount++;

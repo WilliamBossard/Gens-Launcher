@@ -159,7 +159,7 @@ document.querySelectorAll(".console-level-btn").forEach((btn) => {
     });
 });
 
-$("btn-pause-logs")?.addEventListener("click", (ev) => {
+$("btn-pause-logs")?.addEventListener("click", (/** @type {any} */ ev) => {
     _consoleAutoScrollPaused = !_consoleAutoScrollPaused;
     const btn = /** @type {HTMLElement | null} */ (ev.currentTarget);
     if (btn) {

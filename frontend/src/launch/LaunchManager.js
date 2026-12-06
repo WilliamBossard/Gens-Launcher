@@ -604,15 +604,15 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
                             opts.forge = installerPath;
                         } else {
                             sysLog(`Installation Forge terminée.`);
-                            const instVersionsDir = path.join(instancePath, "versions");
-                            if (await window.existsSafe(instVersionsDir)) {
-                                const instSubDirs = await fs.promises.readdir(instVersionsDir);
-                                const forgeDir = instSubDirs.find(matchesLoaderProfileDir);
-                                if (forgeDir) {
-                                    opts.version.custom = forgeDir;
-                                } else {
-                                    opts.forge = installerPath;
-                                }
+                            const postPrep = await ipcRenderer.invoke("prepare-forge-installer", {
+                                instanceDir: instancePath,
+                                loader: inst.loader,
+                                mcVersion: inst.version,
+                                loaderVersion: inst.loaderVersion,
+                                offline: true,
+                            }).catch(() => null);
+                            if (postPrep?.customVersion) {
+                                opts.version.custom = postPrep.customVersion;
                             } else {
                                 opts.forge = installerPath;
                             }

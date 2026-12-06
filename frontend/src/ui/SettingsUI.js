@@ -19,6 +19,7 @@ export function setupSettings() {
     window.updateJavaButtonsDisplay = async () => {
         let cachedScanRes = null;
         const javaVersions = [25, 21, 17, 8];
+        /** @type {Record<string, boolean>} */
         const managedStatus = await window.api.invoke("get-managed-java-status", { versions: javaVersions }).catch(() => ({}));
         for (const v of javaVersions) {
             const btn = $("btn-dl-java-" + v);
