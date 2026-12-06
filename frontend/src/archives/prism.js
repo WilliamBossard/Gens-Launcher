@@ -111,15 +111,12 @@ export function setup() {
                 }
             }
 
-            const BLOCKED_ITEMS = new Set(["mmc-pack.json", "instance.cfg", ".packignore", "instance.json", "instance.lock", "gens", "saves", "resourcepacks"]);
-            const entries = await fs.promises.readdir(contentSrc);
-            for (const item of entries) {
-                if (BLOCKED_ITEMS.has(item.toLowerCase())) continue;
-                const srcItem = path.join(contentSrc, item);
-                const destItem = path.join(instDir, item);
-                if (!window.isPathInsideDir(destItem, instDir)) continue;
-                await fs.promises.cp(srcItem, destItem, { recursive: true, force: true });
-            }
+            const BLOCKED_ITEMS = ["mmc-pack.json", "instance.cfg", ".packignore", "instance.json", "instance.lock", "gens", "saves", "resourcepacks"];
+            await window.api.invoke("copy-filtered-overrides", {
+                srcDir: contentSrc,
+                destDir: instDir,
+                blockedNames: BLOCKED_ITEMS,
+            });
 
             const instData = {
                 name: finalName,

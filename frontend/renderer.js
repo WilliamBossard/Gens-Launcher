@@ -125,19 +125,63 @@ ipcRenderer.on("update-downloaded", async () => {
         }
     }
 });
+/** @type {"all" | "info" | "warn" | "error"} */
+let _consoleLogLevel = "all";
+/** @type {boolean} */
+let _consoleAutoScrollPaused = false;
+
+window.isConsoleAutoScrollPaused = () => _consoleAutoScrollPaused;
+window.applyConsoleFilters = () => {
+    const filterInput = /** @type {HTMLInputElement | null} */ ($("console-filter"));
+    const filter = (filterInput?.value || "").toLowerCase();
+    const lines = document.querySelectorAll("#log-output .log-line");
+    lines.forEach((line) => {
+        const text = (line.textContent || "").toLowerCase();
+        const matchesText = !filter || text.includes(filter);
+        let matchesLevel = true;
+        if (_consoleLogLevel === "error") {
+            matchesLevel = line.classList.contains("log-error");
+        } else if (_consoleLogLevel === "warn") {
+            matchesLevel = line.classList.contains("log-warn") || line.classList.contains("log-error");
+        } else if (_consoleLogLevel === "info") {
+            matchesLevel = !line.classList.contains("log-warn") && !line.classList.contains("log-error");
+        }
+        line.classList.toggle("log-hidden", !(matchesText && matchesLevel));
+    });
+};
+
+document.querySelectorAll(".console-level-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+        const lvl = /** @type {"all" | "info" | "warn" | "error"} */ (btn.getAttribute("data-log-level") || "all");
+        _consoleLogLevel = lvl;
+        document.querySelectorAll(".console-level-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        window.applyConsoleFilters?.();
+    });
+});
+
+$("btn-pause-logs")?.addEventListener("click", (ev) => {
+    _consoleAutoScrollPaused = !_consoleAutoScrollPaused;
+    const btn = /** @type {HTMLElement | null} */ (ev.currentTarget);
+    if (btn) {
+        btn.classList.toggle("paused", _consoleAutoScrollPaused);
+        btn.textContent = _consoleAutoScrollPaused
+            ? (window.t?.("btn_resume_logs", "Reprendre") || "Reprendre")
+            : (window.t?.("btn_pause_logs", "Pause") || "Pause");
+    }
+});
+
+$("btn-clear-logs")?.addEventListener("click", () => {
+    const out = $("log-output");
+    if (out) out.innerHTML = "";
+});
+
 /** @type {ReturnType<typeof setTimeout> | null} */
 let _consoleFilterTimer = null;
-$("console-filter")?.addEventListener("input", (/** @type {any} */ e) => {
-    const rawValue = String(e.target?.value || "");
+$("console-filter")?.addEventListener("input", () => {
     if (_consoleFilterTimer) clearTimeout(_consoleFilterTimer);
     _consoleFilterTimer = setTimeout(() => {
         _consoleFilterTimer = null;
-        const filter = rawValue.toLowerCase();
-        const lines = document.querySelectorAll(".log-line");
-        lines.forEach((line) => {
-            const text = (line.textContent || "").toLowerCase();
-            line.classList.toggle("log-hidden", Boolean(filter && !text.includes(filter)));
-        });
+        window.applyConsoleFilters?.();
     }, 150);
 });
 
@@ -196,37 +240,22 @@ async function init() {
         window._serverStatusInterval = setInterval(() => {
             if (store.globalSettings.serverIp?.trim()) window.checkServerStatus();
         }, 120000);
-        const cachePath = path.join(store.dataDir, "versions_cache.json");
         try {
-            if (await window.existsSafe(cachePath)) {
-                const cached = JSON.parse(await fs.promises.readFile(cachePath, "utf8"));
-                if (Array.isArray(cached) && cached.length > 0) {
-                    store.rawVersions = cached;
-                    if (window.updateVersionList) window.updateVersionList(false);
-                }
+            const cached = await window.api.invoke("get-mojang-versions", { refresh: false });
+            if (Array.isArray(cached) && cached.length > 0) {
+                store.rawVersions = cached;
+                if (window.updateVersionList) window.updateVersionList(false);
             }
-        } catch (/** @type {any} */ _) {  }
+        } catch (/** @type {any} */ _) { }
 
         (async () => {
-            const manifestUrls = [
-                "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
-                "https://launchermeta.mojang.com/mc/game/version_manifest.json"
-            ];
-            for (const manifestUrl of manifestUrls) {
-                try {
-                    const fetchFn = typeof window.fetchWithTimeout === 'function'
-                        ? (/** @type {string} */ u) => window.fetchWithTimeout(u, { timeout: 7000 })
-                        : fetch;
-                    const res = await fetchFn(manifestUrl);
-                    if (!res.ok) continue;
-                    const data = await res.json();
-                    if (!data || !Array.isArray(data.versions)) continue;
-                    store.rawVersions = data.versions;
-                    window.safeWriteJSONAsync(cachePath, data.versions);
+            try {
+                const fresh = await window.api.invoke("get-mojang-versions", { refresh: true });
+                if (Array.isArray(fresh) && fresh.length > 0) {
+                    store.rawVersions = fresh;
                     if (window.updateVersionList) window.updateVersionList(false);
-                    break;
-                } catch (/** @type {any} */ _) {  }
-            }
+                }
+            } catch (/** @type {any} */ _) { }
         })();
     } catch (/** @type {any} */ e) {
         console.error("Critical error in init():", e);
@@ -284,12 +313,10 @@ const getRealName = async (/** @type {string} */ safeName) => {
     }
     if (_realNameCache.has(safeName)) return _realNameCache.get(safeName) || safeName;
     try {
-        const metaPath = await window.resolveHorizonFilePath('metadata', `meta_${safeName}.json`);
-        await window.api.fs.promises.access(metaPath);
-        const meta = JSON.parse(await window.api.fs.promises.readFile(metaPath, "utf8"));
-        if (meta.realName) {
-            _realNameCache.set(safeName, meta.realName);
-            return meta.realName;
+        const res = await window.api.invoke("read-horizon-json", { category: "metadata", file: `meta_${safeName}.json` });
+        if (res?.exists && typeof res.data?.realName === "string" && res.data.realName) {
+            _realNameCache.set(safeName, res.data.realName);
+            return res.data.realName;
         }
     } catch (/** @type {any} */ e) { }
     _realNameCache.set(safeName, safeName);
@@ -374,10 +401,7 @@ async function renderHorizonQuotaPanel(el, data, persistCache = true) {
     el.querySelector('#btn-refresh-quota')?.addEventListener('click', () => window.refreshHorizonQuota());
     if (persistCache) {
         try {
-            const quotaCachePath = window.getHorizonWritePath('cache', "horizon_quota_cache.json");
-            const cacheDir = window.api.path.dirname(quotaCachePath);
-            try { await window.api.fs.promises.access(cacheDir); } catch (/** @type {any} */ e) { await window.api.fs.promises.mkdir(cacheDir, { recursive: true }); }
-            await window.api.fs.promises.writeFile(quotaCachePath, JSON.stringify(data), "utf8");
+            await window.api.invoke("write-horizon-json", { category: "cache", file: "horizon_quota_cache.json", data });
         } catch (/** @type {any} */ e) { }
     }
 }
@@ -403,8 +427,6 @@ window.api.on("horizon-status", async (data) => {
         }
         const richIndex = /** @type {Record<string, any>} */ ({});
         (data.richData || []).forEach((/** @type {any} */ r) => { richIndex[r.name] = r; });
-        const horizonBinPath = window.api.path.join(window.api.appData, "GensLauncher", "bin");
-        const fileExists = async (/** @type {string} */ p) => { try { await window.api.fs.promises.access(p); return true; } catch (/** @type {any} */ e) { return false; } };
         const buildCardHtml = async (/** @type {string} */ instName) => {
             const localInst = store.allInstances.find(i => window.safeDir(i.name) === instName || i.name === instName);
             const isLocal = !!localInst;
@@ -426,38 +448,17 @@ window.api.on("horizon-status", async (data) => {
                 const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(localInst.name));
                 const customIcon = localInst.icon || "";
 
-                if (localInst._iconCacheBuster) {
-                    const pngPath = window.api.path.join(instFolder, "icon.png");
-                    const jpgPath = window.api.path.join(instFolder, "icon.jpg");
-                    let targetPath = null;
-                    if (customIcon && customIcon.startsWith("file://")) {
-                        targetPath = decodeURI(customIcon.replace(/file:\/\/\/?/, ""));
-                    } else if (!customIcon) {
-                        const [hasPng, hasJpg] = await Promise.all([fileExists(pngPath), fileExists(jpgPath)]);
-                        if (hasPng) targetPath = pngPath;
-                        else if (hasJpg) targetPath = jpgPath;
-                    }
-                    if (targetPath && await fileExists(targetPath)) {
-                        iconSrc = `${window.pathToFileUrl(targetPath.replace(/\\/g, "/"))}?t=${localInst._iconCacheBuster}`;
+                if (customIcon && !customIcon.startsWith("file://")) {
+                    iconSrc = customIcon;
+                } else {
+                    const foundIcon = await window.api.invoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+                    if (foundIcon?.path) {
+                        const baseUrl = window.pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
+                        iconSrc = localInst._iconCacheBuster ? `${baseUrl}?t=${localInst._iconCacheBuster}` : baseUrl;
                     } else if (customIcon) {
-                        iconSrc = customIcon;
+                        iconSrc = localInst._iconCacheBuster ? `${customIcon}?t=${localInst._iconCacheBuster}` : customIcon;
                     } else {
                         iconSrc = (/** @type {any} */ (store.defaultIcons))[localInst.loader] || store.defaultIcons.vanilla;
-                    }
-                } else {
-                    if (customIcon) {
-                        iconSrc = customIcon;
-                    } else {
-                        const pngPath = window.api.path.join(instFolder, "icon.png");
-                        const jpgPath = window.api.path.join(instFolder, "icon.jpg");
-                        const [hasPng, hasJpg] = await Promise.all([fileExists(pngPath), fileExists(jpgPath)]);
-                        if (hasPng) {
-                            iconSrc = window.pathToFileUrl(pngPath.replace(/\\/g, "/"));
-                        } else if (hasJpg) {
-                            iconSrc = window.pathToFileUrl(jpgPath.replace(/\\/g, "/"));
-                        } else {
-                            iconSrc = (/** @type {any} */ (store.defaultIcons))[localInst.loader] || store.defaultIcons.vanilla;
-                        }
                     }
                 }
             } else {
@@ -507,10 +508,7 @@ window.api.on("horizon-status", async (data) => {
             });
         });
         try {
-            const cachePath = window.getHorizonWritePath('cache', "horizon_cloud_cache.json");
-            const cacheDir = window.api.path.dirname(cachePath);
-            try { await window.api.fs.promises.access(cacheDir); } catch (/** @type {any} */ e) { await window.api.fs.promises.mkdir(cacheDir, { recursive: true }); }
-            await window.api.fs.promises.writeFile(cachePath, JSON.stringify(data), "utf8");
+            await window.api.invoke("write-horizon-json", { category: "cache", file: "horizon_cloud_cache.json", data });
         } catch (/** @type {any} */ e) { }
         return;
     }
@@ -876,11 +874,11 @@ window.ctxRestoreCloud = async () => {
     await window.horizonScheduleCloudRefresh({ refreshQuota: true });
     const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(targetName));
     const jsonPath = window.api.path.join(instFolder, "instance.json");
-    let realInst = null;
+    let inspected = null;
     try {
-        await window.api.fs.promises.access(jsonPath);
-        realInst = JSON.parse(await window.api.fs.promises.readFile(jsonPath, "utf8"));
-    } catch (/** @type {any} */ e) { }
+        inspected = await window.api.invoke("inspect-instance-folder", { instanceDir: instFolder });
+    } catch (_) {}
+    const realInst = inspected?.foundJson ? inspected.instanceJson : null;
     if (realInst) {
         const phantomInst = store.allInstances[idx];
         const safeIcon = (phantomInst && phantomInst.icon && (!realInst.icon || String(realInst.icon).startsWith("file://")))
@@ -912,24 +910,9 @@ window.ctxRestoreCloud = async () => {
             await window.mergeInstanceConfigFromDisk(targetSlug);
         }
     } else {
-        let dVer = "1.20.4", dLoader = "vanilla", dLoaderVer = "";
-        const vDir = window.api.path.join(instFolder, "versions");
-        let vDirExists = false;
-        try { await window.api.fs.promises.access(vDir); vDirExists = true; } catch (/** @type {any} */ e) { }
-        if (vDirExists) {
-            try {
-                const subDirs = await window.api.fs.promises.readdir(vDir);
-                if (subDirs.length > 0) {
-                    const vName = subDirs[0].toLowerCase();
-                    const matchMC = vName.match(/(?:^|[^.\d])(1\.\d+(?:\.\d+)?)(?:[^.\d]|$)/);
-                    if (matchMC) dVer = matchMC[1];
-                    if (vName.includes("fabric")) dLoader = "fabric";
-                    else if (vName.includes("neoforge")) dLoader = "neoforge";
-                    else if (vName.includes("forge")) dLoader = "forge";
-                    else if (vName.includes("quilt")) dLoader = "quilt";
-                }
-            } catch (/** @type {any} */ e) { }
-        }
+        const dVer = inspected?.detectedVersion || "1.20.4";
+        const dLoader = inspected?.detectedLoader || "vanilla";
+        const dLoaderVer = "";
         store.allInstances[idx] = {
             name: targetName,
             version: dVer,
@@ -1041,14 +1024,10 @@ window.refreshHorizonQuota = async () => {
     if (!el) return;
     if (!window._lastQuotaHtml) {
         try {
-            const quotaCachePath = await window.resolveHorizonFilePath('cache', "horizon_quota_cache.json");
-            try {
-                await window.api.fs.promises.access(quotaCachePath);
-                const cached = JSON.parse(await window.api.fs.promises.readFile(quotaCachePath, "utf8"));
-                if (cached && cached.type === "QUOTA") {
-                    await renderHorizonQuotaPanel(el, cached, false);
-                }
-            } catch (/** @type {any} */ e) { }
+            const res = await window.api.invoke("read-horizon-json", { category: "cache", file: "horizon_quota_cache.json" });
+            if (res?.exists && res.data && res.data.type === "QUOTA") {
+                await renderHorizonQuotaPanel(el, res.data, false);
+            }
         } catch (/** @type {any} */ _) { if (_ && _.code !== 'ENOENT') console.error('[renderer.js] Erreur silencieuse interceptée:', _.message || _); }
     }
     if (!window._lastQuotaHtml) {

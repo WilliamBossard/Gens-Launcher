@@ -10,10 +10,15 @@
   IfFileExists "$LOCALAPPDATA\Programs\Gens Launcher\Uninstall Gens Launcher.exe" 0 +2
     ExecWait '"$LOCALAPPDATA\Programs\Gens Launcher\Uninstall Gens Launcher.exe" /S'
 
-  ; 3. Custom installation path registered by electron-builder in HKCU Uninstall registry
-  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\com.gens.launcher" "UninstallString"
+  ; 3. Target installation directory if user chose a custom path previously
+  IfFileExists "$INSTDIR\Uninstall Gens Launcher.exe" 0 +2
+    ExecWait '"$INSTDIR\Uninstall Gens Launcher.exe" /S'
+
+  ; 4. Custom installation path registered by electron-builder in HKCU Uninstall registry.
+  ;    Checking InstallLocation + "Uninstall Gens Launcher.exe" guarantees we only invoke
+  ;    the legacy Electron uninstaller and never Tauri's own uninstall.exe on Rust -> Rust updates.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\com.gens.launcher" "InstallLocation"
   StrCmp $0 "" +3 0
-    ; Run silently only if it is the legacy Electron uninstaller (not our own Tauri uninstaller)
-    IfFileExists "$0" 0 +2
-      ExecWait '$0 /S'
+    IfFileExists "$0\Uninstall Gens Launcher.exe" 0 +2
+      ExecWait '"$0\Uninstall Gens Launcher.exe" /S'
 !macroend

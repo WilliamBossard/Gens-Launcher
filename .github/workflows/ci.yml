@@ -75,3 +75,22 @@ jobs:
       - name: Run TypeScript Check
         working-directory: frontend
         run: npx -y typescript@latest -p tsconfig.json --noEmit
+
+      - name: Run IPC Contract & Bridge Tests
+        run: node --test tests/ipc-contract.test.mjs
+
+  security-audit:
+    name: Rust Dependency Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Run RustSec Audit (cargo-audit)
+        working-directory: src-tauri
+        run: cargo audit

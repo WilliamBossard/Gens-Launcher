@@ -79,7 +79,9 @@ async fn ipc_send(
         "update-discord" => {
             let discord = Arc::clone(&state.discord);
             tokio::task::spawn_blocking(move || {
-                let _ = discord.update_activity(&data);
+                if let Err(e) = discord.update_activity(&data) {
+                    system::main_log(&format!("[Discord] Erreur update_activity : {}", e));
+                }
             });
         }
         "cancel-login-microsoft" => {
@@ -187,7 +189,9 @@ async fn ipc_send(
         "restart_app" => state.updater.restart_and_install(&app),
         "relaunch-app" => app.restart(),
         "quit-app" => app.exit(0),
-        _ => {}
+        other => {
+            system::main_log(&format!("[IPC] Canal ipc_send inconnu ignoré : {}", other));
+        }
     }
     Ok(())
 }
@@ -333,8 +337,35 @@ fn setup_system_tray(app: &tauri::App) {
     }
 }
 
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_string();
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".into()
+        };
+        system::main_log(&format!(
+            "[PANIC] thread='{}' at {} — {}",
+            thread, location, msg
+        ));
+        default_hook(info);
+    }));
+}
+
 fn main() {
     system::init_main_log();
+    install_panic_hook();
     system::main_log("Gens Launcher (Rust + Tauri v2) démarré.");
     horizon::migrate_legacy_bin();
 
@@ -448,6 +479,33 @@ fn main() {
             commands::cmd_write_secure_json,
             commands::cmd_auto_backup_instance,
             commands::cmd_collect_crash_logs,
+            commands::cmd_bootstrap_storage,
+            commands::cmd_verify_repair_instance,
+            commands::cmd_analyze_crash,
+            commands::cmd_detect_required_java_version,
+            commands::cmd_sync_servers_dat,
+            commands::cmd_ensure_loader_profile,
+            commands::cmd_prepare_forge_installer,
+            commands::cmd_find_managed_java,
+            commands::cmd_detect_loader_from_folder,
+            commands::cmd_copy_filtered_overrides,
+            commands::cmd_inject_default_instance_files,
+            commands::cmd_rename_horizon_instance,
+            commands::cmd_has_instance_libraries,
+            commands::cmd_get_managed_java_status,
+            commands::cmd_set_default_instance_profile,
+            commands::cmd_read_horizon_json,
+            commands::cmd_load_skin_caches,
+            commands::cmd_write_horizon_json,
+            commands::cmd_get_mojang_versions,
+            commands::cmd_inspect_instance_folder,
+            commands::cmd_find_instance_icon,
+            commands::cmd_clean_instance_icons,
+            commands::cmd_read_servers_dat_ips,
+            commands::cmd_list_instance_content,
+            commands::cmd_toggle_instance_content,
+            commands::cmd_delete_instance_content,
+            commands::cmd_list_instance_worlds,
         ])
         .setup(move |app| {
             setup_system_tray(app);

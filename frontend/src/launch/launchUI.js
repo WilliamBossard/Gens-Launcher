@@ -38,7 +38,7 @@ export function setupLauncher() {
         const isAnyRunning = store.activeInstances.size > 0;
         const isAnyBusy = store.busyInstances ? store.busyInstances.size > 0 : false;
         const lockUI = isThisRunning || isThisBusy || (!store.globalSettings.multiInstance && (isAnyRunning || isAnyBusy));
-        ["btn-edit", "btn-mods", "btn-delete", "btn-copy", "btn-export"].forEach((id) => {
+        ["btn-edit", "btn-mods", "btn-delete", "btn-copy", "btn-export", "btn-repair"].forEach((id) => {
             const el = /** @type {HTMLButtonElement | null} */ (document.getElementById(id));
             if (el) el.disabled = lockUI;
         });
@@ -202,6 +202,13 @@ export function setupLauncher() {
                         if (logBuffer.length > 0) {
                             window.appendLog(logBuffer.join(""));
                             logBuffer = [];
+                            window.applyConsoleFilters?.();
+                            if (window.isConsoleAutoScrollPaused?.()) {
+                                // Keep scroll position stable when paused
+                            } else {
+                                const out = document.getElementById("log-output");
+                                if (out) out.scrollTop = out.scrollHeight;
+                            }
                         }
                         logTimer = null;
                     }, 150);

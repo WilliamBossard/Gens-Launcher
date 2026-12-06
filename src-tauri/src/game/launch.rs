@@ -14,7 +14,8 @@ use crate::game_validation::{
     validate_launch_overrides, validate_safe_segment,
 };
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, safe_data_dir, AccessMode,
+    assert_read_sandbox_opts, assert_renderer_write_sandbox, is_under, resolve_nearest_real_path,
+    safe_data_dir, AccessMode,
 };
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -1236,9 +1237,8 @@ impl GameManager {
             .filter(|s| !s.is_empty())
         {
             let validated = assert_renderer_write_sandbox(p, AccessMode::Write)?;
-            let logs_root = std::fs::canonicalize(safe_data_dir().join("logs"))
-                .unwrap_or_else(|_| safe_data_dir().join("logs"));
-            if !validated.starts_with(&logs_root) {
+            let logs_root = resolve_nearest_real_path(&safe_data_dir().join("logs"));
+            if !is_under(&validated, &logs_root) {
                 return Err("Chemin de log invalide : doit se trouver dans logs/.".into());
             }
             Some(validated)

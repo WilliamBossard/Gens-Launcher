@@ -3,8 +3,8 @@
 use super::rules::is_modern_forge;
 use crate::game_validation::validate_java_executable;
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, safe_data_dir, write_atomic,
-    AccessMode,
+    assert_read_sandbox_opts, assert_renderer_write_sandbox, is_under, resolve_nearest_real_path,
+    safe_data_dir, write_atomic, AccessMode,
 };
 use futures_util::future::join_all;
 use reqwest::Client;
@@ -334,11 +334,9 @@ pub async fn run_forge_installer(
     let safe_root = assert_renderer_write_sandbox(root_path, AccessMode::Write)?;
     let safe_installer = assert_read_sandbox_opts(installer_path, true, false)?;
     let data_dir = safe_data_dir();
-    let installers_root = std::fs::canonicalize(data_dir.join("installers"))
-        .unwrap_or_else(|_| data_dir.join("installers"));
-    let instances_root = std::fs::canonicalize(data_dir.join("instances"))
-        .unwrap_or_else(|_| data_dir.join("instances"));
-    if !safe_installer.starts_with(&installers_root)
+    let installers_root = resolve_nearest_real_path(&data_dir.join("installers"));
+    let instances_root = resolve_nearest_real_path(&data_dir.join("instances"));
+    if !is_under(&safe_installer, &installers_root)
         || safe_installer
             .extension()
             .and_then(|e| e.to_str())
@@ -348,7 +346,7 @@ pub async fn run_forge_installer(
     {
         return Err("Installeur Forge invalide : doit être un fichier .jar dans installers/.".into());
     }
-    if !safe_root.starts_with(&instances_root) {
+    if !is_under(&safe_root, &instances_root) {
         return Err("Dossier cible Forge invalide : doit se trouver dans instances/.".into());
     }
     let profiles = safe_root.join("launcher_profiles.json");
@@ -384,4 +382,190 @@ pub async fn run_forge_installer(
             "stderr": stderr
         }))
     }
+}
+
+fn is_valid_sha1_hex(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+async fn fetch_sha1_text(http: &Client, url: &str) -> Option<String> {
+    let resp = http
+        .get(url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let txt = resp.text().await.ok()?;
+    let tok = txt.split_whitespace().next()?.trim().to_lowercase();
+    if is_valid_sha1_hex(&tok) {
+        Some(tok)
+    } else {
+        None
+    }
+}
+
+/// Inspect Forge/NeoForge profile state in `<instance_dir>` and validate/prepare
+/// the cached installer JAR in `$DATA/installers/`.
+pub async fn prepare_forge_installer(
+    http: &Client,
+    instance_dir: &str,
+    loader: &str,
+    mc_version: &str,
+    loader_version: &str,
+    offline: bool,
+) -> Result<Value, String> {
+    if loader != "forge" && loader != "neoforge" {
+        return Err(format!("Loader invalide: {}", loader));
+    }
+    let mc_ver = mc_version.trim();
+    let loader_ver = loader_version.trim();
+    if loader_ver.is_empty()
+        || !loader_ver
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(format!("Version de {} invalide ({}).", loader, loader_ver));
+    }
+
+    let root = assert_renderer_write_sandbox(instance_dir, AccessMode::Write)?;
+    let installers_dir = safe_data_dir().join("installers");
+    tokio::fs::create_dir_all(&installers_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let installer_name = format!("{}-{}-{}-installer.jar", loader, mc_ver, loader_ver);
+    let installer_path = installers_dir.join(&installer_name);
+
+    let mut needs_install = true;
+    let mut custom_version: Option<String> = None;
+
+    let versions_dir = root.join("versions");
+    if versions_dir.is_dir()
+        && let Ok(entries) = fs::read_dir(&versions_dir)
+    {
+        for entry in entries.flatten() {
+            if let Ok(dir_name) = entry.file_name().into_string() {
+                let low = dir_name.to_lowercase();
+                let matches = if !low.contains(loader) {
+                    false
+                } else if loader == "neoforge" {
+                    dir_name.contains(loader_ver)
+                } else {
+                    dir_name.contains(mc_ver) && dir_name.contains(loader_ver)
+                };
+                if matches {
+                    let custom_json = versions_dir.join(&dir_name).join(format!("{}.json", dir_name));
+                    if custom_json.is_file() {
+                        needs_install = false;
+                        custom_version = Some(dir_name);
+                        if loader == "forge" {
+                            let forge_lib = root
+                                .join("libraries")
+                                .join("net")
+                                .join("minecraftforge")
+                                .join("forge")
+                                .join(format!("{}-{}", mc_ver, loader_ver));
+                            if !forge_lib.exists() {
+                                needs_install = true;
+                            }
+                        } else {
+                            let neo_lib = root
+                                .join("libraries")
+                                .join("net")
+                                .join("neoforged")
+                                .join("neoforge")
+                                .join(loader_ver);
+                            let neo_fml = root
+                                .join("libraries")
+                                .join("net")
+                                .join("neoforged")
+                                .join("fancymodloader");
+                            if !neo_lib.exists() && !neo_fml.exists() {
+                                needs_install = true;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if !needs_install {
+        return Ok(json!({
+            "needsInstall": false,
+            "customVersion": custom_version,
+            "installerPath": installer_path.to_string_lossy().to_string(),
+            "shouldDownload": false,
+            "downloadUrl": Value::Null,
+            "expectedSha1": Value::Null,
+        }));
+    }
+
+    let mut download_url = if loader == "neoforge" {
+        format!(
+            "https://maven.neoforged.net/releases/net/neoforged/neoforge/{}/neoforge-{}-installer.jar",
+            loader_ver, loader_ver
+        )
+    } else {
+        format!(
+            "https://maven.minecraftforge.net/net/minecraftforge/forge/{}-{}/forge-{}-{}-installer.jar",
+            mc_ver, loader_ver, mc_ver, loader_ver
+        )
+    };
+
+    let mut expected_sha1: Option<String> = None;
+    if !offline {
+        expected_sha1 = fetch_sha1_text(http, &format!("{}.sha1", download_url)).await;
+        if expected_sha1.is_none() && loader == "forge" {
+            let legacy_ver = format!("{}-{}-{}", mc_ver, loader_ver, mc_ver);
+            let legacy_url = format!(
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/{}/forge-{}-installer.jar",
+                legacy_ver, legacy_ver
+            );
+            if let Some(sha) = fetch_sha1_text(http, &format!("{}.sha1", legacy_url)).await {
+                expected_sha1 = Some(sha);
+                download_url = legacy_url;
+            }
+        }
+    }
+
+    if installer_path.is_file()
+        && let Some(ref exp) = expected_sha1
+    {
+        let p_clone = installer_path.clone();
+        let actual = tokio::task::spawn_blocking(move || crate::crypto::hash_file(&p_clone, "sha1"))
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .map(|s| s.trim().to_lowercase());
+        if actual.as_deref() != Some(exp.as_str()) {
+            let _ = tokio::fs::remove_file(&installer_path).await;
+        }
+    }
+
+    let should_download = !installer_path.is_file();
+    if should_download {
+        if offline {
+            return Err("Impossible de télécharger l'installeur hors ligne.".into());
+        }
+        if expected_sha1.is_none() {
+            return Err(format!(
+                "Empreinte SHA1 officielle indisponible pour {} {}. Installation annulée par sécurité.",
+                loader, loader_ver
+            ));
+        }
+    }
+
+    Ok(json!({
+        "needsInstall": true,
+        "customVersion": custom_version,
+        "installerPath": installer_path.to_string_lossy().to_string(),
+        "shouldDownload": should_download,
+        "downloadUrl": download_url,
+        "expectedSha1": expected_sha1,
+    }))
 }

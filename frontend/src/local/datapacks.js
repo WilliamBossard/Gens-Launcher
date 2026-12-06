@@ -1,6 +1,5 @@
 // @ts-check
 import { store } from "../store.js";
-const fs = window.api.fs;
 const path = window.api.path;
 
 export function setup() {
@@ -12,19 +11,8 @@ export function setup() {
         if (store.selectedInstanceIdx === null) return [];
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
-        const savesDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves");
-        if (!(await window.existsSafe(savesDir))) return [];
-        const entries = await fs.promises.readdir(savesDir);
-        /** @type {string[]} */
-        const worlds = [];
-        for (const entry of entries) {
-            try {
-                const st = await fs.promises.stat(path.join(savesDir, entry));
-                const isDir = typeof st.isDirectory === "function" ? st.isDirectory() : Boolean(st.isDirectory);
-                if (isDir) worlds.push(entry);
-            } catch (_) {}
-        }
-        return worlds;
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        return await window.api.invoke("list-instance-worlds", { instanceDir: instDir }).catch(() => []);
     };
 
     /**
@@ -35,11 +23,13 @@ export function setup() {
         if (store.selectedInstanceIdx === null || !worldName) return [];
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
-        const dpDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves", worldName, "datapacks");
-        if (!window.isPathInsideDir(dpDir, path.join(store.instancesRoot, window.safeDir(inst.name), "saves"))) return [];
-        if (!(await window.existsSafe(dpDir))) return [];
-        const files = await fs.promises.readdir(dpDir);
-        return files.filter((/** @type {string} */ f) => f.endsWith(".zip") || f.endsWith(".zip.disabled"));
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const items = await window.api.invoke("list-instance-content", {
+            instanceDir: instDir,
+            subdir: `saves/${worldName}/datapacks`,
+            extensions: [".zip"],
+        }).catch(() => []);
+        return items.map((i) => i.fileName);
     };
 
     /**
@@ -51,14 +41,13 @@ export function setup() {
         if (store.selectedInstanceIdx === null || !worldName || !filename) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const dpDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves", worldName, "datapacks");
-        if (!window.isPathInsideDir(dpDir, path.join(store.instancesRoot, window.safeDir(inst.name), "saves"))) return;
-        const safeFile = path.basename(filename);
-        const srcPath = path.join(dpDir, safeFile);
-        const nextName = isEnabled ? safeFile.replace(/\.disabled$/, "") : (safeFile.endsWith(".disabled") ? safeFile : `${safeFile}.disabled`);
-        const destPath = path.join(dpDir, nextName);
-        if (!window.isPathInsideDir(srcPath, dpDir) || !window.isPathInsideDir(destPath, dpDir)) return;
-        await fs.promises.rename(srcPath, destPath);
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        await window.api.invoke("toggle-instance-content", {
+            instanceDir: instDir,
+            subdir: `saves/${worldName}/datapacks`,
+            fileName: filename,
+            enabled: isEnabled,
+        });
     };
 
     /**
@@ -69,12 +58,11 @@ export function setup() {
         if (store.selectedInstanceIdx === null || !worldName || !filename) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const dpDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves", worldName, "datapacks");
-        if (!window.isPathInsideDir(dpDir, path.join(store.instancesRoot, window.safeDir(inst.name), "saves"))) return;
-        const target = path.join(dpDir, path.basename(filename));
-        if (!window.isPathInsideDir(target, dpDir)) return;
-        if (await window.existsSafe(target)) {
-            await fs.promises.unlink(target);
-        }
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        await window.api.invoke("delete-instance-content", {
+            instanceDir: instDir,
+            subdir: `saves/${worldName}/datapacks`,
+            fileName: filename,
+        });
     };
 }

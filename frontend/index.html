@@ -291,8 +291,32 @@
                 data-i18n="ph_filter_logs"
                 placeholder="Filtrer les logs..."
                class="u-s017"/>
+              <div class="console-level-group" role="group" aria-label="Filtrer par niveau">
+                <button type="button" class="console-level-btn active" data-log-level="all" data-i18n="btn_log_all">Tous</button>
+                <button type="button" class="console-level-btn" data-log-level="info">INFO</button>
+                <button type="button" class="console-level-btn" data-log-level="warn">WARN</button>
+                <button type="button" class="console-level-btn" data-log-level="error">ERROR</button>
+              </div>
             </div>
-            <div>
+            <div class="console-actions">
+              <button
+                type="button"
+                id="btn-pause-logs"
+                class="btn-secondary u-s018"
+                data-i18n="btn_pause_logs"
+                title="Mettre en pause le défilement automatique"
+              >
+                Pause
+              </button>
+              <button
+                type="button"
+                id="btn-clear-logs"
+                class="btn-secondary u-s018"
+                data-i18n="btn_clear_logs"
+                title="Vider la console"
+              >
+                Vider
+              </button>
               <button
                 id="btn-copy-logs"
                 class="btn-secondary u-s018"
@@ -360,6 +384,9 @@
         </button>
         <button class="action-btn" id="btn-copy" data-i18n="btn_copy">
           Copier l'instance
+        </button>
+        <button class="action-btn" id="btn-repair" data-i18n="btn_repair">
+          Vérifier & Réparer
         </button>
         <button class="action-btn" id="btn-export" data-i18n="btn_export">
           Exporter l'instance

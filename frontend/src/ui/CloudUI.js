@@ -12,30 +12,21 @@ function asBool(value) {
 }
 
 /**
- * Read and parse JSON from disk through sandboxed fs API.
- * @param {string} filePath
- * @returns {Promise<Record<string, unknown>>}
- */
-async function readJsonObject(filePath) {
-    const raw = await window.api.fs.promises.readFile(filePath, 'utf8');
-    if (typeof raw !== 'string') return {};
-    const parsed = JSON.parse(raw);
-    return (parsed && typeof parsed === 'object') ? /** @type {Record<string, unknown>} */ (parsed) : {};
-}
-
-/**
  * @param {"auth" | "cache" | "manifests" | "metadata" | "root"} root
  * @param {string} file
  * @returns {Promise<{exists: boolean, data: Record<string, unknown>}>}
  */
 async function readSettingsDirect(root, file) {
     try {
-        const setPath = await window.resolveHorizonFilePath(root, file);
-        await window.api.fs.promises.access(setPath);
-        return { exists: true, data: await readJsonObject(setPath) };
-    } catch (_) {
-        return { exists: false, data: {} };
-    }
+        const res = await window.api.invoke("read-horizon-json", { category: root, file });
+        if (res && typeof res.exists === "boolean") {
+            return {
+                exists: res.exists,
+                data: (res.data && typeof res.data === "object") ? res.data : {},
+            };
+        }
+    } catch (_) {}
+    return { exists: false, data: {} };
 }
 
 export function setupCloud() {

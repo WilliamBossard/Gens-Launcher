@@ -20,14 +20,14 @@ export const INVOKE_CHANNELS = [
   "fs:unlink", "fs:rename", "fs:cp", "fs:copyFile", "fs:chmod", "fs:appendFile",
   "fs:access", "fs:exists", "system:open-external", "system:open-path",
   "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info", "system:export-diagnostic", "hash-buffer",
-  "nbt:parse", "auto-backup-instance", "collect-crash-logs"
+  "nbt:parse", "auto-backup-instance", "collect-crash-logs", "bootstrap-storage", "verify-repair-instance", "analyze-crash", "detect-required-java-version", "sync-servers-dat", "ensure-loader-profile", "prepare-forge-installer", "find-managed-java", "detect-loader-from-folder", "copy-filtered-overrides", "inject-default-instance-files", "rename-horizon-instance", "has-instance-libraries", "get-managed-java-status", "set-default-instance-profile", "read-horizon-json", "load-skin-caches", "write-horizon-json", "get-mojang-versions", "inspect-instance-folder", "find-instance-icon", "clean-instance-icons", "read-servers-dat-ips", "list-instance-content", "toggle-instance-content", "delete-instance-content", "list-instance-worlds"
 ] as const;
 
 export const RECEIVE_CHANNELS = [
   "trigger-auto-launch", "update-msg", "update-available-prompt", "update-progress",
   "update-downloaded", "microsoft-device-code", "mc-progress", "mc-data",
   "mc-started", "mc-close", "horizon-status", "zip-progress", "launch-game-rejected",
-  "horizon-install-progress", "download-progress"
+  "horizon-install-progress", "download-progress", "repair-progress"
 ] as const;
 
 export type SendChannel = (typeof SEND_CHANNELS)[number];
@@ -305,6 +305,66 @@ export interface InvokeResultByChannel {
   "hash-file": OperationResult & { hash?: string };
   "auto-backup-instance": OperationResult & { created?: string[] };
   "collect-crash-logs": { latestReport: string; logData: string; debugTail: string; hsErrLog: string };
+  "bootstrap-storage": {
+    hasSettingsFile: boolean;
+    settings: Record<string, unknown> | null;
+    instances: Array<Record<string, unknown>> | null;
+    cfApiKey: { cfApiKey?: string } | null;
+    accounts: { list?: Array<Record<string, unknown>>; lastUsed?: number } | null;
+  };
+  "verify-repair-instance": OperationResult & {
+    checked?: number;
+    missing?: number;
+    corruptedRemoved?: number;
+    repaired?: number;
+    cleanedLogs?: number;
+  };
+  "analyze-crash": {
+    causeKey: string;
+    causeFallback: string;
+    actionKey: string;
+    actionFallback: string;
+    logExcerpt: string;
+    mod: string | null;
+    javaNeeded: string | null;
+    params?: Record<string, string>;
+  };
+  "detect-required-java-version": number;
+  "sync-servers-dat": boolean;
+  "ensure-loader-profile": string;
+  "prepare-forge-installer": {
+    needsInstall: boolean;
+    customVersion: string | null;
+    installerPath: string;
+    shouldDownload: boolean;
+    downloadUrl: string | null;
+    expectedSha1: string | null;
+  };
+  "find-managed-java": string | null;
+  "detect-loader-from-folder": { loader: string; loaderVersion: string };
+  "copy-filtered-overrides": number;
+  "inject-default-instance-files": boolean;
+  "rename-horizon-instance": boolean;
+  "has-instance-libraries": boolean;
+  "get-managed-java-status": Record<string, boolean>;
+  "set-default-instance-profile": boolean;
+  "read-horizon-json": { exists: boolean; data: Record<string, unknown> };
+  "load-skin-caches": { skinCache: Record<string, string>; customSkinCache: Record<string, string> };
+  "write-horizon-json": void;
+  "get-mojang-versions": Array<Record<string, unknown>>;
+  "inspect-instance-folder": {
+    foundJson: boolean;
+    instanceJson: Record<string, any> | null;
+    detectedVersion: string | null;
+    detectedLoader: string | null;
+  };
+  "find-instance-icon": { path: string; mtimeMs: number } | null;
+  "clean-instance-icons": number;
+  "read-servers-dat-ips": string[];
+  "list-instance-content": Array<{ fileName: string; enabled: boolean }>;
+  "toggle-instance-content": void;
+  "delete-instance-content": boolean;
+  "list-instance-worlds": string[];
 }
 
 export interface ReceivePayloadByChannel {
@@ -323,6 +383,7 @@ export interface ReceivePayloadByChannel {
   "launch-game-rejected": LaunchGameRejectedEvent;
   "horizon-install-progress": number;
   "download-progress": { progressId: string; receivedBytes: number; totalBytes: number; percent: number };
+  "repair-progress": { percent: number; checked: number; total: number };
 }
 
 export interface ApiFsStat {

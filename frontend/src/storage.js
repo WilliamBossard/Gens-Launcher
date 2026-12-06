@@ -4,6 +4,63 @@ const fs = window.api.fs;
 
 export function setupStorage() {
     window.loadStorage = async () => {
+        /** @type {any} */
+        let boot = null;
+        try {
+            boot = await window.api.invoke("bootstrap-storage");
+        } catch (e) {
+            console.warn("[Storage] Fallback FS bootstrap:", e);
+        }
+
+        if (boot && typeof boot === "object") {
+            const parsedSettings = boot.settings;
+            if (parsedSettings && typeof parsedSettings === "object") {
+                const legacyPlainKey = typeof parsedSettings.cfApiKey === "string" && parsedSettings.cfApiKey.trim()
+                    ? parsedSettings.cfApiKey.trim()
+                    : "";
+                store.globalSettings = { ...store.globalSettings, ...parsedSettings };
+                if (legacyPlainKey && store.cfApiKeyFile && window.api?.security?.writeJSON) {
+                    await window.api.security.writeJSON(store.cfApiKeyFile, { cfApiKey: legacyPlainKey });
+                    await window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+                }
+            }
+            if (boot.cfApiKey && typeof boot.cfApiKey.cfApiKey === "string") {
+                store.globalSettings.cfApiKey = boot.cfApiKey.cfApiKey;
+            }
+            if (Array.isArray(boot.instances)) {
+                const initialCount = boot.instances.length;
+                store.allInstances = boot.instances.filter((/** @type {any} */ inst) => inst.version !== "...");
+                await Promise.all(store.allInstances.map(async (/** @type {any} */ inst) => {
+                    if (window.updateIconCache) await window.updateIconCache(inst);
+                }));
+                if (store.allInstances.length !== initialCount) {
+                    window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                    console.log("Nettoyage : Instances fantômes supprimées du fichier instances.json.");
+                }
+            }
+            if (boot.accounts && typeof boot.accounts === "object") {
+                store.allAccounts = boot.accounts.list || [];
+                const lastUsed = boot.accounts.lastUsed;
+                store.selectedAccountIdx = (typeof lastUsed === "number" && lastUsed >= 0 && lastUsed < store.allAccounts.length)
+                    ? lastUsed
+                    : (store.allAccounts.length > 0 ? 0 : null);
+                if (window.migrateSkins) await window.migrateSkins();
+            }
+
+            if (!store.globalSettings.theme) {
+                store.globalSettings.theme = { accent: "#007acc", bg: "", dim: 0.5, blur: 5, panelOpacity: 0.6 };
+            }
+            if (store.globalSettings.disableAnimations === undefined) store.globalSettings.disableAnimations = false;
+            if (store.globalSettings.disableTransparency === undefined) store.globalSettings.disableTransparency = false;
+            if (!store.globalSettings.language && boot.hasSettingsFile) store.globalSettings.language = "fr";
+
+            if (store.globalSettings.defaultRam > store.maxSafeRam) {
+                store.globalSettings.defaultRam = store.maxSafeRam;
+                window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+            }
+            return;
+        }
+
         await Promise.all([
             fs.promises.mkdir(store.dataDir,       { recursive: true }),
             fs.promises.mkdir(store.instancesRoot, { recursive: true }),

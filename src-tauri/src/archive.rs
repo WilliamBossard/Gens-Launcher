@@ -1,8 +1,9 @@
 //! Zip-Slip-safe ZIP & pure-Rust .tar.gz extraction, inspection, and folder compression.
 
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, assert_write_sandbox, is_under,
-    normalize_lexical, rename_with_retry, safe_data_dir, AccessMode,
+    assert_read_sandbox_opts, assert_renderer_write_sandbox, assert_write_sandbox,
+    copy_dir_no_symlinks, is_under, normalize_lexical, rename_with_retry, safe_data_dir,
+    AccessMode,
 };
 use flate2::read::GzDecoder;
 use serde_json::{json, Map, Value};
@@ -633,4 +634,115 @@ pub fn auto_backup_instance(
     }
 
     Ok(json!({ "success": true, "created": created }))
+}
+
+fn extract_ver_after(haystack: &str, needle: &str, allow_dash: bool) -> String {
+    let Some(idx) = haystack.find(needle) else {
+        return String::new();
+    };
+    let rest = haystack[idx + needle.len()..].trim_start_matches(['-', '_', ' ']);
+    rest.chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || (allow_dash && *c == '-'))
+        .collect::<String>()
+        .trim_end_matches(['.', '-'])
+        .to_string()
+}
+
+/// Detect the mod loader (`neoforge`, `forge`, `fabric`, `quilt`, or `vanilla`)
+/// and optional loader version from an extracted modpack/instance directory.
+pub fn detect_loader_from_folder(inst_dir: &str) -> Result<Value, String> {
+    let root = assert_read_sandbox_opts(inst_dir, true, false)?;
+    let mods_dir = root.join("mods");
+    if mods_dir.is_dir()
+        && let Ok(entries) = fs::read_dir(&mods_dir)
+    {
+        for entry in entries.flatten() {
+            let Ok(raw_name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let jar_name = raw_name.to_lowercase();
+            if jar_name.starts_with("neoforge-") || jar_name.contains("neoforge") {
+                let ver = extract_ver_after(&jar_name, "neoforge", false);
+                return Ok(json!({ "loader": "neoforge", "loaderVersion": ver }));
+            }
+            if jar_name.starts_with("forge-")
+                || (jar_name.contains("forge") && jar_name.contains("universal"))
+            {
+                let ver = extract_ver_after(&jar_name, "forge", true);
+                return Ok(json!({ "loader": "forge", "loaderVersion": ver }));
+            }
+            if jar_name.starts_with("fabric-api") || jar_name == "fabric-loader.jar" {
+                let ver = extract_ver_after(&jar_name, "fabric", false);
+                return Ok(json!({ "loader": "fabric", "loaderVersion": ver }));
+            }
+            if jar_name.starts_with("quilt-") || jar_name.contains("quilt-loader") {
+                let ver = extract_ver_after(&jar_name, "quilt", false);
+                return Ok(json!({ "loader": "quilt", "loaderVersion": ver }));
+            }
+        }
+    }
+
+    if root.join("fabric.mod.json").is_file() {
+        return Ok(json!({ "loader": "fabric", "loaderVersion": "" }));
+    }
+    if root.join("quilt.mod.json").is_file() {
+        return Ok(json!({ "loader": "quilt", "loaderVersion": "" }));
+    }
+    let mods_toml = root.join("META-INF").join("mods.toml");
+    if mods_toml.is_file()
+        && let Ok(content) = fs::read_to_string(&mods_toml)
+    {
+        if content.contains("neoforge") {
+            return Ok(json!({ "loader": "neoforge", "loaderVersion": "" }));
+        }
+        return Ok(json!({ "loader": "forge", "loaderVersion": "" }));
+    }
+
+    Ok(json!({ "loader": "vanilla", "loaderVersion": "" }))
+}
+
+/// Recursively copy top-level entries from `src_dir` into `dest_dir` (no symlinks),
+/// skipping any entry whose lowercase filename is in `blocked_names`.
+pub fn copy_filtered_overrides(
+    src_dir: &str,
+    dest_dir: &str,
+    blocked_names: &[String],
+) -> Result<u64, String> {
+    let src = assert_read_sandbox_opts(src_dir, true, false)?;
+    if !src.is_dir() {
+        return Ok(0);
+    }
+    let dst = assert_renderer_write_sandbox(dest_dir, AccessMode::Write)?;
+    fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+
+    let blocked: std::collections::HashSet<String> =
+        blocked_names.iter().map(|s| s.to_lowercase()).collect();
+
+    let mut copied: u64 = 0;
+    for entry in fs::read_dir(&src).map_err(|e| e.to_string())?.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if blocked.contains(&name.to_lowercase()) {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let target = normalize_lexical(&dst.join(&name));
+        if !is_under(&target, &dst) {
+            continue;
+        }
+        if meta.is_dir() {
+            copy_dir_no_symlinks(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+        }
+        copied += 1;
+    }
+    Ok(copied)
 }

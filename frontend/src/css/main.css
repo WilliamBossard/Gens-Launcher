@@ -395,6 +395,41 @@
             display: block;
             word-wrap: break-word;
         }
+        .log-hidden {
+            display: none !important;
+        }
+        .log-error {
+            color: #f87171;
+        }
+        .log-warn {
+            color: #fbbf24;
+        }
+        .console-level-group,
+        .console-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .console-level-btn {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--border);
+            color: #aaa;
+            font-size: 0.68rem;
+            padding: 2px 7px;
+            border-radius: 4px;
+            cursor: pointer;
+            text-transform: uppercase;
+        }
+        .console-level-btn.active {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #fff;
+        }
+        #btn-pause-logs.paused {
+            background: #b45309;
+            border-color: #d97706;
+            color: #fff;
+        }
         .statusbar {
             background: var(--accent);
             height: 22px;

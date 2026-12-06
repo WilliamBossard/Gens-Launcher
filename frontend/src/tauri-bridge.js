@@ -197,7 +197,34 @@
         "delete-desktop-shortcut": (p) => tauriInvoke("cmd_delete_desktop_shortcut", { instanceName: String(p?.instanceName || "") }),
         "do-deb-update": () => tauriInvoke("cmd_do_deb_update"),
         "auto-backup-instance": (p) => tauriInvoke("cmd_auto_backup_instance", { instDir: String(p?.instDir || ""), limit: typeof p?.limit === "number" ? p.limit : 5 }),
-        "collect-crash-logs": (p) => tauriInvoke("cmd_collect_crash_logs", { instDir: String(p?.instDir || "") })
+        "collect-crash-logs": (p) => tauriInvoke("cmd_collect_crash_logs", { instDir: String(p?.instDir || "") }),
+        "bootstrap-storage": () => tauriInvoke("cmd_bootstrap_storage"),
+        "verify-repair-instance": (p) => tauriInvoke("cmd_verify_repair_instance", { instanceDir: String(p?.instanceDir || ""), version: String(p?.version || "") }),
+        "analyze-crash": (p) => tauriInvoke("cmd_analyze_crash", { instDir: String(p?.instDir || ""), uiLogs: p?.uiLogs ?? null, exitCode: typeof p?.exitCode === "number" ? p.exitCode : null }),
+        "detect-required-java-version": (p) => tauriInvoke("cmd_detect_required_java_version", { instanceDir: String(p?.instanceDir || ""), mcVersion: String(p?.mcVersion || ""), offline: typeof p?.offline === "boolean" ? p.offline : null }),
+        "sync-servers-dat": (p) => tauriInvoke("cmd_sync_servers_dat", { instanceDir: String(p?.instanceDir || ""), servers: Array.isArray(p?.servers) ? p.servers.map(String) : [], replace: typeof p?.replace === "boolean" ? p.replace : null }),
+        "ensure-loader-profile": (p) => tauriInvoke("cmd_ensure_loader_profile", { instanceDir: String(p?.instanceDir || ""), loader: String(p?.loader || ""), mcVersion: String(p?.mcVersion || ""), loaderVersion: p?.loaderVersion ?? null, offline: typeof p?.offline === "boolean" ? p.offline : null }),
+        "prepare-forge-installer": (p) => tauriInvoke("cmd_prepare_forge_installer", { instanceDir: String(p?.instanceDir || ""), loader: String(p?.loader || ""), mcVersion: String(p?.mcVersion || ""), loaderVersion: String(p?.loaderVersion || ""), offline: typeof p?.offline === "boolean" ? p.offline : null }),
+        "find-managed-java": (p) => tauriInvoke("cmd_find_managed_java", { major: Number(p?.major || 0) }),
+        "detect-loader-from-folder": (p) => tauriInvoke("cmd_detect_loader_from_folder", { instDir: String(p?.instDir || "") }),
+        "copy-filtered-overrides": (p) => tauriInvoke("cmd_copy_filtered_overrides", { srcDir: String(p?.srcDir || ""), destDir: String(p?.destDir || ""), blockedNames: Array.isArray(p?.blockedNames) ? p.blockedNames.map(String) : [] }),
+        "inject-default-instance-files": (p) => tauriInvoke("cmd_inject_default_instance_files", { instanceDir: String(p?.instanceDir || ""), overwrite: Boolean(p?.overwrite), includeServers: Boolean(p?.includeServers) }),
+        "rename-horizon-instance": (p) => tauriInvoke("cmd_rename_horizon_instance", { oldSafeName: String(p?.oldSafeName || ""), newSafeName: String(p?.newSafeName || "") }),
+        "has-instance-libraries": (p) => tauriInvoke("cmd_has_instance_libraries", { instanceDir: String(p?.instanceDir || "") }),
+        "get-managed-java-status": (p) => tauriInvoke("cmd_get_managed_java_status", { versions: Array.isArray(p?.versions) ? p.versions.map(Number) : [25, 21, 17, 8] }),
+        "set-default-instance-profile": (p) => tauriInvoke("cmd_set_default_instance_profile", { kind: String(p?.kind || ""), instanceDir: p?.instanceDir ?? null }),
+        "read-horizon-json": (p) => tauriInvoke("cmd_read_horizon_json", { category: String(p?.category || "root"), file: String(p?.file || "") }),
+        "load-skin-caches": () => tauriInvoke("cmd_load_skin_caches"),
+        "write-horizon-json": (p) => tauriInvoke("cmd_write_horizon_json", { category: String(p?.category || "cache"), file: String(p?.file || ""), data: p?.data ?? {} }),
+        "get-mojang-versions": (p) => tauriInvoke("cmd_get_mojang_versions", { refresh: Boolean(p?.refresh), offline: typeof p?.offline === "boolean" ? p.offline : null }),
+        "inspect-instance-folder": (p) => tauriInvoke("cmd_inspect_instance_folder", { instanceDir: String(p?.instanceDir || "") }),
+        "find-instance-icon": (p) => tauriInvoke("cmd_find_instance_icon", { instanceDir: String(p?.instanceDir || "") }),
+        "clean-instance-icons": (p) => tauriInvoke("cmd_clean_instance_icons", { instanceDir: String(p?.instanceDir || ""), exceptExt: p?.exceptExt ?? null }),
+        "read-servers-dat-ips": (p) => tauriInvoke("cmd_read_servers_dat_ips", { instanceDir: String(p?.instanceDir || "") }),
+        "list-instance-content": (p) => tauriInvoke("cmd_list_instance_content", { instanceDir: String(p?.instanceDir || ""), subdir: String(p?.subdir || ""), extensions: Array.isArray(p?.extensions) ? p.extensions.map(String) : [] }),
+        "toggle-instance-content": (p) => tauriInvoke("cmd_toggle_instance_content", { instanceDir: String(p?.instanceDir || ""), subdir: String(p?.subdir || ""), fileName: String(p?.fileName || ""), enabled: Boolean(p?.enabled) }),
+        "delete-instance-content": (p) => tauriInvoke("cmd_delete_instance_content", { instanceDir: String(p?.instanceDir || ""), subdir: String(p?.subdir || ""), fileName: String(p?.fileName || "") }),
+        "list-instance-worlds": (p) => tauriInvoke("cmd_list_instance_worlds", { instanceDir: String(p?.instanceDir || "") })
     };
 
     /**
@@ -362,14 +389,14 @@
         "fs:access", "fs:exists", "system:open-external", "system:open-path",
         "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info",
         "system:export-diagnostic", "hash-buffer", "nbt:parse",
-        "auto-backup-instance", "collect-crash-logs"
+        "auto-backup-instance", "collect-crash-logs", "bootstrap-storage", "verify-repair-instance", "analyze-crash", "detect-required-java-version", "sync-servers-dat", "ensure-loader-profile", "prepare-forge-installer", "find-managed-java", "detect-loader-from-folder", "copy-filtered-overrides", "inject-default-instance-files", "rename-horizon-instance", "has-instance-libraries", "get-managed-java-status", "set-default-instance-profile", "read-horizon-json", "load-skin-caches", "write-horizon-json", "get-mojang-versions", "inspect-instance-folder", "find-instance-icon", "clean-instance-icons", "read-servers-dat-ips", "list-instance-content", "toggle-instance-content", "delete-instance-content", "list-instance-worlds"
     ]);
 
     const VALID_RECEIVE_CHANNELS = new Set([
         "trigger-auto-launch", "update-msg", "update-available-prompt", "update-progress",
         "update-downloaded", "microsoft-device-code", "mc-progress", "mc-data",
         "mc-started", "mc-close", "horizon-status", "zip-progress", "launch-game-rejected",
-        "horizon-install-progress", "download-progress"
+        "horizon-install-progress", "download-progress", "repair-progress"
     ]);
 
     const ALLOWED_HASH_ALGOS = new Set(["sha1", "sha256", "sha512", "md5"]);

@@ -10,16 +10,17 @@ export function setup() {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const targetPath = path.join(store.instancesRoot, window.safeDir(inst.name), "resourcepacks");
-        if (!(await window.existsSafe(targetPath))) await fs.promises.mkdir(targetPath, { recursive: true });
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
         let rpHtml = "";
-        const files = await fs.promises.readdir(targetPath);
-        files.forEach((file) => {
-            if (file.endsWith(".zip") || file.endsWith(".zip.disabled")) {
-                const isEnabled = !file.endsWith(".disabled");
-                const displayName = window.escapeHTML(file.replace(".zip.disabled", ".zip"));
-                const stateClass = isEnabled ? "item-enabled" : "item-disabled";
-                rpHtml += `
+        const items = await window.api.invoke("list-instance-content", {
+            instanceDir: instDir,
+            subdir: "resourcepacks",
+            extensions: [".zip"],
+        }).catch(() => []);
+        items.forEach(({ fileName: file, enabled: isEnabled }) => {
+            const displayName = window.escapeHTML(file.replace(".zip.disabled", ".zip"));
+            const stateClass = isEnabled ? "item-enabled" : "item-disabled";
+            rpHtml += `
                 <div class="mod-item" data-rp-file="${window.escapeHTML(file)}">
                     <span class="item-name-col ${stateClass}">${displayName}</span>
                     <div class="mod-item-actions">
@@ -27,7 +28,6 @@ export function setup() {
                         <button class="btn-secondary rp-delete-btn item-delete-btn" title="${t("lbl_delete_permanent", "Supprimer définitivement")}">X</button>
                     </div>
                 </div>`;
-            }
         });
         listDiv.innerHTML = rpHtml || `<div class="u-s224">${t("msg_no_rps", "Aucun pack de textures installé.")}</div>`;
         listDiv.querySelectorAll('.mod-item[data-rp-file]').forEach(item => {
@@ -46,12 +46,13 @@ export function setup() {
         if (store.selectedInstanceIdx === null || !filename) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const rpDir = path.join(store.instancesRoot, window.safeDir(inst.name), "resourcepacks");
-        const safeFile = path.basename(filename);
-        const srcPath = path.join(rpDir, safeFile);
-        const destPath = path.join(rpDir, isEnabled ? safeFile.replace(".disabled", "") : safeFile + ".disabled");
-        if (!window.isPathInsideDir(srcPath, rpDir) || !window.isPathInsideDir(destPath, rpDir)) return;
-        await fs.promises.rename(srcPath, destPath);
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        await window.api.invoke("toggle-instance-content", {
+            instanceDir: instDir,
+            subdir: "resourcepacks",
+            fileName: filename,
+            enabled: isEnabled,
+        });
         window.renderResourcePacksManager();
     };
 
@@ -61,12 +62,14 @@ export function setup() {
             if (store.selectedInstanceIdx === null) return;
             const inst = store.allInstances[store.selectedInstanceIdx];
             if (!inst) return;
-            const rpDir = path.join(store.instancesRoot, window.safeDir(inst.name), "resourcepacks");
-            const targetPath = path.join(rpDir, path.basename(filename));
-            if (!window.isPathInsideDir(targetPath, rpDir)) return;
+            const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
             try {
-                if (await window.existsSafe(targetPath)) {
-                    await fs.promises.unlink(targetPath);
+                const deleted = await window.api.invoke("delete-instance-content", {
+                    instanceDir: instDir,
+                    subdir: "resourcepacks",
+                    fileName: filename,
+                });
+                if (deleted) {
                     window.showToast(t("msg_rp_deleted", "Pack supprimé !"), "success");
                     window.renderResourcePacksManager();
                 }

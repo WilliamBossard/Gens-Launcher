@@ -243,10 +243,9 @@ async function fetchLoaderVersions(loader, mcVer) {
         const instFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
         let resolvedIcon = inst.icon;
         if (!resolvedIcon || resolvedIcon === "") {
-            if (await fs.promises.exists(path.join(instFolder, "icon.png"))) {
-                resolvedIcon = window.pathToFileUrl(path.join(instFolder, "icon.png").replace(/\\/g, "/"));
-            } else if (await fs.promises.exists(path.join(instFolder, "icon.jpg"))) {
-                resolvedIcon = window.pathToFileUrl(path.join(instFolder, "icon.jpg").replace(/\\/g, "/"));
+            const foundIcon = await window.api.invoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+            if (foundIcon?.path) {
+                resolvedIcon = window.pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
             } else {
                 resolvedIcon = (/** @type {any} */ (store.defaultIcons))[inst.loader] || store.defaultIcons.vanilla;
             }
@@ -476,10 +475,11 @@ async function fetchLoaderVersions(loader, mcVer) {
         window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
         sysLog(`[INSTANCE] Nouvelle instance créée : "${newInst.name}" (${newInst.loader} ${newInst.version})`);
         if (store.allInstances.length >= 5 && window.checkAchievement) window.checkAchievement("architect");
-        const defaultOpt = path.join(store.dataDir, "default_options.txt");
-        if (await fs.promises.exists(defaultOpt)) { try { await fs.promises.copyFile(defaultOpt, path.join(destFolder, "options.txt")); } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in InstancesUI.js:", e); } }
-        const defaultSrv = path.join(store.dataDir, "default_servers.dat");
-        if (await fs.promises.exists(defaultSrv)) { try { await fs.promises.copyFile(defaultSrv, path.join(destFolder, "servers.dat")); } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in InstancesUI.js:", e); } }
+        await window.api.invoke("inject-default-instance-files", {
+            instanceDir: destFolder,
+            overwrite: true,
+            includeServers: true,
+        }).catch(() => false);
         try { await fs.promises.writeFile(path.join(destFolder, "instance.json"), JSON.stringify(newInst, null, 2)); } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in InstancesUI.js:", e); }
         await writeInstanceMetaForCloud(newInst, { preserveTimestamp: true });
         window.renderUI();
@@ -490,15 +490,11 @@ async function fetchLoaderVersions(loader, mcVer) {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const destFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
-        const defaultOpt = path.join(store.dataDir, "default_options.txt");
-        const defaultSrv = path.join(store.dataDir, "default_servers.dat");
-        let success = false;
-        if (await fs.promises.exists(defaultOpt)) {
-            try { await fs.promises.copyFile(defaultOpt, path.join(destFolder, "options.txt")); success = true; } catch (e) { }
-        }
-        if (await fs.promises.exists(defaultSrv)) {
-            try { await fs.promises.copyFile(defaultSrv, path.join(destFolder, "servers.dat")); success = true; } catch (e) { }
-        }
+        const success = await window.api.invoke("inject-default-instance-files", {
+            instanceDir: destFolder,
+            overwrite: true,
+            includeServers: true,
+        }).catch(() => false);
         if (success) {
             if (window.showToast) window.showToast(window.t("msg_options_injected", "Profil par défaut injecté avec succès !"), "success");
         } else {
@@ -577,37 +573,10 @@ async function fetchLoaderVersions(loader, mcVer) {
                                 window.showToast(t("msg_err_cloud_rename_upload", "Renommage local effectué, mais l'envoi Cloud a échoué : l'ancienne sauvegarde Cloud a été conservée."), "error");
                             } else {
                                 await window.api.invoke("call-horizon", ['--sync', '--delete', safeOldName]);
-
-                                const syncPath = await window.resolveHorizonFilePath('root', 'last_sync.json');
-                                if (await window.existsSafe(syncPath)) {
-                                    try {
-                                        const syncState = JSON.parse(await fs.promises.readFile(syncPath, "utf8"));
-                                        if (syncState[safeOldName] !== undefined) {
-                                            syncState[safeNewName] = syncState[safeOldName];
-                                            delete syncState[safeOldName];
-                                            window.safeWriteJSONAsync(syncPath, syncState);
-                                        }
-                                    } catch (/** @type {any} */ _) { if (_ && _.code !== 'ENOENT') console.warn("Ignored error in InstancesUI.js:", _); }
-                                }
-                                for (const item of [
-                                    { cat: /** @type {'metadata'} */ ('metadata'), prefix: 'meta_' },
-                                    { cat: /** @type {'manifests'} */ ('manifests'), prefix: 'manifest_' }
-                                ]) {
-                                    const oldFile = `${item.prefix}${safeOldName}.json`;
-                                    const newFile = `${item.prefix}${safeNewName}.json`;
-                                    const oldResolved = await window.resolveHorizonFilePath(item.cat, oldFile);
-                                    const newTarget = window.getHorizonWritePath(item.cat, newFile);
-                                    try {
-                                        if (await window.existsSafe(oldResolved)) {
-                                            const targetDir = path.dirname(newTarget);
-                                            try { await fs.promises.access(targetDir); } catch { await fs.promises.mkdir(targetDir, { recursive: true }); }
-                                            if (await window.existsSafe(newTarget) && newTarget !== oldResolved) {
-                                                await fs.promises.unlink(newTarget);
-                                            }
-                                            await fs.promises.rename(oldResolved, newTarget);
-                                        }
-                                    } catch (/** @type {any} */ _) { if (_ && _.code !== 'ENOENT') console.warn("Ignored error in InstancesUI.js:", _); }
-                                }
+                                await window.api.invoke("rename-horizon-instance", {
+                                    oldSafeName: safeOldName,
+                                    newSafeName: safeNewName,
+                                }).catch(() => false);
                             }
                         }
                     }
@@ -698,13 +667,10 @@ async function fetchLoaderVersions(loader, mcVer) {
         
         const _cleanOldIconFiles = async (/** @type {string} */ exceptExt = "") => {
             const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(inst.name));
-            for (const ext of ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']) {
-                if (exceptExt && ext === exceptExt) continue; 
-                const f = window.api.path.join(instFolder, 'icon' + ext);
-                if (await window.existsSafe(f)) { 
-                    try { await fs.promises.unlink(f); } catch (/** @type {any} */ _) { if (_ && _.code !== 'ENOENT') console.warn("Ignored error in InstancesUI.js:", _); } 
-                }
-            }
+            await window.api.invoke("clean-instance-icons", {
+                instanceDir: instFolder,
+                exceptExt: exceptExt || null,
+            }).catch(() => 0);
         };
 
         if (store.pendingIconPath) {
@@ -839,6 +805,58 @@ async function fetchLoaderVersions(loader, mcVer) {
         window.hideLoading();
         window.renderUI();
     };
+    const repairInstance = async () => {
+        if (store.selectedInstanceIdx === null) return;
+        const inst = store.allInstances[store.selectedInstanceIdx];
+        if (!inst) return;
+        if (store.activeInstances.has(inst.name)) {
+            window.showToast(t("msg_err_repair_running", "Impossible de réparer une instance en cours d'exécution."), "error");
+            return;
+        }
+        const instanceDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const baseMsg = t("msg_repairing", "Vérification de l'intégrité en cours...");
+        window.showLoading(baseMsg, 0);
+        await yieldUI();
+        const unlistenRepair = window.api.on("repair-progress", (p) => {
+            const pct = typeof p?.percent === "number" ? p.percent : 0;
+            const detail = p?.total > 0 ? ` (${p.checked}/${p.total})` : "";
+            window.showLoading(`${baseMsg}${detail}`, pct);
+        });
+        try {
+            const res = await window.api.invoke("verify-repair-instance", {
+                instanceDir,
+                version: inst.version || "",
+            });
+            if (res && res.success) {
+                const checked = res.checked ?? 0;
+                const corrupted = res.corruptedRemoved ?? 0;
+                const missing = res.missing ?? 0;
+                const repaired = res.repaired ?? 0;
+                const cleaned = res.cleanedLogs ?? 0;
+                const summary = t("msg_repair_summary", "{checked} fichiers vérifiés — {repaired} réparé(s) ({corrupted} corrompus, {missing} manquants), {cleaned} nettoyé(s).")
+                    .replace("{checked}", String(checked))
+                    .replace("{repaired}", String(repaired))
+                    .replace("{corrupted}", String(corrupted))
+                    .replace("{missing}", String(missing))
+                    .replace("{cleaned}", String(cleaned));
+                sysLog(`[REPAIR] ${inst.name}: ${summary}`);
+                window.showToast(
+                    summary,
+                    repaired > 0 ? "info" : "success"
+                );
+            } else {
+                window.showToast(res?.error || t("msg_err_repair", "Erreur lors de la vérification."), "error");
+            }
+        } catch (/** @type {any} */ e) {
+            sysLog(`Erreur Vérifier & Réparer: ${e?.message || e}`, true);
+            window.showToast(t("msg_err_repair", "Erreur lors de la vérification."), "error");
+        } finally {
+            unlistenRepair?.();
+            window.hideLoading();
+        }
+    };
+    window.repairInstance = repairInstance;
+    $("btn-repair")?.addEventListener("click", repairInstance);
     window.deleteInstance = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
@@ -993,20 +1011,10 @@ async function fetchLoaderVersions(loader, mcVer) {
             iconSrc = inst.icon;
         } else {
             
-            const ICON_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
-            let foundIconPath = null;
-            for (const ext of ICON_EXTS) {
-                const candidate = window.api.path.join(instFolder, 'icon' + ext);
-                if (await window.api.fs.promises.exists(candidate)) {
-                    foundIconPath = candidate;
-                    break;
-                }
-            }
-
-            if (foundIconPath) {
-                const stat = await window.api.fs.promises.stat(foundIconPath).catch(() => null);
-                const mtime = stat ? Math.floor(stat.mtimeMs || (stat.mtime ? new Date(stat.mtime).getTime() : Date.now())) : Date.now();
-                const expectedUrl = window.pathToFileUrl(foundIconPath);
+            const foundIcon = await window.api.invoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+            if (foundIcon?.path) {
+                const mtime = foundIcon.mtimeMs || Date.now();
+                const expectedUrl = window.pathToFileUrl(foundIcon.path);
                 const cacheToken = inst._iconCacheBuster || mtime;
                 iconSrc = `${expectedUrl}?t=${cacheToken}`;
 

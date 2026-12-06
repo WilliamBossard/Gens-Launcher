@@ -79,6 +79,8 @@ declare global {
     switchTab: (tabId: string) => void;
     switchTabGlob: (tabId: string) => void;
     appendLog: (msg: string, type?: string) => void;
+    applyConsoleFilters: () => void;
+    isConsoleAutoScrollPaused: () => boolean;
     copyLogs: () => void;
     copyCrashLog: () => void;
     analyzeCrash: (instanceName: string, exitCode?: number | null) => Promise<any>;
@@ -103,6 +105,7 @@ declare global {
     handleInstanceDoubleClick: (idx: number) => void;
     deleteInstance: (idx?: number) => Promise<void>;
     copyInstance: (idx?: number) => Promise<void>;
+    repairInstance: () => Promise<void>;
     exportInstance: () => void | Promise<void>;
     cleanCache: () => Promise<void>;
     openEditModal: (tab?: string) => Promise<void>;

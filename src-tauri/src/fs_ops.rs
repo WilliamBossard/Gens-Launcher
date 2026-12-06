@@ -380,3 +380,325 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
         _ => err(format!("Canal fs inconnu: {}", channel), Some("EINVAL")),
     }
 }
+
+/// Copy `default_options.txt` (and optionally `default_servers.dat`) from `$DATA` into `<instance_dir>`.
+pub fn inject_default_instance_files(
+    instance_dir: &str,
+    overwrite: bool,
+    include_servers: bool,
+) -> Result<bool, String> {
+    let dst_dir = assert_renderer_write_sandbox(instance_dir, AccessMode::Write)?;
+    fs::create_dir_all(&dst_dir).map_err(|e| e.to_string())?;
+    let data_dir = crate::sandbox::safe_data_dir();
+
+    let mut copied_any = false;
+    let pairs: Vec<(&str, &str)> = if include_servers {
+        vec![
+            ("default_options.txt", "options.txt"),
+            ("default_servers.dat", "servers.dat"),
+        ]
+    } else {
+        vec![("default_options.txt", "options.txt")]
+    };
+
+    for (src_name, dst_name) in pairs {
+        let src = data_dir.join(src_name);
+        let dst = dst_dir.join(dst_name);
+        if src.is_file() && (overwrite || !dst.exists()) && fs::copy(&src, &dst).is_ok() {
+            copied_any = true;
+        }
+    }
+    Ok(copied_any)
+}
+
+/// Return `true` when `<instance_dir>/libraries` exists and contains at least one entry.
+pub fn has_instance_libraries(instance_dir: &str) -> Result<bool, String> {
+    let root = assert_read_sandbox_opts(instance_dir, true, false)?;
+    let libs_dir = root.join("libraries");
+    if !libs_dir.is_dir() {
+        return Ok(false);
+    }
+    let mut entries = fs::read_dir(&libs_dir).map_err(|e| e.to_string())?;
+    Ok(entries.next().is_some())
+}
+
+/// Save or clear `$DATA/default_options.txt` or `$DATA/default_servers.dat` from an instance directory.
+pub fn set_default_instance_profile(
+    kind: &str,
+    instance_dir: Option<&str>,
+) -> Result<bool, String> {
+    let (src_name, dst_name) = match kind {
+        "options" => ("options.txt", "default_options.txt"),
+        "servers" => ("servers.dat", "default_servers.dat"),
+        _ => return Err(format!("Type de profil par défaut invalide: {}", kind)),
+    };
+    let dst = crate::sandbox::safe_data_dir().join(dst_name);
+    let Some(dir_str) = instance_dir.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        if dst.is_file() {
+            fs::remove_file(&dst).map_err(|e| e.to_string())?;
+        }
+        return Ok(true);
+    };
+
+    let inst_root = assert_read_sandbox_opts(dir_str, true, false)?;
+    let src = inst_root.join(src_name);
+    if !src.is_file() {
+        return Ok(false);
+    }
+    fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Load `skin-cache.json` and `custom-skins.json` from `$DATA` in a single IPC call.
+pub fn load_skin_caches() -> Value {
+    let data_dir = crate::sandbox::safe_data_dir();
+    let read_map = |name: &str| -> Value {
+        let p = data_dir.join(name);
+        if p.is_file()
+            && let Ok(txt) = fs::read_to_string(&p)
+            && let Ok(v) = serde_json::from_str::<Value>(&txt)
+            && v.is_object()
+        {
+            return v;
+        }
+        json!({})
+    };
+    json!({
+        "skinCache": read_map("skin-cache.json"),
+        "customSkinCache": read_map("custom-skins.json"),
+    })
+}
+
+/// Inspect `<instance_dir>/instance.json` or fall back to scanning `<instance_dir>/versions/`
+/// to infer Minecraft version and loader for a cloud-restored instance.
+pub fn inspect_instance_folder(instance_dir: &str) -> Result<Value, String> {
+    let root = assert_read_sandbox_opts(instance_dir, true, false)?;
+    let json_path = root.join("instance.json");
+    if json_path.is_file()
+        && let Ok(txt) = fs::read_to_string(&json_path)
+        && let Ok(parsed) = serde_json::from_str::<Value>(&txt)
+        && parsed.is_object()
+    {
+        return Ok(json!({
+            "foundJson": true,
+            "instanceJson": parsed,
+            "detectedVersion": Value::Null,
+            "detectedLoader": Value::Null,
+        }));
+    }
+
+    let mut d_ver = "1.20.4".to_string();
+    let mut d_loader = "vanilla".to_string();
+    let v_dir = root.join("versions");
+    if v_dir.is_dir()
+        && let Ok(entries) = fs::read_dir(&v_dir)
+        && let Some(first) = entries.flatten().next()
+        && let Ok(name) = first.file_name().into_string()
+    {
+        let low = name.to_lowercase();
+        let (maj, min, pat) = crate::game::parse_mc_version(&low);
+        if maj == 1 && min > 0 {
+            d_ver = if pat > 0 {
+                format!("{}.{}.{}", maj, min, pat)
+            } else {
+                format!("{}.{}", maj, min)
+            };
+        } else if maj >= 26 {
+            d_ver = if pat > 0 {
+                format!("{}.{}.{}", maj, min, pat)
+            } else {
+                format!("{}.{}", maj, min)
+            };
+        }
+        if low.contains("fabric") {
+            d_loader = "fabric".into();
+        } else if low.contains("neoforge") {
+            d_loader = "neoforge".into();
+        } else if low.contains("forge") {
+            d_loader = "forge".into();
+        } else if low.contains("quilt") {
+            d_loader = "quilt".into();
+        }
+    }
+
+    Ok(json!({
+        "foundJson": false,
+        "instanceJson": Value::Null,
+        "detectedVersion": d_ver,
+        "detectedLoader": d_loader,
+    }))
+}
+
+/// Return `{ "path": String, "mtimeMs": u64 }` for the first `icon.<ext>` found inside `<instance_dir>`.
+pub fn find_instance_icon(instance_dir: &str) -> Result<Option<Value>, String> {
+    let root = assert_read_sandbox_opts(instance_dir, true, false)?;
+    for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp"] {
+        let cand = root.join(format!("icon.{}", ext));
+        if cand.is_file() {
+            let mtime_ms = fs::metadata(&cand)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            return Ok(Some(json!({
+                "path": cand.to_string_lossy().to_string(),
+                "mtimeMs": mtime_ms
+            })));
+        }
+    }
+    Ok(None)
+}
+
+/// Remove `icon.<ext>` files inside `<instance_dir>`, optionally preserving `except_ext` (e.g. `".png"`).
+pub fn clean_instance_icons(instance_dir: &str, except_ext: Option<&str>) -> Result<u64, String> {
+    let root = assert_renderer_write_sandbox(instance_dir, AccessMode::Delete)?;
+    let skip = except_ext
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_default();
+    let mut removed: u64 = 0;
+    for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"] {
+        if !skip.is_empty() && ext == skip {
+            continue;
+        }
+        let cand = root.join(format!("icon{}", ext));
+        if cand.is_file() && fs::remove_file(&cand).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn validate_content_subdir(subdir: &str) -> Result<std::path::PathBuf, String> {
+    match subdir {
+        "mods" | "shaderpacks" | "resourcepacks" | "datapacks" => {
+            Ok(std::path::PathBuf::from(subdir))
+        }
+        _ => {
+            if let Some(rest) = subdir.strip_prefix("saves/")
+                && let Some(world) = rest.strip_suffix("/datapacks")
+                && !world.is_empty()
+                && !world.contains('/')
+                && !world.contains('\\')
+                && !world.contains("..")
+            {
+                return Ok(std::path::PathBuf::from("saves")
+                    .join(world)
+                    .join("datapacks"));
+            }
+            Err(format!("Sous-dossier de contenu non autorisé: {}", subdir))
+        }
+    }
+}
+
+/// List world directory names inside `<instance_dir>/saves`.
+pub fn list_instance_worlds(instance_dir: &str) -> Result<Vec<String>, String> {
+    let inst_root = assert_read_sandbox_opts(instance_dir, true, false)?;
+    let saves_dir = inst_root.join("saves");
+    if !saves_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut worlds = Vec::new();
+    for entry in fs::read_dir(&saves_dir).map_err(|e| e.to_string())?.flatten() {
+        if entry.path().is_dir()
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            worlds.push(name);
+        }
+    }
+    Ok(worlds)
+}
+
+fn validate_content_filename(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+        return Err("Nom de fichier invalide.".into());
+    }
+    Ok(trimmed)
+}
+
+/// List content files (e.g. `.zip` / `.jar`, including `.disabled`) in `<instance_dir>/<subdir>`.
+pub fn list_instance_content(
+    instance_dir: &str,
+    subdir: &str,
+    extensions: &[String],
+) -> Result<Value, String> {
+    let safe_sub = validate_content_subdir(subdir)?;
+    let inst_root = assert_renderer_write_sandbox(instance_dir, AccessMode::Write)?;
+    let dir = inst_root.join(safe_sub);
+    if subdir.starts_with("saves/") {
+        if !dir.is_dir() {
+            return Ok(Value::Array(Vec::new()));
+        }
+    } else {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+
+    let mut items: Vec<Value> = Vec::new();
+    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        let Ok(fname) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !entry.path().is_file() {
+            continue;
+        }
+        let low = fname.to_lowercase();
+        let matches = extensions.iter().any(|ext| {
+            let e = ext.to_lowercase();
+            low.ends_with(&e) || low.ends_with(&format!("{}.disabled", e))
+        });
+        if matches {
+            let enabled = !low.ends_with(".disabled");
+            items.push(json!({ "fileName": fname, "enabled": enabled }));
+        }
+    }
+    items.sort_by(|a, b| {
+        let sa = a.get("fileName").and_then(|v| v.as_str()).unwrap_or("");
+        let sb = b.get("fileName").and_then(|v| v.as_str()).unwrap_or("");
+        sa.to_lowercase().cmp(&sb.to_lowercase())
+    });
+    Ok(Value::Array(items))
+}
+
+/// Toggle `.disabled` suffix on a content file inside `<instance_dir>/<subdir>`.
+pub fn toggle_instance_content(
+    instance_dir: &str,
+    subdir: &str,
+    file_name: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    let safe_sub = validate_content_subdir(subdir)?;
+    let safe_file = validate_content_filename(file_name)?;
+    let inst_root = assert_renderer_write_sandbox(instance_dir, AccessMode::Write)?;
+    let dir = inst_root.join(safe_sub);
+    let src = dir.join(safe_file);
+    let dest_name = if enabled {
+        safe_file.strip_suffix(".disabled").unwrap_or(safe_file).to_string()
+    } else if safe_file.ends_with(".disabled") {
+        safe_file.to_string()
+    } else {
+        format!("{}.disabled", safe_file)
+    };
+    let dst = dir.join(dest_name);
+    if src != dst && src.is_file() {
+        rename_with_retry(&src, &dst)?;
+    }
+    Ok(())
+}
+
+/// Delete a content file inside `<instance_dir>/<subdir>`.
+pub fn delete_instance_content(
+    instance_dir: &str,
+    subdir: &str,
+    file_name: &str,
+) -> Result<bool, String> {
+    let safe_sub = validate_content_subdir(subdir)?;
+    let safe_file = validate_content_filename(file_name)?;
+    let inst_root = assert_renderer_write_sandbox(instance_dir, AccessMode::Delete)?;
+    let target = inst_root.join(safe_sub).join(safe_file);
+    if !target.is_file() {
+        return Ok(false);
+    }
+    fs::remove_file(&target).map_err(|e| e.to_string())?;
+    Ok(true)
+}

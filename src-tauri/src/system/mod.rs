@@ -6,7 +6,7 @@ mod shortcuts;
 
 #[cfg(test)]
 pub use diagnostics::redact_diagnostic_log;
-pub use diagnostics::{collect_crash_logs, export_diagnostic};
+pub use diagnostics::{analyze_crash, collect_crash_logs, export_diagnostic};
 #[cfg(test)]
 pub use shortcuts::{percent_encode_component, sanitize_shortcut_name};
 pub use shortcuts::{

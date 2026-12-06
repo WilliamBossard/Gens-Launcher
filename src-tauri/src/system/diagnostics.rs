@@ -333,3 +333,530 @@ pub fn collect_crash_logs(inst_dir: &str) -> Result<Value, String> {
         "hsErrLog": hs_err_log
     }))
 }
+
+fn matching_lines(haystack: &str, needle: &str, limit: usize) -> String {
+    haystack
+        .lines()
+        .filter(|l| l.contains(needle))
+        .take(limit)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn matching_lines_ci(haystack: &str, needles: &[&str], limit: usize) -> String {
+    haystack
+        .lines()
+        .filter(|l| {
+            let low = l.to_lowercase();
+            needles.iter().any(|n| low.contains(n))
+        })
+        .take(limit)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn extract_first_u32_after(haystack: &str, prefix: &str) -> Option<u32> {
+    let idx = haystack.find(prefix)?;
+    let rest = &haystack[idx + prefix.len()..];
+    let digits: String = rest
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u32>().ok()
+}
+
+fn crash_result(
+    cause_key: &str,
+    cause_fallback: &str,
+    action_key: &str,
+    action_fallback: &str,
+    log_excerpt: String,
+    mod_name: Option<String>,
+    java_needed: Option<String>,
+    params: Value,
+) -> Value {
+    json!({
+        "causeKey": cause_key,
+        "causeFallback": cause_fallback,
+        "actionKey": action_key,
+        "actionFallback": action_fallback,
+        "logExcerpt": log_excerpt,
+        "mod": mod_name,
+        "javaNeeded": java_needed,
+        "params": params
+    })
+}
+
+/// Analyze collected crash logs and exit code in pure Rust, returning i18n keys + structured metadata.
+pub fn analyze_crash_from_logs(
+    latest_report: &str,
+    log_data: &str,
+    debug_tail: &str,
+    hs_err_log: &str,
+    ui_logs: &str,
+    exit_code: Option<i64>,
+) -> Value {
+    let mut combined = format!(
+        "{}\n\n{}\n\n{}\n\n{}\n\n{}",
+        latest_report, hs_err_log, log_data, debug_tail, ui_logs
+    );
+    if combined.len() > 240_000 {
+        let mut end = 240_000;
+        while end > 0 && !combined.is_char_boundary(end) {
+            end -= 1;
+        }
+        combined.truncate(end);
+    }
+
+    // 1. UnsupportedClassVersionError
+    if ui_logs.contains("UnsupportedClassVersionError")
+        || combined.contains("UnsupportedClassVersionError")
+        || combined.contains("class file version ")
+    {
+        let source = if ui_logs.contains("class file version ") {
+            ui_logs
+        } else {
+            &combined
+        };
+        let req_ver = extract_first_u32_after(source, "class file version ");
+        let cur_ver = extract_first_u32_after(source, "class file versions up to ");
+        let (action_key, action_fb, java_needed, params) = match (req_ver, cur_ver) {
+            (Some(r), Some(c)) => {
+                let needed = if r >= 53 { r - 44 } else { 8 }.to_string();
+                let current = if c >= 53 { c - 44 } else { 8 }.to_string();
+                (
+                    "crash_java_ver_exact",
+                    "Minecraft requiert Java {needed} mais vous utilisez Java {current}. Changez la version de Java dans les paramètres de l'instance.",
+                    Some(needed.clone()),
+                    json!({ "needed": needed, "current": current }),
+                )
+            }
+            _ => (
+                "crash_java_ver_action",
+                "Le jeu requiert une version plus récente de Java. Mettez à jour la version de Java dans les paramètres de l'instance.",
+                None,
+                json!({}),
+            ),
+        };
+        let excerpt = {
+            let u = matching_lines(ui_logs, "UnsupportedClassVersionError", 5);
+            if !u.is_empty() {
+                u
+            } else {
+                let c = matching_lines(&combined, "UnsupportedClassVersionError", 5);
+                if !c.is_empty() {
+                    c
+                } else {
+                    "UnsupportedClassVersionError détecté".into()
+                }
+            }
+        };
+        return crash_result(
+            "crash_java_ver_cause",
+            "Version de Java incompatible",
+            action_key,
+            action_fb,
+            excerpt,
+            None,
+            java_needed,
+            params,
+        );
+    }
+
+    // 2. OutOfMemoryError
+    if combined.contains("OutOfMemoryError") {
+        let excerpt = {
+            let m = matching_lines(&combined, "OutOfMemoryError", 5);
+            if m.is_empty() {
+                "OutOfMemoryError détecté".into()
+            } else {
+                m
+            }
+        };
+        if combined.contains("Metaspace") {
+            return crash_result(
+                "crash_mem_meta_cause",
+                "Manque de mémoire (Metaspace)",
+                "crash_mem_meta_action",
+                "Le jeu manque d'espace pour charger le code des mods. Augmentez la RAM ou utilisez un argument JVM (ex: -XX:MaxMetaspaceSize=512M).",
+                excerpt,
+                None,
+                None,
+                json!({}),
+            );
+        }
+        return crash_result(
+            "crash_mem_heap_cause",
+            "Manque de RAM (Heap Space)",
+            "crash_mem_heap_action",
+            "Le jeu manque de mémoire vive. Augmentez la RAM allouée dans les paramètres de l'instance.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+
+    // 3. Fabric / Loader Java version requirement
+    for marker in [
+        "requires Java >= ",
+        "requires Java ",
+        "Fabric Loader requires Java ",
+        "Fabric requires Java ",
+    ] {
+        if let Some(needed) = extract_first_u32_after(&combined, marker) {
+            let excerpt = matching_lines(&combined, marker, 2);
+            return crash_result(
+                "crash_java_ver_cause",
+                "Version de Java incompatible",
+                "crash_java_ver_fabric",
+                "Le jeu requiert Java {needed} ou plus. Modifiez la version de Java dans les paramètres de l'instance.",
+                excerpt,
+                None,
+                Some(needed.to_string()),
+                json!({ "needed": needed.to_string() }),
+            );
+        }
+    }
+
+    // 4. InaccessibleObjectException
+    if combined.contains("InaccessibleObjectException") {
+        let excerpt = matching_lines(&combined, "InaccessibleObjectException", 5);
+        return crash_result(
+            "crash_java_mod_cause",
+            "Incompatibilité Java / Modules bloqués",
+            "crash_java_mod_action",
+            "Vous essayez probablement d'utiliser une version récente de Java (17+) sur une ancienne version de Minecraft (1.12, 1.8). Utilisez Java 8 pour les anciennes versions.",
+            if excerpt.is_empty() {
+                "InaccessibleObjectException détecté".into()
+            } else {
+                excerpt
+            },
+            None,
+            None,
+            json!({}),
+        );
+    }
+
+    // 5. macOS GLFW main thread
+    if combined.contains("GLFW may only be used on the main thread") {
+        let excerpt = matching_lines(&combined, "GLFW may only be used on the main thread", 3);
+        return crash_result(
+            "crash_glfw_mac_cause",
+            "Version de Java incompatible (macOS GLFW)",
+            "crash_glfw_mac_action",
+            "Sur Mac, cette erreur d'affichage (GLFW) survient si la version de Java utilisée n'est pas parfaitement adaptée à cette version du jeu. Veuillez installer et utiliser la version recommandée.",
+            excerpt,
+            None,
+            Some("auto".into()),
+            json!({}),
+        );
+    }
+
+    // 6. OpenGL / Vulkan / Access Violation
+    if combined.contains("GLFW error 65542") || combined.contains("does not appear to support OpenGL") {
+        let excerpt = matching_lines(&combined, "GLFW error", 3);
+        return crash_result(
+            "crash_gl_cause",
+            "Erreur Graphique (OpenGL non supporté)",
+            "crash_gl_action",
+            "Vos pilotes graphiques sont obsolètes ou non installés. Veuillez les mettre à jour, ou votre carte graphique est trop ancienne pour cette version de Minecraft.",
+            if excerpt.is_empty() {
+                "Erreur OpenGL détectée".into()
+            } else {
+                excerpt
+            },
+            None,
+            None,
+            json!({}),
+        );
+    }
+    if combined.contains("VK_ERROR_INCOMPATIBLE_DRIVER") || combined.contains("BackendCreationException") {
+        let excerpt = matching_lines_ci(
+            &combined,
+            &["backendcreationexception", "vk_error_incompatible_driver"],
+            3,
+        );
+        return crash_result(
+            "crash_vk_cause",
+            "Erreur Graphique (Vulkan non supporté)",
+            "crash_vk_action",
+            "Votre carte graphique ou votre machine virtuelle ne supporte pas Vulkan, qui est requis pour l'affichage de ce jeu.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+    if combined.contains("EXCEPTION_ACCESS_VIOLATION") || combined.contains("Problematic frame") {
+        let excerpt = matching_lines_ci(
+            &combined,
+            &["exception_access_violation", "problematic frame"],
+            3,
+        );
+        return crash_result(
+            "crash_driver_cause",
+            "Crash Graphique / Driver (Access Violation)",
+            "crash_driver_action",
+            "Mettez à jour vos pilotes graphiques. Si le problème persiste, désactivez les mods d'optimisation graphique.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+
+    // 7. Network / Duplicate / Corrupt JAR / SessionLock
+    if combined.contains("Failed to download file") || combined.contains("java.net.SocketException") {
+        let excerpt = matching_lines_ci(&combined, &["failed to download file", "socketexception"], 5);
+        return crash_result(
+            "crash_net_cause",
+            "Erreur de réseau / Fichier corrompu",
+            "crash_net_action",
+            "Vérifiez votre connexion internet, le pare-feu ou l'antivirus qui pourrait bloquer le jeu.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+    if combined.contains("Duplicate mods found") || combined.contains("Found a duplicate mod") {
+        let excerpt = matching_lines_ci(
+            &combined,
+            &["duplicate mods found", "found a duplicate mod"],
+            5,
+        );
+        return crash_result(
+            "crash_dup_mod_cause",
+            "Mod en double détecté",
+            "crash_dup_mod_action",
+            "Deux versions du même mod sont présentes dans votre dossier mods/. Supprimez l'exemplaire en trop.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+    if combined.contains("ZipException")
+        || combined.contains("Invalid CEN header")
+        || combined.contains("error in opening zip file")
+    {
+        let excerpt = matching_lines_ci(
+            &combined,
+            &["zipexception", "invalid cen header", "error in opening zip file"],
+            5,
+        );
+        return crash_result(
+            "crash_corrupt_jar_cause",
+            "Archive ou mod (.jar) corrompu",
+            "crash_corrupt_jar_action",
+            "Un fichier .jar téléchargé est incomplet ou corrompu. Supprimez le mod concerné et réinstallez-le.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+    if combined.contains("SessionLockException") || combined.contains("Failed to check session lock") {
+        let excerpt = matching_lines_ci(&combined, &["sessionlockexception", "session lock"], 3);
+        return crash_result(
+            "crash_world_lock_cause",
+            "Monde verrouillé (session.lock)",
+            "crash_world_lock_action",
+            "Un autre processus utilise ce monde ou un crash précédent a laissé un verrou. Fermez toute autre instance Minecraft.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+
+    // 8. hs_err GPU DLL
+    for dll in [
+        "nvoglv64.dll",
+        "atio6axx.dll",
+        "amdvlk64.dll",
+        "igxelpicd64.dll",
+        "ig9icd64.dll",
+        "lwjgl_opengl.dll",
+    ] {
+        if hs_err_log.to_lowercase().contains(dll) {
+            let excerpt = matching_lines_ci(hs_err_log, &[dll], 3);
+            return crash_result(
+                "crash_gpu_dll_cause",
+                "Crash natif du pilote graphique ({dll})",
+                "crash_driver_action",
+                "Mettez à jour vos pilotes graphiques. Si le problème persiste, désactivez les mods d'optimisation graphique ou shaders.",
+                excerpt,
+                None,
+                None,
+                json!({ "dll": dll }),
+            );
+        }
+    }
+
+    // 9. Missing / incompatible mod dependencies
+    for dep_marker in [
+        "Incompatible mods found!",
+        "Missing or unsupported mandatory dependencies",
+        "Could not find required mod:",
+        "ModLoadingException:",
+        "ModResolutionException:",
+    ] {
+        if combined.contains(dep_marker) {
+            let excerpt = matching_lines(&combined, dep_marker, 8);
+            return crash_result(
+                "crash_dep_cause",
+                "Incompatibilité ou dépendance de mod manquante",
+                "crash_dep_action",
+                "Un mod requiert une autre version ou une dépendance manquante. Vérifiez les versions de vos mods dans le gestionnaire de mods.",
+                excerpt,
+                None,
+                None,
+                json!({}),
+            );
+        }
+    }
+
+    // 10. Suspected mod in crash report
+    let mut suspected_mod: Option<String> = None;
+    for line in latest_report.lines() {
+        let low = line.to_lowercase();
+        if let Some(pos) = low.find("suspected mod")
+            && let Some(colon) = line[pos..].find(':')
+        {
+            let raw = line[pos + colon + 1..].trim();
+            let candidate = raw.split('(').next().unwrap_or(raw).trim();
+            if !candidate.is_empty()
+                && !matches!(
+                    candidate.to_lowercase().as_str(),
+                    "minecraft" | "forge" | "java" | "fabricloader" | "unknown"
+                )
+            {
+                suspected_mod = Some(candidate.to_string());
+                break;
+            }
+        }
+    }
+    if let Some(mod_name) = suspected_mod {
+        let excerpt = matching_lines(latest_report, &mod_name, 5);
+        return crash_result(
+            "crash_mod_cause",
+            "Mod défaillant : {mod}",
+            "crash_mod_action",
+            "Essayez de désactiver ou de mettre à jour le mod \"{mod}\" dans le gestionnaire de mods.",
+            if excerpt.is_empty() {
+                format!("Crash provoqué par le mod {}", mod_name)
+            } else {
+                excerpt
+            },
+            Some(mod_name.clone()),
+            None,
+            json!({ "mod": mod_name }),
+        );
+    }
+
+    // 11. Exit code fallbacks
+    if let Some(code) = exit_code {
+        if code == -1073740791 || code == 3221226505 || code == 0xC0000409_u32 as i64 {
+            return crash_result(
+                "crash_gl_buffer_overrun_cause",
+                "Crash critique du pilote GPU ou Buffer Overrun (Code -1073740791)",
+                "crash_gl_buffer_overrun_action",
+                "Le pilote graphique ou une superposition (overlay Discord, GeForce Experience, RivaTuner) a forcé l'arrêt du jeu. Désactivez les overlays et mettez à jour votre pilote graphique.",
+                "Exit Code 0xC0000409 (STATUS_STACK_BUFFER_OVERRUN) — Crash soudain du sous-système graphique.".into(),
+                None,
+                None,
+                json!({}),
+            );
+        }
+        if code == -1073741819 || code == 3221225477 || code == 0xC0000005_u32 as i64 {
+            return crash_result(
+                "crash_access_violation_cause",
+                "Violation d'accès mémoire native (Code -1073741819)",
+                "crash_access_violation_action",
+                "Une bibliothèque native (pilote GPU, OpenAL ou mod natif) a tenté d'accéder à une mémoire inaccessible. Mettez à jour vos pilotes graphiques.",
+                "Exit Code 0xC0000005 (STATUS_ACCESS_VIOLATION) — Erreur mémoire native.".into(),
+                None,
+                None,
+                json!({}),
+            );
+        }
+        if code == -805306369 || code == 0xCFFFFFFF_u32 as i64 {
+            return crash_result(
+                "crash_win_oom_cause",
+                "Mémoire saturée / Arrêt forcé par l'OS (Code -805306369)",
+                "crash_mem_heap_action",
+                "Le jeu manque de mémoire vive. Augmentez la RAM allouée dans les paramètres de l'instance.",
+                "Exit Code 0xCFFFFFFF — Windows a interrompu le processus par manque de mémoire.".into(),
+                None,
+                None,
+                json!({}),
+            );
+        }
+        if code == 137 {
+            return crash_result(
+                "crash_linux_oom_cause",
+                "Processus tué par l'OOM Killer Linux (Code 137)",
+                "crash_linux_oom_action",
+                "Le système a tué Minecraft par manque de mémoire RAM. Réduisez la mémoire allouée ou fermez d'autres programmes.",
+                "Exit Code 137 (SIGKILL) — Processus tué par le gestionnaire de mémoire Linux.".into(),
+                None,
+                None,
+                json!({}),
+            );
+        }
+        if code == 139 {
+            return crash_result(
+                "crash_linux_segv_cause",
+                "Erreur de segmentation (Code 139 / SIGSEGV)",
+                "crash_driver_action",
+                "Mettez à jour vos pilotes graphiques. Si le problème persiste, désactivez les mods d'optimisation graphique.",
+                "Exit Code 139 (SIGSEGV) — Crash natif dans une bibliothèque partagée.".into(),
+                None,
+                None,
+                json!({}),
+            );
+        }
+    }
+
+    // 12. Fallback tail
+    let non_empty: Vec<&str> = combined
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tail_start = non_empty.len().saturating_sub(15);
+    crash_result(
+        "cause_unknown",
+        "Raison inconnue",
+        "action_unknown",
+        "Aucune action spécifique recommandée. Vérifiez les logs complets.",
+        non_empty[tail_start..].join("\n"),
+        None,
+        None,
+        json!({}),
+    )
+}
+
+/// Collect instance crash logs and analyze them natively in Rust.
+pub fn analyze_crash(
+    inst_dir: &str,
+    ui_logs: &str,
+    exit_code: Option<i64>,
+) -> Result<Value, String> {
+    let logs = collect_crash_logs(inst_dir)?;
+    let latest_report = logs.get("latestReport").and_then(|v| v.as_str()).unwrap_or("");
+    let log_data = logs.get("logData").and_then(|v| v.as_str()).unwrap_or("");
+    let debug_tail = logs.get("debugTail").and_then(|v| v.as_str()).unwrap_or("");
+    let hs_err_log = logs.get("hsErrLog").and_then(|v| v.as_str()).unwrap_or("");
+    Ok(analyze_crash_from_logs(
+        latest_report,
+        log_data,
+        debug_tail,
+        hs_err_log,
+        ui_logs,
+        exit_code,
+    ))
+}

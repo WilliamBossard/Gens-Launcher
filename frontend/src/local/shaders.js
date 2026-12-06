@@ -10,16 +10,17 @@ export function setup() {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const targetPath = path.join(store.instancesRoot, window.safeDir(inst.name), "shaderpacks");
-        if (!(await window.existsSafe(targetPath))) await fs.promises.mkdir(targetPath, { recursive: true });
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
         let shadersHtml = "";
-        const files = await fs.promises.readdir(targetPath);
-        files.forEach((file) => {
-            if (file.endsWith(".zip") || file.endsWith(".zip.disabled")) {
-                const isEnabled = !file.endsWith(".disabled");
-                const displayName = window.escapeHTML(file.replace(".zip.disabled", ".zip"));
-                const stateClass = isEnabled ? "item-enabled" : "item-disabled";
-                shadersHtml += `
+        const items = await window.api.invoke("list-instance-content", {
+            instanceDir: instDir,
+            subdir: "shaderpacks",
+            extensions: [".zip"],
+        }).catch(() => []);
+        items.forEach(({ fileName: file, enabled: isEnabled }) => {
+            const displayName = window.escapeHTML(file.replace(".zip.disabled", ".zip"));
+            const stateClass = isEnabled ? "item-enabled" : "item-disabled";
+            shadersHtml += `
                 <div class="mod-item" data-shader-file="${window.escapeHTML(file)}" data-enabled="${isEnabled ? '1' : '0'}">
                     <span class="item-name-col ${stateClass}">${displayName}</span>
                     <div class="mod-item-actions">
@@ -27,7 +28,6 @@ export function setup() {
                         <button class="btn-secondary shader-delete-btn item-delete-btn" title="${t("lbl_delete_permanent", "Supprimer définitivement")}">X</button>
                     </div>
                 </div>`;
-            }
         });
         listDiv.innerHTML = shadersHtml || `<div class="u-s224">${t("msg_no_shaders", "Aucun shader installé.")}</div>`;
         listDiv.querySelectorAll('.mod-item[data-shader-file]').forEach(item => {
@@ -46,12 +46,13 @@ export function setup() {
         if (store.selectedInstanceIdx === null || !filename) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const shaderDir = path.join(store.instancesRoot, window.safeDir(inst.name), "shaderpacks");
-        const safeFile = path.basename(filename);
-        const srcPath = path.join(shaderDir, safeFile);
-        const destPath = path.join(shaderDir, isEnabled ? safeFile.replace(".disabled", "") : safeFile + ".disabled");
-        if (!window.isPathInsideDir(srcPath, shaderDir) || !window.isPathInsideDir(destPath, shaderDir)) return;
-        await fs.promises.rename(srcPath, destPath);
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        await window.api.invoke("toggle-instance-content", {
+            instanceDir: instDir,
+            subdir: "shaderpacks",
+            fileName: filename,
+            enabled: isEnabled,
+        });
         window.renderShadersManager();
     };
 
@@ -61,12 +62,14 @@ export function setup() {
             if (store.selectedInstanceIdx === null) return;
             const inst = store.allInstances[store.selectedInstanceIdx];
             if (!inst) return;
-            const shaderDir = path.join(store.instancesRoot, window.safeDir(inst.name), "shaderpacks");
-            const targetPath = path.join(shaderDir, path.basename(filename));
-            if (!window.isPathInsideDir(targetPath, shaderDir)) return;
+            const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
             try {
-                if (await window.existsSafe(targetPath)) {
-                    await fs.promises.unlink(targetPath);
+                const deleted = await window.api.invoke("delete-instance-content", {
+                    instanceDir: instDir,
+                    subdir: "shaderpacks",
+                    fileName: filename,
+                });
+                if (deleted) {
                     window.showToast(t("msg_shader_deleted", "Shader supprimé !"), "success");
                     window.renderShadersManager();
                 }

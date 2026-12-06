@@ -29,40 +29,9 @@ async function ensureZipInSandbox(zipPath) {
  */
 async function detectLoaderFromFolder(instDir) {
     try {
-        const modsDir = path.join(instDir, "mods");
-        if (await window.existsSafe(modsDir)) {
-            const jars = await fs.promises.readdir(modsDir);
-            for (const jar of jars) {
-                const jarName = jar.toLowerCase();
-                if (jarName.startsWith("neoforge-") || jarName.includes("neoforge")) {
-                    const verMatch = jarName.match(/neoforge[- _]([0-9.]+)/i);
-                    return { loader: "neoforge", loaderVersion: verMatch ? verMatch[1] : "" };
-                }
-                if (jarName.startsWith("forge-") || (jarName.includes("forge") && jarName.includes("universal"))) {
-                    const verMatch = jarName.match(/forge[- _]([0-9.]+(?:-[0-9.]+)?)/i);
-                    return { loader: "forge", loaderVersion: verMatch ? verMatch[1] : "" };
-                }
-                if (jarName.startsWith("fabric-api") || jarName === "fabric-loader.jar") {
-                    const verMatch = jarName.match(/fabric[- _loader]*[- _]([0-9.]+)/i);
-                    return { loader: "fabric", loaderVersion: verMatch ? verMatch[1] : "" };
-                }
-                if (jarName.startsWith("quilt-") || jarName.includes("quilt-loader")) {
-                    const verMatch = jarName.match(/quilt[- _loader]*[- _]([0-9.]+)/i);
-                    return { loader: "quilt", loaderVersion: verMatch ? verMatch[1] : "" };
-                }
-            }
-        }
-        const fabricJson = path.join(instDir, "fabric.mod.json");
-        if (await window.existsSafe(fabricJson)) return { loader: "fabric", loaderVersion: "" };
-
-        const quiltJson = path.join(instDir, "quilt.mod.json");
-        if (await window.existsSafe(quiltJson)) return { loader: "quilt", loaderVersion: "" };
-
-        const forgeToml = path.join(instDir, "META-INF", "mods.toml");
-        if (await window.existsSafe(forgeToml)) {
-            const content = await fs.promises.readFile(forgeToml, "utf8");
-            if (content.includes("neoforge")) return { loader: "neoforge", loaderVersion: "" };
-            return { loader: "forge", loaderVersion: "" };
+        const res = await window.api.invoke("detect-loader-from-folder", { instDir });
+        if (res && typeof res.loader === "string") {
+            return { loader: res.loader, loaderVersion: String(res.loaderVersion || "") };
         }
     } catch (/** @type {any} */ e) {
         sysLog(`[IMPORT] Détection loader échouée : ${e.message}`, true);
@@ -388,7 +357,7 @@ export function setup() {
                 hasModsBackup = true;
             }
             await fs.promises.mkdir(modsDir, { recursive: true });
-            const BLOCKED_CF_OVERRIDES = new Set(["saves", "resourcepacks", "manifest.json", "instance.json", "instance.lock", "gens"]);
+            const BLOCKED_CF_OVERRIDES = ["saves", "resourcepacks", "manifest.json", "instance.json", "instance.lock", "gens"];
             try {
             const overridesDir = manifest.overrides || "overrides";
             const resolvedTempExtract = path.resolve(tempExtractDir);
@@ -396,16 +365,11 @@ export function setup() {
             if (!window.isPathInsideDir(srcOverrides, resolvedTempExtract)) {
                 throw new Error("Chemin overrides invalide dans manifest.json (traversée bloquée).");
             }
-            if (await window.existsSafe(srcOverrides)) {
-                const items = await fs.promises.readdir(srcOverrides);
-                const resolvedInstDir = path.resolve(instDir);
-                for (const item of items) {
-                    if (BLOCKED_CF_OVERRIDES.has(item.toLowerCase())) continue;
-                    const destPath = path.resolve(resolvedInstDir, item);
-                    if (!window.isPathInsideDir(destPath, resolvedInstDir)) continue;
-                    await fs.promises.cp(path.join(srcOverrides, item), destPath, { recursive: true, force: true });
-                }
-            }
+            await window.api.invoke("copy-filtered-overrides", {
+                srcDir: srcOverrides,
+                destDir: instDir,
+                blockedNames: BLOCKED_CF_OVERRIDES,
+            });
             const filesToDownload = Array.isArray(manifest.files) ? manifest.files : [];
             const total = filesToDownload.length;
             window.showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
@@ -507,17 +471,12 @@ export function setup() {
             if (!window.isPathInsideDir(srcOverrides, resolvedTempExtract)) {
                 throw new Error("Chemin overrides invalide dans manifest.json (traversée bloquée).");
             }
-            const BLOCKED_CF_IMPORT_OVERRIDES = new Set(["manifest.json", "instance.json", "instance.lock", "gens"]);
-            if (await window.existsSafe(srcOverrides)) {
-                const items = await fs.promises.readdir(srcOverrides);
-                const resolvedInstDir = path.resolve(instDir);
-                for (const item of items) {
-                    if (BLOCKED_CF_IMPORT_OVERRIDES.has(item.toLowerCase())) continue;
-                    const destPath = path.resolve(resolvedInstDir, item);
-                    if (!window.isPathInsideDir(destPath, resolvedInstDir)) continue;
-                    await fs.promises.cp(path.join(srcOverrides, item), destPath, { recursive: true, force: true });
-                }
-            }
+            const BLOCKED_CF_IMPORT_OVERRIDES = ["manifest.json", "instance.json", "instance.lock", "gens"];
+            await window.api.invoke("copy-filtered-overrides", {
+                srcDir: srcOverrides,
+                destDir: instDir,
+                blockedNames: BLOCKED_CF_IMPORT_OVERRIDES,
+            });
             const filesToDownload = Array.isArray(manifest.files) ? manifest.files : [];
             const total = filesToDownload.length;
             window.showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
@@ -552,11 +511,11 @@ export function setup() {
             };
             store.allInstances.push(newInst);
             store.selectedInstanceIdx = store.allInstances.length - 1;
-            const defaultOpt = path.join(store.dataDir, "default_options.txt");
-            const instOpt = path.join(instDir, "options.txt");
-            if (await window.existsSafe(defaultOpt) && !(await window.existsSafe(instOpt))) {
-                try { await fs.promises.copyFile(defaultOpt, instOpt); } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in curseforge.js:", e); }
-            }
+            await window.api.invoke("inject-default-instance-files", {
+                instanceDir: instDir,
+                overwrite: false,
+                includeServers: false,
+            }).catch(() => false);
             if (window.updateIconCache) await window.updateIconCache(newInst);
             try { await fs.promises.writeFile(path.join(instDir, "instance.json"), JSON.stringify(newInst, null, 2)); } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in curseforge.js:", e); }
             store.globalSettings.totalInstancesCreated = (store.globalSettings.totalInstancesCreated || 0) + 1;

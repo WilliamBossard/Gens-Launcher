@@ -134,13 +134,14 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
 
         if (ui.addSystemLog) ui.addSystemLog(`${window.t("msg_launching", "Lancement de ")}${window.escapeHTML(inst.name)}...`);
 
-        const destOpt = path.join(instancePath, "options.txt");
-        const defaultOpt = path.join(store.dataDir, "default_options.txt");
-        const destOptExists = await window.existsSafe(destOpt);
-        const defaultOptExists = await window.existsSafe(defaultOpt);
-        if (!destOptExists && defaultOptExists) {
-            try { await fs.promises.copyFile(defaultOpt, destOpt); sysLog("Injection du profil options.txt par défaut."); } catch (/** @type {any} */ e) { if (e && e.code !== 'ENOENT') console.warn("Ignored error in LaunchManager.js:", e); }
-        }
+        try {
+            const injected = await ipcRenderer.invoke("inject-default-instance-files", {
+                instanceDir: instancePath,
+                overwrite: false,
+                includeServers: false,
+            });
+            if (injected) sysLog("Injection du profil options.txt par défaut.");
+        } catch (_) {}
 
         let ramMB = inst.ram ? parseInt(String(inst.ram), 10) : Number(store.globalSettings.defaultRam);
         if (!Number.isFinite(ramMB) || ramMB <= 0) ramMB = Number(store.globalSettings.defaultRam) || 4096;
@@ -221,30 +222,7 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
 
         if (!validInstanceJava) {
             jPath = window.api.platform === "win32" ? "javaw" : "java";
-            const javaExeName = (window.api.platform === "win32") ? "javaw.exe" : "java";
-
-            /**
-             * @param {string} baseDir
-             * @returns {Promise<string | null>}
-             */
-            async function findLocalJava(baseDir) {
-                try {
-                    const direct = path.join(baseDir, "bin", javaExeName);
-                    if (await window.api.fs.promises.access(direct).then(() => true).catch(() => false)) return direct;
-                    const entries = await window.api.fs.promises.readdir(baseDir);
-                    for (const entry of entries) {
-                        const subDirect = path.join(baseDir, entry, "bin", javaExeName);
-                        if (await window.api.fs.promises.access(subDirect).then(() => true).catch(() => false)) return subDirect;
-                        const macSub = path.join(baseDir, entry, "Contents", "Home", "bin", javaExeName);
-                        if (await window.api.fs.promises.access(macSub).then(() => true).catch(() => false)) return macSub;
-                    }
-                } catch (_) { }
-                return null;
-            }
-
-            const jreFound = await findLocalJava(path.join(store.dataDir, "java", `jre${requiredJava}`));
-            const jdkFound = !jreFound ? await findLocalJava(path.join(store.dataDir, "java", `jdk${requiredJava}`)) : null;
-            const localJava = jreFound || jdkFound;
+            const localJava = await ipcRenderer.invoke("find-managed-java", { major: requiredJava }).catch(() => null);
 
             if (localJava) {
                 jPath = localJava;
@@ -360,28 +338,10 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
 
         if (inst.servers?.length > 0) {
             try {
-                const datPath = path.join(instancePath, "servers.dat");
-                let parsed = /** @type {any} */ ({ type: "compound", name: "", value: { servers: { type: "list", value: { type: "compound", value: [] } } } });
-                const datExists = await window.existsSafe(datPath);
-                if (datExists) {
-                    const { parsed: p } = await window.api.nbt.parse(await fs.promises.readFile(datPath));
-                    if (p?.value) {
-                        parsed = p;
-                        if (!parsed.value.servers) parsed.value.servers = { type: "list", value: { type: "compound", value: [] } };
-                        if (!parsed.value.servers.value.value) parsed.value.servers.value.value = [];
-                    }
-                }
-                const existingIps = parsed.value.servers.value.value.map((/** @type {any} */ s) => s.ip?.value || "");
-                let changed = false;
-                for (const ip of inst.servers) {
-                    if (!existingIps.includes(ip)) {
-                        parsed.value.servers.value.value.push({ name: { type: "string", value: ip }, ip: { type: "string", value: ip } });
-                        changed = true;
-                    }
-                }
-                if (changed) {
-                    await fs.promises.writeFile(datPath, window.api.nbt.write(parsed));
-                }
+                await ipcRenderer.invoke("sync-servers-dat", {
+                    instanceDir: instancePath,
+                    servers: inst.servers,
+                });
             } catch (e) { sysLog("Erreur de sync serveur: " + e, true); }
         }
 
@@ -499,116 +459,33 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
             }
         }
 
-        if (inst.loader === "fabric") {
+        if (inst.loader === "fabric" || inst.loader === "quilt") {
+            const isFabric = inst.loader === "fabric";
             try {
-                if (ui.setStatusText) ui.setStatusText(window.t("msg_install_fabric", "Installation de Fabric..."));
-                let loaderVer = inst.loaderVersion;
-                if (!window.isValidVersionId(inst.version)) {
-                    throw new Error(`Version Minecraft invalide (${inst.version}).`);
+                if (ui.setStatusText) {
+                    ui.setStatusText(
+                        isFabric
+                            ? window.t("msg_install_fabric", "Installation de Fabric...")
+                            : window.t("msg_install_quilt", "Installation de Quilt...")
+                    );
                 }
-                if (loaderVer && !window.isValidVersionId(loaderVer)) {
-                    throw new Error(`Version Fabric invalide (${loaderVer}).`);
-                }
-                if (!loaderVer) {
-                    const hasVersions = await window.existsSafe(path.join(instancePath, "versions"));
-                    const dirs = hasVersions ? await fs.promises.readdir(path.join(instancePath, "versions")) : [];
-                    const match = dirs.find((/** @type {string} */ d) => d.startsWith("fabric-loader-") && d.endsWith(`-${inst.version}`));
-                    if (match) {
-                        loaderVer = match.replace("fabric-loader-", "").replace(`-${inst.version}`, "");
-                    }
-                    if (!loaderVer) {
-                        if (isOffline) throw new Error(window.t("err_offline_fetch", "Impossible de télécharger les métadonnées hors ligne."));
-                        const fbRes = await window.fetchWithTimeout(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(inst.version)}`);
-                        if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
-                        const fbList = await fbRes.json();
-                        if (!Array.isArray(fbList) || !fbList[0]?.loader?.version) {
-                            throw new Error(`Aucune version Fabric disponible pour Minecraft ${inst.version}`);
-                        }
-                        loaderVer = fbList[0].loader.version;
-                    }
-                }
-                if (loaderVer) {
-                    if (!window.isValidVersionId(loaderVer)) {
-                        throw new Error(`Version Fabric invalide (${loaderVer}).`);
-                    }
-                    const customVerName = `fabric-loader-${loaderVer}-${inst.version}`;
-                    opts.version.custom = customVerName;
-                    const vPath = path.join(instancePath, "versions", customVerName);
-                    if (!window.isPathInsideDir(vPath, instancePath)) {
-                        throw new Error("Chemin de profil Fabric hors périmètre bloqué.");
-                    }
-                    const hasVPath = await window.existsSafe(vPath);
-                    if (!hasVPath) await fs.promises.mkdir(vPath, { recursive: true });
-                    const jsonPath = path.join(vPath, `${customVerName}.json`);
-                    const hasJsonPath = await window.existsSafe(jsonPath);
-                    if (!hasJsonPath) {
-                        if (isOffline) throw new Error(window.t("err_offline_fetch", "Impossible de télécharger les métadonnées hors ligne."));
-                        if (ui.setStatusText) ui.setStatusText(window.t("msg_dl_fabric", "Téléchargement profil Fabric..."));
-                        const response = await window.fetchWithTimeout(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(inst.version)}/${encodeURIComponent(loaderVer)}/profile/json`);
-                        if (!response.ok) throw new Error("Impossible d'obtenir le profil Fabric.");
-                        await fs.promises.writeFile(jsonPath, await response.text());
-                    }
-                }
+                opts.version.custom = await ipcRenderer.invoke("ensure-loader-profile", {
+                    instanceDir: instancePath,
+                    loader: inst.loader,
+                    mcVersion: inst.version,
+                    loaderVersion: inst.loaderVersion || null,
+                    offline: Boolean(isOffline),
+                });
             } catch (/** @type {any} */ e) {
-                sysLog("Erreur Fabric: " + e, true);
-                if (ui.showToast) ui.showToast(window.t("msg_err_fabric", "Erreur Fabric : ") + e.message, "error");
-                if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                window.setUIState();
-                return;
-            }
-        } else if (inst.loader === "quilt") {
-            try {
-                if (ui.setStatusText) ui.setStatusText(window.t("msg_install_quilt", "Installation de Quilt..."));
-                let loaderVer = inst.loaderVersion;
-                if (!window.isValidVersionId(inst.version)) {
-                    throw new Error(`Version Minecraft invalide (${inst.version}).`);
+                sysLog(`Erreur ${isFabric ? "Fabric" : "Quilt"}: ${e?.message || e}`, true);
+                if (ui.showToast) {
+                    ui.showToast(
+                        (isFabric
+                            ? window.t("msg_err_fabric", "Erreur Fabric : ")
+                            : window.t("msg_err_quilt", "Erreur Quilt : ")) + (e?.message || e),
+                        "error"
+                    );
                 }
-                if (loaderVer && !window.isValidVersionId(loaderVer)) {
-                    throw new Error(`Version Quilt invalide (${loaderVer}).`);
-                }
-                if (!loaderVer) {
-                    const hasVersions2 = await window.existsSafe(path.join(instancePath, "versions"));
-                    const dirs = hasVersions2 ? await fs.promises.readdir(path.join(instancePath, "versions")) : [];
-                    const match = dirs.find((/** @type {string} */ d) => d.startsWith("quilt-loader-") && d.endsWith(`-${inst.version}`));
-                    if (match) {
-                        loaderVer = match.replace("quilt-loader-", "").replace(`-${inst.version}`, "");
-                    }
-                    if (!loaderVer) {
-                        if (isOffline) throw new Error(window.t("err_offline_fetch", "Impossible de télécharger les métadonnées hors ligne."));
-                        const qRes = await window.fetchWithTimeout(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(inst.version)}`);
-                        if (!qRes.ok) throw new Error(`HTTP ${qRes.status}`);
-                        const qList = await qRes.json();
-                        if (!Array.isArray(qList) || !qList[0]?.loader?.version) {
-                            throw new Error(`Aucune version Quilt disponible pour Minecraft ${inst.version}`);
-                        }
-                        loaderVer = qList[0].loader.version;
-                    }
-                }
-                if (loaderVer) {
-                    if (!window.isValidVersionId(loaderVer)) {
-                        throw new Error(`Version Quilt invalide (${loaderVer}).`);
-                    }
-                    const customVerName = `quilt-loader-${loaderVer}-${inst.version}`;
-                    opts.version.custom = customVerName;
-                    const vPath = path.join(instancePath, "versions", customVerName);
-                    if (!window.isPathInsideDir(vPath, instancePath)) {
-                        throw new Error("Chemin de profil Quilt hors périmètre bloqué.");
-                    }
-                    const hasVPath2 = await window.existsSafe(vPath);
-                    if (!hasVPath2) await fs.promises.mkdir(vPath, { recursive: true });
-                    const jsonPath = path.join(vPath, `${customVerName}.json`);
-                    const hasJsonPath2 = await window.existsSafe(jsonPath);
-                    if (!hasJsonPath2) {
-                        if (isOffline) throw new Error(window.t("err_offline_fetch", "Impossible de télécharger les métadonnées hors ligne."));
-                        if (ui.setStatusText) ui.setStatusText(window.t("msg_dl_quilt", "Téléchargement profil Quilt..."));
-                        const response = await window.fetchWithTimeout(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(inst.version)}/${encodeURIComponent(loaderVer)}/profile/json`);
-                        if (!response.ok) throw new Error("Impossible d'obtenir le profil Quilt.");
-                        await fs.promises.writeFile(jsonPath, await response.text());
-                    }
-                }
-            } catch (/** @type {any} */ e) {
-                sysLog("Erreur Quilt: " + e, true);
-                if (ui.showToast) ui.showToast(window.t("msg_err_quilt", "Erreur Quilt : ") + e.message, "error");
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
                 window.setUIState();
                 return;
@@ -639,132 +516,35 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
                 return;
             }
 
-            const installersDir = path.join(store.dataDir, "installers");
-            const hasInstallers = await window.existsSafe(installersDir);
-            if (!hasInstallers) await fs.promises.mkdir(installersDir, { recursive: true });
-
-            const installerName = `${inst.loader}-${inst.version}-${inst.loaderVersion}-installer.jar`;
-            const installerPath = path.join(installersDir, installerName);
-
-            /** @param {string} dirName */
-            const matchesLoaderProfileDir = (dirName) => {
-                const lower = dirName.toLowerCase();
-                if (!lower.includes(inst.loader)) return false;
-                if (inst.loader === "neoforge" && inst.loaderVersion) {
-                    return dirName.includes(inst.loaderVersion);
-                }
-                return dirName.includes(inst.version) && (!inst.loaderVersion || dirName.includes(inst.loaderVersion));
-            };
-
-            let needsInstall = true;
-            const versionsDir = path.join(instancePath, "versions");
-            const hasVersionsDir = await window.existsSafe(versionsDir);
-            if (hasVersionsDir) {
-                const subDirs = await fs.promises.readdir(versionsDir);
-                const forgeDir = subDirs.find(matchesLoaderProfileDir);
-                if (forgeDir) {
-                    const customJsonFile = path.join(versionsDir, forgeDir, `${forgeDir}.json`);
-                    const hasCustomJson = await window.existsSafe(customJsonFile);
-                    if (hasCustomJson) {
-                        needsInstall = false;
-                        opts.version.custom = forgeDir;
-                        if (inst.loader === "forge") {
-                            const forgeLibDir = path.join(instancePath, "libraries", "net", "minecraftforge", "forge", `${inst.version}-${inst.loaderVersion}`);
-                            if (!(await window.existsSafe(forgeLibDir))) {
-                                needsInstall = true;
-                            }
-                        } else if (inst.loader === "neoforge") {
-                            const neoLibDir = path.join(instancePath, "libraries", "net", "neoforged", "neoforge", `${inst.loaderVersion}`);
-                            const neoFmlDir = path.join(instancePath, "libraries", "net", "neoforged", "fancymodloader");
-                            if (!(await window.existsSafe(neoLibDir)) && !(await window.existsSafe(neoFmlDir))) {
-                                needsInstall = true;
-                            }
-                        }
-                    }
-                } else {
-                    needsInstall = true;
-                }
+            let prep = null;
+            try {
+                prep = await ipcRenderer.invoke("prepare-forge-installer", {
+                    instanceDir: instancePath,
+                    loader: inst.loader,
+                    mcVersion: inst.version,
+                    loaderVersion: inst.loaderVersion,
+                    offline: Boolean(isOffline),
+                });
+            } catch (/** @type {any} */ prepErr) {
+                sysLog(`Erreur préparation ${inst.loader}: ${prepErr?.message || prepErr}`, true);
+                if (ui.showToast) ui.showToast(prepErr?.message || `Erreur ${inst.loader}`, "error");
+                if (ui.abortAutoLaunch) ui.abortAutoLaunch();
+                window.setUIState();
+                return;
             }
 
-            const hasInstallerPath = await window.existsSafe(installerPath);
-            let shouldDownloadInstaller = needsInstall && !hasInstallerPath;
-            if (needsInstall && hasInstallerPath && !isOffline) {
-                let cachedVerifyDownloadUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${inst.version}-${inst.loaderVersion}/forge-${inst.version}-${inst.loaderVersion}-installer.jar`;
-                let cachedVerifySha1Url = `${cachedVerifyDownloadUrl}.sha1`;
-                if (inst.loader === "neoforge") {
-                    cachedVerifyDownloadUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${inst.loaderVersion}/neoforge-${inst.loaderVersion}-installer.jar`;
-                    cachedVerifySha1Url = `${cachedVerifyDownloadUrl}.sha1`;
-                }
-                let expectedCachedSha1 = null;
-                try {
-                    const shaRes = await window.fetchWithTimeout(cachedVerifySha1Url);
-                    if (shaRes.ok) expectedCachedSha1 = (await shaRes.text()).trim().toLowerCase().split(/\s/)[0];
-                } catch (_) { }
-                if ((!expectedCachedSha1 || !/^[a-f0-9]{40}$/i.test(expectedCachedSha1)) && inst.loader === "forge") {
-                    const legacyVer = `${inst.version}-${inst.loaderVersion}-${inst.version}`;
-                    const legacyShaUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${legacyVer}/forge-${legacyVer}-installer.jar.sha1`;
-                    try {
-                        const shaRes2 = await window.fetchWithTimeout(legacyShaUrl);
-                        if (shaRes2.ok) {
-                            const cand = (await shaRes2.text()).trim().toLowerCase().split(/\s/)[0];
-                            if (/^[a-f0-9]{40}$/i.test(cand)) expectedCachedSha1 = cand;
-                        }
-                    } catch (_) { }
-                }
-                if (expectedCachedSha1 && /^[a-f0-9]{40}$/i.test(expectedCachedSha1)) {
-                    try {
-                        const actualCachedSha1 = String(await window.api.tools.hashFile(installerPath, "sha1")).trim().toLowerCase();
-                        if (actualCachedSha1 !== expectedCachedSha1) {
-                            sysLog(`[SÉCURITÉ] Empreinte SHA1 invalide pour l'installeur en cache (${actualCachedSha1} != ${expectedCachedSha1}), re-téléchargement...`, true);
-                            await fs.promises.unlink(installerPath).catch(() => { });
-                            shouldDownloadInstaller = true;
-                        }
-                    } catch (/** @type {any} */ hashErr) {
-                        sysLog(`Impossible de vérifier le SHA1 de l'installeur en cache : ${hashErr?.message || hashErr}`, true);
-                        await fs.promises.unlink(installerPath).catch(() => { });
-                        shouldDownloadInstaller = true;
-                    }
-                }
+            const installerPath = prep.installerPath;
+            const needsInstall = Boolean(prep.needsInstall);
+            if (!needsInstall && prep.customVersion) {
+                opts.version.custom = prep.customVersion;
             }
-            if (shouldDownloadInstaller) {
+            if (prep.shouldDownload && prep.downloadUrl && prep.expectedSha1) {
                 try {
-                    if (isOffline) throw new Error(window.t("err_offline_fetch", "Impossible de télécharger l'installeur hors ligne."));
                     if (ui.setStatusText) ui.setStatusText(`${window.t("msg_dl_loader", "Téléchargement de ")}${inst.loader} (Patientez)...`);
                     await yieldUI();
 
-                    let downloadUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${inst.version}-${inst.loaderVersion}/forge-${inst.version}-${inst.loaderVersion}-installer.jar`;
-                    let sha1Url = `https://maven.minecraftforge.net/net/minecraftforge/forge/${inst.version}-${inst.loaderVersion}/forge-${inst.version}-${inst.loaderVersion}-installer.jar.sha1`;
-
-                    if (inst.loader === "neoforge") {
-                        downloadUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${inst.loaderVersion}/neoforge-${inst.loaderVersion}-installer.jar`;
-                        sha1Url = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${inst.loaderVersion}/neoforge-${inst.loaderVersion}-installer.jar.sha1`;
-                    }
-
-                    let expectedSha1 = null;
-                    try {
-                        const shaRes = await window.fetchWithTimeout(sha1Url);
-                        if (shaRes.ok) expectedSha1 = (await shaRes.text()).trim().toLowerCase().split(/\s/)[0];
-                    } catch (/** @type {any} */ e) { sysLog("Hash SHA1 non disponible : " + e.message, true); }
-
-                    if ((!expectedSha1 || !/^[a-f0-9]{40}$/i.test(expectedSha1)) && inst.loader === "forge") {
-                        const legacyVer = `${inst.version}-${inst.loaderVersion}-${inst.version}`;
-                        const legacyDlUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${legacyVer}/forge-${legacyVer}-installer.jar`;
-                        const legacyShaUrl = `${legacyDlUrl}.sha1`;
-                        try {
-                            const shaRes2 = await window.fetchWithTimeout(legacyShaUrl);
-                            if (shaRes2.ok) {
-                                const cand = (await shaRes2.text()).trim().toLowerCase().split(/\s/)[0];
-                                if (/^[a-f0-9]{40}$/i.test(cand)) {
-                                    expectedSha1 = cand;
-                                    downloadUrl = legacyDlUrl;
-                                }
-                            }
-                        } catch (_) { }
-                    }
-
-                    if (!expectedSha1 || !/^[a-f0-9]{40}$/i.test(expectedSha1)) {
-                        throw new Error(`Empreinte SHA1 officielle indisponible pour ${inst.loader} ${inst.loaderVersion}. Installation annulée par sécurité.`);
-                    }
+                    const downloadUrl = prep.downloadUrl;
+                    const expectedSha1 = prep.expectedSha1;
 
                     sysLog(`Téléchargement de l'installeur depuis : ${downloadUrl}`);
                     const progressId = `loader-${inst.loader}-${Date.now()}`;
@@ -854,14 +634,8 @@ export async function launchInstance(inst, acc, ui, extraOpts = {}) {
         updateRPC(inst);
 
         if (isOffline) {
-            const libsDir = window.api.path.join(instancePath, "libraries");
-            const hasLibsDir = await window.api.fs.promises.access(libsDir).then(() => true).catch(() => false);
-            let libsEmpty = true;
-            if (hasLibsDir) {
-                const libsFiles = await window.api.fs.promises.readdir(libsDir);
-                libsEmpty = libsFiles.length === 0;
-            }
-            if (!hasLibsDir || libsEmpty) {
+            const hasLibs = await ipcRenderer.invoke("has-instance-libraries", { instanceDir: instancePath }).catch(() => false);
+            if (!hasLibs) {
                 sysLog("Premier lancement en mode hors-ligne détecté (pas de librairies). Annulation.", true);
                 if (ui.showToast) ui.showToast(window.t("err_offline_first_launch", "Internet est requis pour le premier lancement afin de télécharger les fichiers du jeu."), "error");
                 if (ui.setStatusText) ui.setStatusText(window.t("status_ready", "Prêt"));

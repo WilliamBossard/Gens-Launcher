@@ -4,12 +4,21 @@ export function setupAccountUI() {
     const skinCacheFile = window.api.path.join(window.api.appData, 'GensLauncher', 'skin-cache.json');
     /** @type {Record<string, string> | null} */
     let _skinCache = null;
-    async function getSkinCache() {
-        if (_skinCache !== null) return _skinCache;
+    /** @type {Record<string, string> | null} */
+    let _customSkinCache = null;
+    async function ensureSkinCachesLoaded() {
+        if (_skinCache !== null && _customSkinCache !== null) return;
         try {
-            const raw = await window.api.fs.promises.readFile(skinCacheFile, 'utf8');
-            _skinCache = JSON.parse(raw);
-        } catch (e) { _skinCache = {}; }
+            const loaded = await window.api.invoke("load-skin-caches");
+            _skinCache = (loaded?.skinCache && typeof loaded.skinCache === "object") ? loaded.skinCache : {};
+            _customSkinCache = (loaded?.customSkinCache && typeof loaded.customSkinCache === "object") ? loaded.customSkinCache : {};
+        } catch (_) {
+            _skinCache = {};
+            _customSkinCache = {};
+        }
+    }
+    async function getSkinCache() {
+        await ensureSkinCachesLoaded();
         return _skinCache || {};
     }
     /**
@@ -29,14 +38,8 @@ export function setupAccountUI() {
         return cache[name] || null;
     }
     const customSkinCacheFile = window.api.path.join(window.api.appData, 'GensLauncher', 'custom-skins.json');
-    /** @type {Record<string, string> | null} */
-    let _customSkinCache = null;
     async function getCustomSkinCache() {
-        if (_customSkinCache !== null) return _customSkinCache;
-        try {
-            const raw = await window.api.fs.promises.readFile(customSkinCacheFile, 'utf8');
-            _customSkinCache = JSON.parse(raw);
-        } catch (e) { _customSkinCache = {}; }
+        await ensureSkinCachesLoaded();
         return _customSkinCache || {};
     }
     /**

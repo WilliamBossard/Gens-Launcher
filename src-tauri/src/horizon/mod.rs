@@ -10,7 +10,8 @@ pub use runner::{horizon_queue, run_horizon_args, shutdown_active_child};
 #[cfg(test)]
 pub use settings::check_horizon_status;
 pub use settings::{
-    check_horizon_status_online, disconnect_horizon, get_horizon_settings, save_horizon_settings,
+    check_horizon_status_online, disconnect_horizon, get_horizon_settings, read_horizon_json,
+    rename_horizon_instance_state, save_horizon_settings, write_horizon_json,
 };
 
 use crate::sandbox::safe_data_dir;

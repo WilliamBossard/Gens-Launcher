@@ -68,19 +68,13 @@ export function setup() {
             hasModsBackup = true;
         }
         await fs.promises.mkdir(modsDir, { recursive: true });
-        const BLOCKED_OVERRIDE_ROOTS = new Set(["saves", "resourcepacks", "gens", "instance.json", "instance.lock"]);
+        const BLOCKED_OVERRIDE_ROOTS = ["saves", "resourcepacks", "gens", "instance.json", "instance.lock"];
         const processOverrides = async (/** @type {string} */ folderName) => {
-            const srcDir = path.join(tempExtractDir, folderName);
-            if (await window.existsSafe(srcDir)) {
-                const items = await fs.promises.readdir(srcDir);
-                for (const item of items) {
-                    if (BLOCKED_OVERRIDE_ROOTS.has(item.toLowerCase())) continue;
-                    const srcItem = path.join(srcDir, item);
-                    const destPath = path.join(instDir, item);
-                    if (!window.isPathInsideDir(destPath, instDir)) continue;
-                    await fs.promises.cp(srcItem, destPath, { recursive: true, force: true });
-                }
-            }
+            await window.api.invoke("copy-filtered-overrides", {
+                srcDir: path.join(tempExtractDir, folderName),
+                destDir: instDir,
+                blockedNames: BLOCKED_OVERRIDE_ROOTS,
+            });
         };
         try {
         await processOverrides("overrides");
@@ -250,19 +244,13 @@ export function setup() {
         if (versionNumber) newInst.modpackVersion = versionNumber;
         const instDir = path.join(store.instancesRoot, window.safeDir(finalName));
         if (!(await window.existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
-        const BLOCKED_OVERRIDE_ROOTS = new Set(["saves", "resourcepacks", "gens", "instance.json", "instance.lock"]);
+        const BLOCKED_OVERRIDE_ROOTS = ["saves", "resourcepacks", "gens", "instance.json", "instance.lock"];
         const processOverrides = async (/** @type {string} */ folderName) => {
-            const srcDir = path.join(tempExtractDir, folderName);
-            if (await window.existsSafe(srcDir)) {
-                const items = await fs.promises.readdir(srcDir);
-                for (const item of items) {
-                    if (BLOCKED_OVERRIDE_ROOTS.has(item.toLowerCase())) continue;
-                    const srcItem = path.join(srcDir, item);
-                    const destPath = path.join(instDir, item);
-                    if (!window.isPathInsideDir(destPath, instDir)) continue;
-                    await fs.promises.cp(srcItem, destPath, { recursive: true, force: true });
-                }
-            }
+            await window.api.invoke("copy-filtered-overrides", {
+                srcDir: path.join(tempExtractDir, folderName),
+                destDir: instDir,
+                blockedNames: BLOCKED_OVERRIDE_ROOTS,
+            });
         };
         await processOverrides("overrides");
         await processOverrides("client-overrides");

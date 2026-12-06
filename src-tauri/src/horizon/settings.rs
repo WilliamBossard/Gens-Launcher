@@ -314,3 +314,116 @@ pub fn disconnect_horizon(provider_opt: Option<&str>) -> Value {
     json!({ "success": true, "provider": provider, "removed": removed })
 }
 
+fn is_safe_horizon_name(s: &str) -> bool {
+    !s.is_empty() && !s.contains('/') && !s.contains('\\') && !s.contains("..")
+}
+
+/// Rename local Horizon sync state (`last_sync.json`, `metadata/meta_*.json`, `manifests/manifest_*.json`)
+/// when an instance is renamed.
+pub fn rename_horizon_instance_state(
+    old_safe_name: &str,
+    new_safe_name: &str,
+) -> Result<bool, String> {
+    if !is_safe_horizon_name(old_safe_name) || !is_safe_horizon_name(new_safe_name) {
+        return Err("Nom d'instance Horizon invalide.".into());
+    }
+    if old_safe_name == new_safe_name {
+        return Ok(false);
+    }
+
+    let dir = horizon_dir();
+    let legacy_bin = safe_data_dir().join("bin");
+    let mut updated = false;
+
+    let sync_candidates = [dir.join("last_sync.json"), legacy_bin.join("last_sync.json")];
+    for sync_path in &sync_candidates {
+        if sync_path.is_file()
+            && let Ok(txt) = fs::read_to_string(sync_path)
+            && let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, Value>>(&txt)
+            && let Some(val) = map.remove(old_safe_name)
+        {
+            map.insert(new_safe_name.to_string(), val);
+            let target = dir.join("last_sync.json");
+            let out = serde_json::to_string_pretty(&Value::Object(map))
+                .map_err(|e| e.to_string())?;
+            write_atomic(&target, out.as_bytes())?;
+            updated = true;
+            break;
+        }
+    }
+
+    for (cat, prefix) in [("metadata", "meta_"), ("manifests", "manifest_")] {
+        let old_file = format!("{}{}.json", prefix, old_safe_name);
+        let new_file = format!("{}{}.json", prefix, new_safe_name);
+        let new_target = dir.join(cat).join(&new_file);
+        for candidate in [
+            dir.join(cat).join(&old_file),
+            dir.join(&old_file),
+            legacy_bin.join(&old_file),
+        ] {
+            if candidate.is_file() {
+                if let Some(parent) = new_target.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                if new_target.exists() && new_target != candidate {
+                    let _ = fs::remove_file(&new_target);
+                }
+                if fs::rename(&candidate, &new_target).is_ok() {
+                    updated = true;
+                }
+                break;
+            }
+        }
+    }
+
+    Ok(updated)
+}
+
+/// Read a JSON file under `Horizon/<category>/<file>` (or legacy `bin/<file>`),
+/// returning `{ "exists": bool, "data": Value }`.
+pub fn read_horizon_json(category: &str, file: &str) -> Result<Value, String> {
+    if !is_safe_horizon_name(file) {
+        return Err("Nom de fichier Horizon invalide.".into());
+    }
+    let dir = horizon_dir();
+    let legacy_bin = safe_data_dir().join("bin");
+    let sub = match category {
+        "auth" | "cache" | "manifests" | "metadata" => Some(category),
+        "root" => None,
+        _ => return Err(format!("Catégorie Horizon invalide: {}", category)),
+    };
+
+    let mut candidates = Vec::new();
+    if let Some(s) = sub {
+        candidates.push(dir.join(s).join(file));
+    }
+    candidates.push(dir.join(file));
+    candidates.push(legacy_bin.join(file));
+
+    for path in candidates {
+        if path.is_file()
+            && let Ok(txt) = fs::read_to_string(&path)
+            && let Ok(parsed) = serde_json::from_str::<Value>(&txt)
+            && parsed.is_object()
+        {
+            return Ok(json!({ "exists": true, "data": parsed }));
+        }
+    }
+    Ok(json!({ "exists": false, "data": {} }))
+}
+
+/// Write a JSON file atomically under `Horizon/<category>/<file>` (excluding `auth`).
+pub fn write_horizon_json(category: &str, file: &str, data: &Value) -> Result<(), String> {
+    if !is_safe_horizon_name(file) || !file.ends_with(".json") {
+        return Err("Nom de fichier Horizon invalide.".into());
+    }
+    let dir = horizon_dir();
+    let target = match category {
+        "cache" | "manifests" | "metadata" => dir.join(category).join(file),
+        "root" => dir.join(file),
+        _ => return Err(format!("Catégorie d'écriture Horizon non autorisée: {}", category)),
+    };
+    let txt = serde_json::to_string(data).map_err(|e| e.to_string())?;
+    write_atomic(&target, txt.as_bytes())
+}
+

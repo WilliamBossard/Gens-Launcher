@@ -520,3 +520,113 @@ pub fn delete_java(payload: &Value) -> Value {
     invalidate_java_scan_cache();
     json!({ "success": true })
 }
+
+pub fn required_java_version_for_mc(mc_version: &str) -> u32 {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return 21;
+    }
+    let (major, minor, patch) = super::rules::parse_mc_version(trimmed);
+    if major >= 26 {
+        25
+    } else if major == 1 {
+        if minor > 20 || (minor == 20 && patch >= 5) {
+            21
+        } else if minor >= 17 {
+            17
+        } else {
+            8
+        }
+    } else {
+        21
+    }
+}
+
+/// Detect the required Java major version for an instance by inspecting its local/cached
+/// version JSON, fetching Mojang metadata if online, or falling back to version heuristics.
+pub async fn detect_required_java_version(
+    http: &Client,
+    instance_dir: &str,
+    mc_version: &str,
+    offline: bool,
+) -> u32 {
+    let ver_clean = mc_version.trim();
+    let fallback = required_java_version_for_mc(ver_clean);
+    if ver_clean.is_empty()
+        || ver_clean.contains('/')
+        || ver_clean.contains('\\')
+        || ver_clean.contains("..")
+    {
+        return fallback;
+    }
+
+    let Ok(root) = crate::sandbox::assert_read_sandbox_opts(instance_dir, true, false) else {
+        return fallback;
+    };
+
+    if let Ok(ver_json) =
+        super::download::ensure_version_json(http, &root, ver_clean, offline, None).await
+        && let Some(major) = ver_json
+            .pointer("/javaVersion/majorVersion")
+            .and_then(|v| v.as_u64())
+        && (8..=99).contains(&major)
+    {
+        return major as u32;
+    }
+
+    fallback
+}
+
+/// Locate an installed managed Java runtime (`jre<major>` or `jdk<major>`) under `$DATA/java/`.
+pub fn find_managed_java(major: u32) -> Option<String> {
+    if !(8..=99).contains(&major) {
+        return None;
+    }
+    let exe_name = if cfg!(target_os = "windows") {
+        "javaw.exe"
+    } else {
+        "java"
+    };
+    let java_root = safe_data_dir().join("java");
+    for prefix in ["jre", "jdk"] {
+        let base = java_root.join(format!("{}{}", prefix, major));
+        if !base.is_dir() {
+            continue;
+        }
+        let direct = base.join("bin").join(exe_name);
+        if direct.is_file() {
+            return Some(direct.to_string_lossy().to_string());
+        }
+        if let Ok(entries) = fs::read_dir(&base) {
+            for entry in entries.flatten() {
+                let sub = entry.path();
+                if !sub.is_dir() {
+                    continue;
+                }
+                let sub_direct = sub.join("bin").join(exe_name);
+                if sub_direct.is_file() {
+                    return Some(sub_direct.to_string_lossy().to_string());
+                }
+                let mac_sub = sub.join("Contents").join("Home").join("bin").join(exe_name);
+                if mac_sub.is_file() {
+                    return Some(mac_sub.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Return a map `{ "<major>": bool }` indicating whether a managed `jre<major>` or `jdk<major>`
+/// directory exists under `$DATA/java/`.
+pub fn get_managed_java_status(versions: &[u32]) -> Value {
+    let java_root = safe_data_dir().join("java");
+    let mut map = serde_json::Map::new();
+    for &v in versions {
+        let installed = (8..=99).contains(&v)
+            && (java_root.join(format!("jre{}", v)).exists()
+                || java_root.join(format!("jdk{}", v)).exists());
+        map.insert(v.to_string(), json!(installed));
+    }
+    Value::Object(map)
+}

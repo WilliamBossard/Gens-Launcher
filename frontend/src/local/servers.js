@@ -9,47 +9,11 @@ export function setup() {
     async function syncServersDat(inst) {
         try {
             const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-            if (!(await window.existsSafe(instDir))) return;
-            const datPath = path.join(instDir, "servers.dat");
-            /** @type {Map<string, any>} */
-            const existingByIp = new Map();
-            if (await window.existsSafe(datPath)) {
-                try {
-                    const buf = await fs.promises.readFile(datPath);
-                    const { parsed } = await window.api.nbt.parse(buf);
-                    const prevEntries = parsed?.value?.servers?.value?.value || [];
-                    if (Array.isArray(prevEntries)) {
-                        for (const entry of prevEntries) {
-                            const ipVal = entry?.ip?.value || entry?.host?.value;
-                            if (typeof ipVal === "string" && ipVal && !existingByIp.has(ipVal)) {
-                                existingByIp.set(ipVal, entry);
-                            }
-                        }
-                    }
-                } catch (_) { }
-            }
-            const serverEntries = (inst.servers || []).map((/** @type {string} */ ip) => {
-                const preserved = existingByIp.get(ip);
-                if (preserved) return preserved;
-                return {
-                    name: { type: "string", value: ip },
-                    ip: { type: "string", value: ip }
-                };
+            await window.api.invoke("sync-servers-dat", {
+                instanceDir: instDir,
+                servers: Array.isArray(inst.servers) ? inst.servers : [],
+                replace: true,
             });
-            const nbtRoot = {
-                type: "compound",
-                name: "",
-                value: {
-                    servers: {
-                        type: "list",
-                        value: {
-                            type: serverEntries.length > 0 ? "compound" : "end",
-                            value: serverEntries
-                        }
-                    }
-                }
-            };
-            await fs.promises.writeFile(datPath, window.api.nbt.write(nbtRoot));
         } catch (/** @type {any} */ e) {
             sysLog("Erreur sync servers.dat : " + (e.message || e), true);
         }
@@ -112,23 +76,11 @@ export function setup() {
     async function syncServersDatToStore(inst) {
         try {
             const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-            const datPath = path.join(instDir, "servers.dat");
-            if (!(await window.existsSafe(datPath))) return false;
-            const buffer = await fs.promises.readFile(datPath);
-            const { parsed } = await window.api.nbt.parse(buffer);
-            const entries = parsed?.value?.servers?.value?.value || [];
-            if (!Array.isArray(entries) || entries.length === 0) return false;
+            const ips = await window.api.invoke("read-servers-dat-ips", { instanceDir: instDir });
+            if (!Array.isArray(ips) || ips.length === 0) return false;
             if (!inst.servers) inst.servers = [];
             let changed = false;
-            for (const entry of entries) {
-                const rawIp = entry?.ip?.value || entry?.host?.value || "";
-                const ip = typeof rawIp === "string" ? rawIp.trim() : "";
-                if (!ip || !/^[a-zA-Z0-9.\-]+(:\d{1,5})?$/.test(ip)) continue;
-                const portMatch = ip.match(/:(\d+)$/);
-                if (portMatch) {
-                    const port = parseInt(portMatch[1], 10);
-                    if (port < 1 || port > 65535) continue;
-                }
+            for (const ip of ips) {
                 if (!inst.servers.includes(ip)) {
                     inst.servers.push(ip);
                     changed = true;
@@ -136,7 +88,7 @@ export function setup() {
             }
             if (changed) {
                 window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                sysLog(`syncServersDatToStore : ${inst.name} — ${entries.length} serveur(s) importé(s) depuis servers.dat`);
+                sysLog(`syncServersDatToStore : ${inst.name} — ${ips.length} serveur(s) importé(s) depuis servers.dat`);
             }
             return changed;
         } catch (/** @type {any} */ e) {

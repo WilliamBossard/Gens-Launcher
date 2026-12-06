@@ -16,13 +16,14 @@ export function setupSettings() {
     window.showJavaTypeModal = (/** @type {any} */ version) => {
         return showJavaTypeModal(version, window.t);
     };
-    window.updateJavaButtonsDisplay = async () => { let cachedScanRes = null;
-        for (const v of [25, 21, 17, 8]) {
+    window.updateJavaButtonsDisplay = async () => {
+        let cachedScanRes = null;
+        const javaVersions = [25, 21, 17, 8];
+        const managedStatus = await window.api.invoke("get-managed-java-status", { versions: javaVersions }).catch(() => ({}));
+        for (const v of javaVersions) {
             const btn = $("btn-dl-java-" + v);
             if (!btn) continue;
-            const launcherJre = await fs.promises.exists(path.join(store.dataDir, "java", `jre${v}`));
-            const launcherJdk = await fs.promises.exists(path.join(store.dataDir, "java", `jdk${v}`));
-            const isLauncherInstalled = launcherJre || launcherJdk;
+            const isLauncherInstalled = Boolean(managedStatus?.[String(v)]);
             let isSystemInstalled = false;
             if (!isLauncherInstalled) {
                 try {
@@ -229,8 +230,7 @@ export function setupSettings() {
     window.saveDefaultOptions = async () => {
         const idx = $("global-options-source").value;
         if (idx === "none") {
-            const defaultOpt = path.join(store.dataDir, "default_options.txt");
-            if (await fs.promises.exists(defaultOpt)) await fs.promises.unlink(defaultOpt);
+            await window.api.invoke("set-default-instance-profile", { kind: "options", instanceDir: null });
             store.globalSettings.defaultOptionsInstance = null;
             await persistSettingsAndCfKey();
             window.showToast(t("msg_profile_disabled", "Profil par défaut désactivé."), "info");
@@ -238,9 +238,9 @@ export function setupSettings() {
         }
         if (idx === "") return;
         const inst = store.allInstances[idx];
-        const sourceOpt = path.join(store.instancesRoot, window.safeDir(inst.name), "options.txt");
-        if (await fs.promises.exists(sourceOpt)) {
-            await fs.promises.copyFile(sourceOpt, path.join(store.dataDir, "default_options.txt"));
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const ok = await window.api.invoke("set-default-instance-profile", { kind: "options", instanceDir: instDir });
+        if (ok) {
             store.globalSettings.defaultOptionsInstance = inst.name;
             await persistSettingsAndCfKey();
             window.showToast(t("msg_options_saved", "Options sauvegardées avec succès"), "success");
@@ -251,8 +251,7 @@ export function setupSettings() {
     window.saveDefaultServers = async () => {
         const idx = $("global-servers-source").value;
         if (idx === "none") {
-            const defaultSrv = path.join(store.dataDir, "default_servers.dat");
-            if (await fs.promises.exists(defaultSrv)) await fs.promises.unlink(defaultSrv);
+            await window.api.invoke("set-default-instance-profile", { kind: "servers", instanceDir: null });
             store.globalSettings.defaultServersInstance = null;
             await persistSettingsAndCfKey();
             window.showToast(t("msg_profile_disabled", "Profil par défaut désactivé."), "info");
@@ -261,9 +260,9 @@ export function setupSettings() {
         if (idx === "") return;
         const inst = store.allInstances[parseInt(idx)];
         if (!inst) return;
-        const sourceDat = path.join(store.instancesRoot, window.safeDir(inst.name), "servers.dat");
-        if (await fs.promises.exists(sourceDat)) {
-            await fs.promises.copyFile(sourceDat, path.join(store.dataDir, "default_servers.dat"));
+        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const ok = await window.api.invoke("set-default-instance-profile", { kind: "servers", instanceDir: instDir });
+        if (ok) {
             store.globalSettings.defaultServersInstance = inst.name;
             await persistSettingsAndCfKey();
             window.showToast(t("msg_profile_saved", "Profil sauvegardé !"), "success");
