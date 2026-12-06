@@ -676,9 +676,9 @@ mod tests {
             assert!(game_validation::validate_launch_overrides(&bad_url).is_err());
 
             // Executable open_path blocked
-            assert!(system::is_blocked_executable_path(std::path::Path::new("C:\\test\\evil.exe")));
-            assert!(system::is_blocked_executable_path(std::path::Path::new("C:\\test\\run.bat")));
-            assert!(!system::is_blocked_executable_path(std::path::Path::new("C:\\test\\latest.log")));
+            assert!(system::is_blocked_executable_path(&root.join("evil.exe")));
+            assert!(system::is_blocked_executable_path(&root.join("run.bat")));
+            assert!(!system::is_blocked_executable_path(&root.join("latest.log")));
         });
     }
 
@@ -968,12 +968,12 @@ releaseDate: '2026-11-27T15:00:00.000Z'
         assert!(!red.contains("alice@example.com"));
         assert!(red.contains("<EMAIL_REDACTED>"));
 
-        assert!(!system::is_blocked_executable_path(std::path::Path::new("C:\\test\\latest.log")));
-        assert!(!system::is_blocked_executable_path(std::path::Path::new("C:\\test\\icon.png")));
-        assert!(system::is_blocked_executable_path(std::path::Path::new("C:\\test\\evil.exe")));
-        assert!(system::is_blocked_executable_path(std::path::Path::new("C:\\test\\notes.docx")));
-        assert!(system::is_blocked_executable_path(std::path::Path::new("C:\\test\\log.txt:ads")));
-        assert!(system::is_blocked_executable_path(std::path::Path::new("C:\\test\\log.txt.")));
+        assert!(!system::is_blocked_executable_path(std::path::Path::new("latest.log")));
+        assert!(!system::is_blocked_executable_path(std::path::Path::new("icon.png")));
+        assert!(system::is_blocked_executable_path(std::path::Path::new("evil.exe")));
+        assert!(system::is_blocked_executable_path(std::path::Path::new("notes.docx")));
+        assert!(system::is_blocked_executable_path(std::path::Path::new("log.txt:ads")));
+        assert!(system::is_blocked_executable_path(std::path::Path::new("log.txt.")));
     }
 
     #[test]
