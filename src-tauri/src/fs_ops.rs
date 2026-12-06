@@ -497,13 +497,7 @@ pub fn inspect_instance_folder(instance_dir: &str) -> Result<Value, String> {
     {
         let low = name.to_lowercase();
         let (maj, min, pat) = crate::game::parse_mc_version(&low);
-        if maj == 1 && min > 0 {
-            d_ver = if pat > 0 {
-                format!("{}.{}.{}", maj, min, pat)
-            } else {
-                format!("{}.{}", maj, min)
-            };
-        } else if maj >= 26 {
+        if (maj == 1 && min > 0) || maj >= 26 {
             d_ver = if pat > 0 {
                 format!("{}.{}.{}", maj, min, pat)
             } else {

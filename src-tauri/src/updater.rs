@@ -465,13 +465,13 @@ impl UpdateManager {
 
         #[cfg(target_os = "macos")]
         {
-            if let Some(pkg) = self.downloaded_path.lock().ok().and_then(|g| g.clone()) {
-                if pkg.is_file() {
-                    let _ = app
-                        .opener()
-                        .open_path(pkg.to_string_lossy().to_string(), None::<&str>);
-                    app.exit(0);
-                }
+            if let Some(pkg) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
+                && pkg.is_file()
+            {
+                let _ = app
+                    .opener()
+                    .open_path(pkg.to_string_lossy().to_string(), None::<&str>);
+                app.exit(0);
             }
             app.restart();
         }

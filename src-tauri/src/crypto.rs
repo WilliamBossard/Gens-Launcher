@@ -574,12 +574,10 @@ impl Md5Hasher {
                 return;
             }
         }
-        let mut chunks = input.chunks_exact(64);
-        for chunk in &mut chunks {
-            let block: &[u8; 64] = chunk.try_into().unwrap();
+        let (chunks, rem) = input.as_chunks::<64>();
+        for block in chunks {
             Self::compress(&mut self.state, block);
         }
-        let rem = chunks.remainder();
         if !rem.is_empty() {
             self.buf[..rem.len()].copy_from_slice(rem);
             self.buf_len = rem.len();
@@ -786,7 +784,7 @@ pub(crate) fn decrypt_chromium_os_crypt_aes128_cbc(
     let mut prev_block = [b' '; 16];
     let mut plain = Vec::with_capacity(ciphertext.len());
 
-    for chunk in ciphertext.chunks_exact(16) {
+    for chunk in ciphertext.as_chunks::<16>().0 {
         let mut block = [0u8; 16];
         block.copy_from_slice(chunk);
         let mut dec = aes128_decrypt_block(&block, &round_keys);
@@ -1029,7 +1027,7 @@ pub(crate) fn aes128_encrypt_cbc_for_test(
 
     let mut out = prefix.to_vec();
     let mut prev = [b' '; 16];
-    for chunk in padded.chunks_exact(16) {
+    for chunk in padded.as_chunks::<16>().0 {
         let mut s = [0u8; 16];
         for i in 0..16 {
             s[i] = chunk[i] ^ prev[i] ^ rk[0][i];
@@ -1189,7 +1187,7 @@ pub(crate) fn decrypt_aes256_cbc(
     let rk = aes256_expand_key(key);
     let mut prev = *iv;
     let mut plain = Vec::with_capacity(ciphertext.len());
-    for chunk in ciphertext.chunks_exact(16) {
+    for chunk in ciphertext.as_chunks::<16>().0 {
         let mut block = [0u8; 16];
         block.copy_from_slice(chunk);
         let mut dec = aes256_decrypt_block(&block, &rk);
@@ -1229,7 +1227,7 @@ pub(crate) fn encrypt_legacy_aes256_cbc_for_test(plaintext: &str, use_legacy_sha
 
     let mut ct = Vec::with_capacity(padded.len());
     let mut prev = iv;
-    for chunk in padded.chunks_exact(16) {
+    for chunk in padded.as_chunks::<16>().0 {
         let mut s = [0u8; 16];
         for i in 0..16 {
             s[i] = chunk[i] ^ prev[i] ^ rk[0][i];

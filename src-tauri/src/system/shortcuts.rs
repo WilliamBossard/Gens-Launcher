@@ -1,5 +1,6 @@
 //! Desktop shortcuts (.lnk / .desktop / .command) and Windows Jump List management.
 
+#[cfg(target_os = "windows")]
 use super::main_log;
 use crate::sandbox::assert_read_sandbox_opts;
 use serde_json::{json, Value};
@@ -216,10 +217,10 @@ pub fn check_shortcut_exists(safe_name: &str) -> Value {
     }
     #[cfg(target_os = "macos")]
     {
-        return json!(
+        json!(
             desktop_dir().join(format!("{}.app", clean)).exists()
                 || desktop_dir().join(format!("{}.command", clean)).exists()
-        );
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {

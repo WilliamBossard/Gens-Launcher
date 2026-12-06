@@ -254,17 +254,15 @@ pub fn get_mem_info() -> (u64, u64) {
                         {
                             page_size = ps;
                         }
-                    } else if line.starts_with("Pages free:")
+                    } else if (line.starts_with("Pages free:")
                         || line.starts_with("Pages inactive:")
-                        || line.starts_with("Pages speculative:")
-                    {
-                        if let Some(val) = line
+                        || line.starts_with("Pages speculative:"))
+                        && let Some(val) = line
                             .split(':')
                             .nth(1)
                             .and_then(|s| s.trim().trim_end_matches('.').parse::<u64>().ok())
-                        {
-                            free_pages = free_pages.saturating_add(val);
-                        }
+                    {
+                        free_pages = free_pages.saturating_add(val);
                     }
                 }
                 if free_pages > 0 {

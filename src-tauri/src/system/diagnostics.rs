@@ -366,6 +366,7 @@ fn extract_first_u32_after(haystack: &str, prefix: &str) -> Option<u32> {
     digits.parse::<u32>().ok()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn crash_result(
     cause_key: &str,
     cause_fallback: &str,
