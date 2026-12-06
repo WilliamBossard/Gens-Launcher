@@ -427,27 +427,27 @@ impl UpdateManager {
             if self.deb_already_installed.swap(false, Ordering::SeqCst) {
                 app.restart();
             }
-            if let Ok(appimage_path) = std::env::var("APPIMAGE") {
-                if let Some(downloaded) = self.downloaded_path.lock().ok().and_then(|g| g.clone()) {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&downloaded, fs::Permissions::from_mode(0o755));
-                    let target = PathBuf::from(&appimage_path);
-                    let replaced = fs::rename(&downloaded, &target)
-                        .or_else(|_| {
-                            fs::copy(&downloaded, &target)?;
-                            let _ = fs::remove_file(&downloaded);
-                            Ok::<_, std::io::Error>(())
-                        })
-                        .is_ok();
-                    if replaced {
-                        let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
-                        // Delay relaunch by 1s so `app.exit(0)` releases the single-instance lock first.
-                        let _ = std::process::Command::new("sh")
-                            .args(["-c", "sleep 1; exec \"$1\"", "_"])
-                            .arg(&target)
-                            .spawn();
-                        app.exit(0);
-                    }
+            if let Ok(appimage_path) = std::env::var("APPIMAGE")
+                && let Some(downloaded) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&downloaded, fs::Permissions::from_mode(0o755));
+                let target = PathBuf::from(&appimage_path);
+                let replaced = fs::rename(&downloaded, &target)
+                    .or_else(|_| {
+                        fs::copy(&downloaded, &target)?;
+                        let _ = fs::remove_file(&downloaded);
+                        Ok::<_, std::io::Error>(())
+                    })
+                    .is_ok();
+                if replaced {
+                    let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
+                    // Delay relaunch by 1s so `app.exit(0)` releases the single-instance lock first.
+                    let _ = std::process::Command::new("sh")
+                        .args(["-c", "sleep 1; exec \"$1\"", "_"])
+                        .arg(&target)
+                        .spawn();
+                    app.exit(0);
                 }
             }
             app.restart();
