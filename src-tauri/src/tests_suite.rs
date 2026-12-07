@@ -598,8 +598,13 @@ fn test_updater_manifests_and_public_key_pin() {
 // ---------------------------------------------------------------------------
 
 fn extract_js_set_strings(src: &str, set_name: &str) -> Vec<String> {
-    let marker = format!("{} = new Set([", set_name);
-    let start = src.find(&marker).expect("channel set not found") + marker.len();
+    let decl_pos = src
+        .find(&format!("const {}", set_name))
+        .expect("channel set not found");
+    let open_rel = src[decl_pos..]
+        .find("([")
+        .expect("channel set opening not found");
+    let start = decl_pos + open_rel + 2;
     let end = src[start..].find("]);").expect("channel set end not found") + start;
     let body = &src[start..end];
     let mut out = Vec::new();
@@ -622,8 +627,8 @@ fn extract_js_set_strings(src: &str, set_name: &str) -> Vec<String> {
 #[test]
 fn test_ipc_channel_parity_bridge_vs_rust() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = std::fs::read_to_string(manifest_dir.join("../frontend/src/tauri-bridge.js"))
-        .expect("tauri-bridge.js missing");
+    let bridge = std::fs::read_to_string(manifest_dir.join("../frontend/src/tauri/client.ts"))
+        .expect("tauri/client.ts missing");
     let main_rs =
         std::fs::read_to_string(manifest_dir.join("src/main.rs")).expect("main.rs missing");
     let commands_rs =
@@ -633,7 +638,7 @@ fn test_ipc_channel_parity_bridge_vs_rust() {
 
     // Extract TYPED_COMMANDS mapping: channel -> cmd_name
     let typed_start = bridge
-        .find("const TYPED_COMMANDS = {")
+        .find("const TYPED_COMMANDS")
         .expect("TYPED_COMMANDS not found");
     let typed_end = bridge[typed_start..]
         .find("};")
@@ -652,14 +657,12 @@ fn test_ipc_channel_parity_bridge_vs_rust() {
                 ch
             );
         } else if let Some(pos) = typed_block.find(&format!("\"{}\":", ch)) {
-            let line = &typed_block[pos..];
-            let line_end = line.find('\n').unwrap_or(line.len());
-            let line = &line[..line_end];
+            let slice = &typed_block[pos..];
             let cmd_marker = "tauriInvoke(\"";
-            let cmd_start = line.find(cmd_marker).expect("tauriInvoke missing in TYPED_COMMANDS")
+            let cmd_start = slice.find(cmd_marker).expect("tauriInvoke missing in TYPED_COMMANDS")
                 + cmd_marker.len();
-            let cmd_end = line[cmd_start..].find('"').expect("closing quote missing") + cmd_start;
-            let cmd_name = &line[cmd_start..cmd_end];
+            let cmd_end = slice[cmd_start..].find('"').expect("closing quote missing") + cmd_start;
+            let cmd_name = &slice[cmd_start..cmd_end];
             assert!(
                 commands_rs.contains(&format!("fn {}(", cmd_name)),
                 "Commande typée manquante dans commands.rs : {} (canal {})",
