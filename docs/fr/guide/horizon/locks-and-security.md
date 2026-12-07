@@ -10,16 +10,16 @@ Dans un écosystème où plusieurs machines peuvent tenter d'accéder au même p
 
 ---
 
-## 1. Protocole de Verrouillage Atomique (`lock.js`)
+## 1. Protocole de Verrouillage Atomique (`lock/lock.go`)
 
-Pour empêcher que deux instances de synchronisation ne s'exécutent simultanément sur le même dossier de jeu, Gens-Horizon applique un mécanisme de verrouillage physique strict :
+Pour empêcher que deux instances de synchronisation ne s'exécutent simultanément sur le même dossier de jeu, Gens-Horizon applique un mécanisme de verrouillage physique strict combiné aux verrous système (`flock_windows.go` / `flock_other.go`) :
 
-```
+```text
 [ Début de Synchronisation ]
               |
               v
     Tentative de création :
-    fs.open('horizon.lock', O_CREAT | O_EXCL)
+    os.OpenFile('horizon.lock', O_CREATE|O_EXCL|O_WRONLY)
               |
        +------+------+
        |             |
@@ -27,60 +27,54 @@ Pour empêcher que deux instances de synchronisation ne s'exécutent simultaném
        |             |
        |             v
        |    Inspection du Verrou Existant :
-       |    - Le PID maître est-il encore en vie ? (kill(pid, 0))
-       |    - Le verrou date-t-il de plus de 2 heures ? (STALE_LOCK_MS)
+       |    - Le PID maître est-il encore en vie ?
+       |    - Le verrou date-t-il de plus de 30s ? (Seuil d'expiration)
        |             |
        |      +------+------+
        |      |             |
        |  [ ACTIF ]   [ ORPHELIN / MORT ]
        |      |             |
-       |   Abus de          v
-       |   conflit    Purge du verrou
-       |  (Arrêt)     & Recréation
+       |   Conflit          v
+       |   détecté    Purge du verrou
+       |   (Arrêt)    & Recréation
        |                    |
        +--------------------+
               |
               v
 [ Boucle Heartbeat toutes les 5 secondes ]
-fs.promises.utimes('horizon.lock')
+os.Chtimes('horizon.lock', now, now)
               |
               v
-[ Fin de synchronisation : Suppression de horizon.lock ]
+[ Fin de synchronisation : os.Remove('horizon.lock') ]
 ```
 
 ### Le Battement de Cœur (Heartbeat 5s)
-Pendant toute la durée de la synchronisation (balayage, compression, téléversement), le processus maître met à jour la date de modification (`mtimeMs`) du fichier `horizon.lock` toutes les 5 secondes.
+Pendant toute la durée de la synchronisation (balayage, compression, téléversement), le processus maître met à jour la date de modification (`mtime`) du fichier `horizon.lock` toutes les 5 secondes.
 
 ### Détection des Verrous Orphelins (Stale Locks)
-Si l'ordinateur s'éteint brutalement ou si le processus Node.js est tué (`SIGKILL`), le fichier `horizon.lock` persiste sur le disque. Au prochain lancement, Gens-Horizon inspecte le verrou :
-1. **Test d'activité du PID (`process.kill(pid, 0)`) :** Si le système d'exploitation confirme que le PID n'existe plus (`ESRCH`), le verrou est déclaré orphelin et purgé immédiatement.
-2. **Seuil d'inactivité (2 heures) :** Même si le PID a été réaffecté par l'OS, un verrou dont le heartbeat date de plus de 2 heures (`STALE_LOCK_MS = 7200000`) est automatiquement invalidé.
+Si l'ordinateur s'éteint brutalement ou si le processus est tué (`SIGKILL`), le fichier `horizon.lock` persiste sur le disque. Au prochain lancement, Gens-Horizon inspecte le verrou :
+1. **Test d'activité du PID :** Si le système d'exploitation confirme que le PID n'existe plus, le verrou est déclaré orphelin et purgé immédiatement.
+2. **Seuil d'inactivité (30 secondes) :** Même si le PID a été réaffecté par l'OS, un verrou dont le heartbeat date de plus de 30 secondes est automatiquement invalidé.
 
-### Couplage avec le Lanceur (`ipc-horizon.js`)
-Le Main Process de Gens-Launcher lit également le `mtimeMs` de `horizon.lock` avant d'autoriser une action cloud depuis l'interface utilisateur. La cohérence des constantes (intervalle de 5s et seuil de 2h) est strictement maintenue entre les deux dépôts.
+### Couplage avec le Lanceur (`src-tauri/src/horizon/runner.rs`)
+Le backend Rust de Gens-Launcher exécute les opérations Horizon de manière séquentielle via une file dédiée et se coordonne via `horizon.lock` et l'IPC `stdin`/`stdout` pour éviter toute opération cloud concurrente.
 
 ---
 
-## 2. Décompression Sécurisée et Protection Anti-Zip Slip (`zip-utils.js`)
+## 2. Décompression Sécurisée et Protection Anti-Zip Slip (`ziputils/`)
 
 L'extraction d'archives ZIP distantes présente des risques majeurs si une archive malveillante contient des chemins relatifs piégés (ex: `../../../../Windows/System32`). Gens-Horizon neutralise cette menace :
 
-1. **Validation Mathématique du Chemin d'Extraction :**
-   ```javascript
-   const resolvedTarget = path.resolve(destDir);
-   const resolvedDest = path.resolve(destDir, entry.fileName);
-   if (!resolvedDest.startsWith(resolvedTarget + path.sep) && resolvedDest !== resolvedTarget) {
-       throw new Error(`Violation de sécurité Zip Slip : ${entry.fileName}`);
-   }
-   ```
+1. **Validation du Chemin d'Extraction :**
+   Chaque chemin d'entrée de l'archive est nettoyé et vérifié pour rester strictement confiné dans le répertoire cible ; toute tentative de traversée (`..`) ou chemin absolu est immédiatement rejetée.
 2. **Contrôle de Signature Binaire :**
    Avant toute décompression, le moteur vérifie que le fichier commence bien par le marqueur magique ZIP `0x504B0304` (`PK\x03\x04`) et que le répertoire central (*Central Directory*) est lisible.
-3. **Moteur `yauzl` :**
-   L'extraction utilise `yauzl` pour traiter les flux d'entrée en continu sans charger l'intégralité du fichier ZIP en mémoire vive, évitant les crashs sur des modpacks volumineux.
+3. **Décompression en Streaming (`archive/zip`) :**
+   L'extraction traite les entrées en continu avec bornes de taille sans charger l'intégralité du ZIP en mémoire vive, évitant les crashs sur des modpacks volumineux.
 
 ---
 
-## 3. Restauration Déterministe d'Historique (`rollback.js`)
+## 3. Restauration Déterministe d'Historique (`operations/rollback.go`)
 
 En cas de problème en jeu, Gens-Horizon permet de remonter dans le temps :
 - Chaque session de synchronisation crée un instantané identifié par son timestamp et son empreinte de manifeste.

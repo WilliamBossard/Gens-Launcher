@@ -7,10 +7,10 @@ mod ms_auth;
 mod upload;
 
 pub use apis::{
-    fetch_curseforge, fetch_mojang_profile, fetch_mojang_raw_skin, search_modrinth,
-    upload_mojang_skin,
+    check_mod_updates, download_curseforge_files, fetch_curseforge, fetch_mojang_profile,
+    fetch_mojang_raw_skin, search_modrinth, upload_mojang_skin,
 };
-pub use download::download_file_stream;
+pub use download::{download_file_stream, download_mrpack_files};
 pub use ms_auth::{delete_msa_cache, login_microsoft, refresh_microsoft};
 #[cfg(test)]
 pub use upload::{is_approved_copy_source, is_valid_image_magic, is_valid_zip_magic};

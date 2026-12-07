@@ -77,4 +77,4 @@ Token persistence conforms to modern NIST and OWASP guidelines:
 
 - **JVM & Launch Argument Guard (`game_validation.rs`):** Blocks dangerous JVM flags (`-javaagent`, `-agentlib`, `-XX:OnOutOfMemoryError`, `--add-opens`, `-Djava.security.policy`, etc.) and sensitive Minecraft flags (`--accessToken`, `--proxyHost`).
 - **HTTPS Domain Allowlists:** Remote downloads enforce `https:` and trusted domains; multi-tenant hosts (`github.com`, `gitlab.com`) require cryptographic hash verification.
-- **Binary Magic Bytes Verification (`network.rs`):** Uploaded wallpapers, icons, and archives are validated by both extension and binary header signature (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) before entering the sandbox.
+- **Binary Magic Bytes Verification (`network/upload.rs`):** Uploaded wallpapers, icons, and archives are validated by both extension and binary header signature (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) before entering the sandbox.

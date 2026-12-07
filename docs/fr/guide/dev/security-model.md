@@ -77,4 +77,4 @@ La persistance des jetons suit les recommandations NIST et OWASP :
 
 - **Garde arguments JVM & lancement (`game_validation.rs`) :** Bloque les options JVM dangereuses (`-javaagent`, `-agentlib`, `-XX:OnOutOfMemoryError`, `--add-opens`, `-Djava.security.policy`, etc.) ainsi que les flags Minecraft sensibles (`--accessToken`, `--proxyHost`).
 - **Listes blanches HTTPS :** Tous les téléchargements imposent `https:` et des domaines autorisés ; les hôtes multi-locataires (`github.com`, `gitlab.com`) exigent une vérification de hash.
-- **Vérification binaire Magic Bytes (`network.rs`) :** Les images et archives importées sont validées à la fois par extension et par signature binaire (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) avant d'entrer dans le sandbox.
+- **Vérification binaire Magic Bytes (`network/upload.rs`) :** Les images et archives importées sont validées à la fois par extension et par signature binaire (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) avant d'entrer dans le sandbox.

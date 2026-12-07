@@ -259,3 +259,157 @@ pub async fn download_file_stream(
     Ok(json!({ "success": true }))
 }
 
+/// Download all `.mrpack` `index.files` concurrently in Rust with path-confinement and SHA-1/SHA-512 verification.
+pub async fn download_mrpack_files(
+    app: &AppHandle,
+    client: &Client,
+    inst_dir: &str,
+    files: Vec<Value>,
+    blocked_roots: Vec<String>,
+    progress_id: &str,
+) -> Result<Value, String> {
+    let safe_inst = assert_renderer_write_sandbox(inst_dir, AccessMode::Write)?;
+    let blocked: Vec<String> = blocked_roots
+        .into_iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+
+    let queue: Vec<Value> = files
+        .into_iter()
+        .filter(|f| {
+            f.get("env")
+                .and_then(|e| e.get("client"))
+                .and_then(|v| v.as_str())
+                != Some("unsupported")
+        })
+        .collect();
+
+    let total = queue.len();
+    let done_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failed_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(10));
+    let blocked_arc = std::sync::Arc::new(blocked);
+
+    let mut handles = Vec::with_capacity(total);
+    for mod_file in queue {
+        let sem_c = std::sync::Arc::clone(&sem);
+        let app_c = app.clone();
+        let client_c = client.clone();
+        let inst_c = safe_inst.clone();
+        let blocked_c = std::sync::Arc::clone(&blocked_arc);
+        let done_c = std::sync::Arc::clone(&done_count);
+        let failed_c = std::sync::Arc::clone(&failed_count);
+        let pid = progress_id.to_string();
+
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_c.acquire().await.ok();
+            let rel_raw = mod_file
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .replace('\\', "/");
+            let rel_path = rel_raw.trim_start_matches('/');
+            let top_seg = rel_path
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            let mut ok = false;
+            let is_safe_rel = !rel_path.is_empty()
+                && !rel_path.split('/').any(|s| s == "..")
+                && !blocked_c.iter().any(|b| b == &top_seg);
+
+            if is_safe_rel {
+                let dest_path = inst_c.join(rel_path);
+                if dest_path.starts_with(&inst_c) && dest_path != inst_c {
+                    if let Some(parent) = dest_path.parent() {
+                        let _ = tokio::fs::create_dir_all(parent).await;
+                    }
+                    let (algo, expected_hash) = if let Some(s512) = mod_file
+                        .pointer("/hashes/sha512")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        ("sha512", Some(s512.to_ascii_lowercase()))
+                    } else if let Some(s1) = mod_file
+                        .pointer("/hashes/sha1")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        ("sha1", Some(s1.to_ascii_lowercase()))
+                    } else {
+                        ("sha256", None)
+                    };
+
+                    let urls: Vec<String> = mod_file
+                        .get("downloads")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|u| u.as_str())
+                                .filter(|u| u.starts_with("https://") || u.starts_with("HTTPS://"))
+                                .map(|s| s.to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    if let Some(exp) = expected_hash
+                        && !urls.is_empty()
+                    {
+                        let dest_str = dest_path.to_string_lossy().to_string();
+                        for url in urls {
+                            let opts = json!({
+                                "url": url,
+                                "destPath": dest_str,
+                                "expectedHash": exp,
+                                "hashAlgo": algo
+                            });
+                            if let Ok(r) = download_file_stream(&app_c, &client_c, &opts).await
+                                && r.get("success").and_then(|v| v.as_bool()) == Some(true)
+                            {
+                                ok = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !ok {
+                failed_c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let done = done_c.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if !pid.is_empty() {
+                let percent = if total > 0 {
+                    ((done as u64 * 100) / (total as u64)).min(100)
+                } else {
+                    100
+                };
+                let _ = app_c.emit(
+                    "download-progress",
+                    json!({
+                        "progressId": pid,
+                        "done": done,
+                        "total": total,
+                        "percent": percent
+                    }),
+                );
+            }
+        }));
+    }
+
+    for h in handles {
+        let _ = h.await;
+    }
+
+    let failed = failed_count.load(std::sync::atomic::Ordering::Relaxed);
+    let done = done_count.load(std::sync::atomic::Ordering::Relaxed);
+    Ok(json!({
+        "success": failed == 0,
+        "downloaded": done.saturating_sub(failed),
+        "failed": failed,
+        "total": total
+    }))
+}
+

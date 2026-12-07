@@ -10,16 +10,16 @@ In a multi-device setup where distinct computers can access the same cloud insta
 
 ---
 
-## 1. Atomic Lockfile Protocol (`lock.js`)
+## 1. Atomic Lockfile Protocol (`lock/lock.go`)
 
-To prevent two synchronization sessions from running concurrently on the same Minecraft directory, Gens-Horizon enforces an atomic physical lockfile protocol:
+To prevent two synchronization sessions from running concurrently on the same Minecraft directory, Gens-Horizon enforces an atomic physical lockfile protocol combined with OS-level file locking (`flock_windows.go` / `flock_other.go`):
 
-```
+```text
 [ Synchronization Starts ]
             |
             v
     Attempt atomic creation:
-    fs.open('horizon.lock', O_CREAT | O_EXCL)
+    os.OpenFile('horizon.lock', O_CREATE|O_EXCL|O_WRONLY)
             |
      +------+------+
      |             |
@@ -27,8 +27,8 @@ To prevent two synchronization sessions from running concurrently on the same Mi
      |             |
      |             v
      |    Inspect Existing Lock:
-     |    - Is the master PID still alive? (kill(pid, 0))
-     |    - Has the lock been silent for > 2 hours? (STALE_LOCK_MS)
+     |    - Is the master PID still alive?
+     |    - Has the lock been silent for > 30s? (Stale threshold)
      |             |
      |      +------+------+
      |      |             |
@@ -42,45 +42,39 @@ To prevent two synchronization sessions from running concurrently on the same Mi
             |
             v
 [ Active Heartbeat Loop every 5 seconds ]
-fs.promises.utimes('horizon.lock')
+os.Chtimes('horizon.lock', now, now)
             |
             v
-[ Synchronization Finishes: Unlink horizon.lock ]
+[ Synchronization Finishes: os.Remove('horizon.lock') ]
 ```
 
 ### The 5-Second Heartbeat
-Throughout the lifecycle of a synchronization operation (scanning, compression, network transfer), the master process touches the modification time (`mtimeMs`) of `horizon.lock` every 5 seconds.
+Throughout the lifecycle of a synchronization operation (scanning, compression, network transfer), the master process updates the modification time (`mtime`) of `horizon.lock` every 5 seconds.
 
 ### Stale Lock Detection
 If an unexpected shutdown or hard kill (`SIGKILL`) leaves `horizon.lock` lingering on disk, Gens-Horizon evaluates lock status on its next launch:
-1. **Process Liveness Test (`process.kill(pid, 0)`):** If the OS confirms the PID no longer exists (`ESRCH`), the lock is declared orphaned and purged immediately.
-2. **Inactivity Threshold (2 Hours):** Even if the PID was subsequently reassigned to another unrelated OS task, a lock whose heartbeat has not updated for over 2 hours (`STALE_LOCK_MS = 7200000`) is automatically discarded.
+1. **Process Liveness Test:** If the OS confirms the PID no longer exists, the lock is declared orphaned and purged immediately.
+2. **Inactivity Threshold (30 Seconds):** Even if the PID was subsequently reassigned to another unrelated OS task, a lock whose heartbeat has not updated for over 30 seconds is automatically discarded.
 
-### Process Coupling with Gens-Launcher (`ipc-horizon.js`)
-The parent launcher reads `mtimeMs` of `horizon.lock` before permitting cloud interactions in the GUI. Lock parameters (5s heartbeat interval and 2h stale threshold) are strictly aligned across both repositories.
+### Process Coupling with Gens-Launcher (`src-tauri/src/horizon/runner.rs`)
+The Rust backend of Gens-Launcher runs Horizon operations sequentially via a dedicated queue and coordinates via `horizon.lock` and `stdin`/`stdout` IPC to prevent concurrent cloud operations.
 
 ---
 
-## 2. Secure Archive Extraction and Zip Slip Defenses (`zip-utils.js`)
+## 2. Secure Archive Extraction and Zip Slip Defenses (`ziputils/`)
 
 Decompressing remote zip archives carries inherent risks if an archive contains malicious relative paths (such as `../../../../Windows/System32`). Gens-Horizon mitigates this threat:
 
 1. **Extraction Path Boundary Inspection:**
-   ```javascript
-   const resolvedTarget = path.resolve(destDir);
-   const resolvedDest = path.resolve(destDir, entry.fileName);
-   if (!resolvedDest.startsWith(resolvedTarget + path.sep) && resolvedDest !== resolvedTarget) {
-       throw new Error(`Zip Slip security violation: ${entry.fileName}`);
-   }
-   ```
+   Every archive entry path is cleaned and verified to remain strictly inside the target directory; any traversal attempt (`..`) or absolute path is rejected immediately.
 2. **Binary Signature Verification:**
    Before initiating decompression, the engine confirms the presence of the standard ZIP magic header `0x504B0304` (`PK\x03\x04`) and verifies that the Central Directory is readable.
-3. **Stream Decompression via `yauzl`:**
-   Extraction streams data on the fly rather than buffering the entire archive into memory, ensuring stability on large modpack archives.
+3. **Streaming Decompression (`archive/zip`):**
+   Extraction streams entries with bounded sizes rather than buffering the entire archive into memory, ensuring stability on large modpack archives.
 
 ---
 
-## 3. Deterministic Historical Rollback (`rollback.js`)
+## 3. Deterministic Historical Rollback (`operations/rollback.go`)
 
 If a world save is damaged by gameplay errors or a faulty mod:
 - Each cloud synchronization session creates a unique historical snapshot identified by its timestamp and manifest hash.

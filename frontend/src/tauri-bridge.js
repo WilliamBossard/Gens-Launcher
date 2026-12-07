@@ -1,5 +1,5 @@
 // @ts-check
-// Pont 1:1 window.api pour Tauri v2 (inactif si Electron preload.js a déjà défini window.api)
+// Pont 1:1 window.api pour Tauri v2
 (function () {
     /** @type {any} */
     const win = typeof window !== "undefined" ? window : null;
@@ -150,9 +150,30 @@
         "hash-file": (p) => tauriInvoke("cmd_hash_file", { filePath: String(p?.filePath || ""), algo: p?.algo || null }),
         "hash-buffer": (p) => tauriInvoke("cmd_hash_buffer", { algo: p?.algo || null, bufferB64: typeof p?.bufferB64 === "string" ? p.bufferB64 : null, buffer: Array.isArray(p?.buffer) ? p.buffer : null }),
         "nbt:parse": (d) => tauriInvoke("cmd_nbt_parse", { dataB64: typeof d === "string" ? d : null, data: Array.isArray(d) ? d : null }),
+        "nbt:write": (root) => tauriInvoke("cmd_nbt_write", { root: root ?? null }),
         "reconnect-discord": () => tauriInvoke("cmd_reconnect_discord"),
         "download-file-stream": (opts) => tauriInvoke("cmd_download_file_stream", { opts: opts ?? null }),
+        "download-mrpack-files": (opts) => tauriInvoke("cmd_download_mrpack_files", {
+            instDir: String(opts?.instDir || ""),
+            files: Array.isArray(opts?.files) ? opts.files : [],
+            blockedRoots: Array.isArray(opts?.blockedRoots) ? opts.blockedRoots : [],
+            progressId: opts?.progressId ? String(opts.progressId) : null
+        }),
+        "download-curseforge-files": (opts) => tauriInvoke("cmd_download_curseforge_files", {
+            instDir: String(opts?.instDir || ""),
+            files: Array.isArray(opts?.files) ? opts.files : [],
+            apiKey: String(opts?.apiKey || ""),
+            mcVersion: String(opts?.mcVersion || ""),
+            loaderType: String(opts?.loaderType || ""),
+            progressId: opts?.progressId ? String(opts.progressId) : null
+        }),
         "search-modrinth": (url) => tauriInvoke("cmd_search_modrinth", { url: String(url || "") }),
+        "check-mod-updates": (opts) => tauriInvoke("cmd_check_mod_updates", {
+            modsDir: String(opts?.modsDir || ""),
+            loaders: Array.isArray(opts?.loaders) ? opts.loaders : [],
+            gameVersion: String(opts?.gameVersion || ""),
+            versionTypes: Array.isArray(opts?.versionTypes) ? opts.versionTypes : []
+        }),
         "fetch-curseforge": (opts) => tauriInvoke("cmd_fetch_curseforge", { opts: opts ?? null }),
         "fetch-mojang-raw-skin": (opts) => tauriInvoke("cmd_fetch_mojang_raw_skin", { opts: opts ?? null }),
         "fetch-mojang-profile": (opts) => tauriInvoke("cmd_fetch_mojang_profile", { opts: opts ?? null }),
@@ -267,103 +288,7 @@
         return res.data;
     }
 
-    // Pure NBT writer (identique à preload.js)
-    /** @type {Record<string, number>} */
-    const typeIds = { end: 0, byte: 1, short: 2, int: 3, long: 4, float: 5, double: 6, byteArray: 7, string: 8, list: 9, compound: 10, intArray: 11, longArray: 12 };
-
-    /**
-     * @param {{ type: string; name?: string; value: any }} root
-     * @returns {Uint8Array}
-     */
-    function writePureNBT(root) {
-        const enc = new TextEncoder();
-        let buf = new Uint8Array(65536), view = new DataView(buf.buffer), off = 0;
-        /** @param {number} n */
-        const grow = (n) => {
-            if (off + n <= buf.length) return;
-            const nb = new Uint8Array(buf.length * 2 + n);
-            nb.set(buf); buf = nb; view = new DataView(buf.buffer);
-        };
-        /** @param {string} s */
-        const wStr = (s) => {
-            const b = enc.encode(s || "");
-            if (b.length > 65535) throw new Error("NBT string exceeds 65535 UTF-8 bytes");
-            grow(2 + b.length);
-            view.setUint16(off, b.length, false);
-            off += 2;
-            buf.set(b, off);
-            off += b.length;
-        };
-        /**
-         * @param {any} v
-         */
-        const wLong = (v) => {
-            grow(8);
-            if (Array.isArray(v)) {
-                view.setInt32(off, v[0], false);
-                view.setInt32(off + 4, v[1], false);
-            } else if (typeof v === "bigint") {
-                view.setBigInt64(off, v, false);
-            } else {
-                view.setBigInt64(off, BigInt(Math.trunc(Number(v) || 0)), false);
-            }
-            off += 8;
-        };
-        /**
-         * @param {number} t
-         * @param {any} v
-         * @param {number} [depth]
-         */
-        const wTag = (t, v, depth = 0) => {
-            if (depth > 64) throw new RangeError("Profondeur maximale NBT dépassée (> 64).");
-            if (t === 1) { grow(1); view.setInt8(off++, v); }
-            else if (t === 2) { grow(2); view.setInt16(off, v, false); off += 2; }
-            else if (t === 3) { grow(4); view.setInt32(off, v, false); off += 4; }
-            else if (t === 4) { wLong(v); }
-            else if (t === 5) { grow(4); view.setFloat32(off, v, false); off += 4; }
-            else if (t === 6) { grow(8); view.setFloat64(off, v, false); off += 8; }
-            else if (t === 7) {
-                const bytes = v instanceof Uint8Array ? v : Uint8Array.from(v || []);
-                grow(4 + bytes.length);
-                view.setInt32(off, bytes.length, false); off += 4;
-                buf.set(bytes, off); off += bytes.length;
-            }
-            else if (t === 8) wStr(v);
-            else if (t === 9) {
-                const lt = v.type === "end" ? 0 : typeIds[v.type];
-                if (lt === undefined) throw new TypeError(`Type de liste NBT inconnu : ${v?.type}`);
-                grow(5); view.setInt8(off++, lt); view.setInt32(off, v.value.length, false); off += 4;
-                for (const it of v.value) wTag(lt, it, depth + 1);
-            }
-            else if (t === 10) {
-                for (const [k, tv] of Object.entries(v)) {
-                    const ct = typeIds[tv?.type];
-                    if (ct === undefined) throw new TypeError(`Type de tag NBT inconnu pour "${k}" : ${tv?.type}`);
-                    grow(1); view.setInt8(off++, ct); wStr(k); wTag(ct, tv.value, depth + 1);
-                }
-                grow(1); view.setInt8(off++, 0);
-            }
-            else if (t === 11) {
-                const arr = Array.isArray(v) ? v : Array.from(v || []);
-                grow(4 + arr.length * 4);
-                view.setInt32(off, arr.length, false); off += 4;
-                for (const it of arr) { view.setInt32(off, it, false); off += 4; }
-            }
-            else if (t === 12) {
-                const arr = Array.isArray(v) ? v : Array.from(v || []);
-                grow(4);
-                view.setInt32(off, arr.length, false); off += 4;
-                for (const it of arr) wLong(it);
-            }
-            else {
-                throw new TypeError(`Type de tag NBT non supporté : ${t}`);
-            }
-        };
-        const rt = typeIds[root?.type];
-        if (rt === undefined) throw new TypeError(`Type racine NBT inconnu : ${root?.type}`);
-        grow(1); view.setInt8(off++, rt); wStr(root.name || ""); wTag(rt, root.value, 0);
-        return buf.subarray(0, off);
-    }
+    // NBT serialization is handled natively in Rust via nbt:write.
 
     const VALID_SEND_CHANNELS = new Set([
         "set-auto-download", "set-offline-mode", "download-update", "hide-window",
@@ -380,15 +305,15 @@
         "fetch-curseforge", "fetch-mojang-profile", "fetch-mojang-raw-skin", "extract-tar",
         "get-still-running", "force-stop-game", "check-for-updates", "check-shortcut-exists",
         "delete-desktop-shortcut", "create-desktop-shortcut", "compress-folder", "read-zip-text",
-        "read-zip-text-batch", "extract-zip", "search-modrinth", "upload-mojang-skin",
-        "reconnect-discord", "download-file-stream", "copy-image-to-sandbox", "copy-file-to-sandbox",
+        "read-zip-text-batch", "extract-zip", "search-modrinth", "check-mod-updates", "upload-mojang-skin",
+        "reconnect-discord", "download-file-stream", "download-mrpack-files", "download-curseforge-files", "copy-image-to-sandbox", "copy-file-to-sandbox",
         "delete-msa-cache", "hash-file", "check-internet", "do-deb-update", "run-forge-installer",
         "duplicate-instance-folder", "get-folder-size",
         "fs:readFile", "fs:readTail", "fs:writeFile", "fs:readdir", "fs:stat", "fs:mkdir", "fs:rm",
         "fs:unlink", "fs:rename", "fs:cp", "fs:copyFile", "fs:chmod", "fs:appendFile",
         "fs:access", "fs:exists", "system:open-external", "system:open-path",
         "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info",
-        "system:export-diagnostic", "hash-buffer", "nbt:parse",
+        "system:export-diagnostic", "hash-buffer", "nbt:parse", "nbt:write",
         "auto-backup-instance", "collect-crash-logs", "bootstrap-storage", "verify-repair-instance", "analyze-crash", "detect-required-java-version", "sync-servers-dat", "ensure-loader-profile", "prepare-forge-installer", "find-managed-java", "detect-loader-from-folder", "copy-filtered-overrides", "inject-default-instance-files", "rename-horizon-instance", "has-instance-libraries", "get-managed-java-status", "set-default-instance-profile", "read-horizon-json", "load-skin-caches", "write-horizon-json", "get-mojang-versions", "inspect-instance-folder", "find-instance-icon", "clean-instance-icons", "read-servers-dat-ips", "list-instance-content", "toggle-instance-content", "delete-instance-content", "list-instance-worlds"
     ]);
 
@@ -558,7 +483,13 @@
                 return res.data;
             },
             /** @param {{ type: string; name?: string; value: any }} data */
-            write: (data) => writePureNBT(data)
+            write: async (data) => {
+                const res = await invoke("nbt:write", data);
+                if (!res?.success || typeof res.dataB64 !== "string") {
+                    throw new Error(res?.error || "NBT write error");
+                }
+                return base64ToBytes(res.dataB64);
+            }
         },
         security: {
             writeJSON: _writeJSONAsync,

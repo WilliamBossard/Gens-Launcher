@@ -29,7 +29,7 @@ Parseur NBT pur Rust utilisant `flate2` (fichiers GZIP comme `level.dat`) et les
 
 ---
 
-## 3. Authentification Microsoft OAuth2 & Proxy Mojang (`src-tauri/src/network.rs`)
+## 3. Authentification Microsoft OAuth2 & Proxy Mojang (`src-tauri/src/network/ms_auth.rs`)
 
 Implémenté nativement avec `reqwest` (`rustls`, sans dépendance OpenSSL) :
 
@@ -56,7 +56,7 @@ Interroge les serveurs Minecraft (MOTD, joueurs en ligne, version, favicon) en T
 
 ---
 
-## 5. Moteur de Lancement Minecraft (`src-tauri/src/game.rs`)
+## 5. Moteur de Lancement Minecraft (`src-tauri/src/game/`)
 
 Moteur natif Rust prenant en charge **Vanilla, Fabric, Quilt, Forge et NeoForge** :
 

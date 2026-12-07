@@ -264,7 +264,7 @@ window.copyToClipboard = async (text) => {
             return true;
         }
     } catch (err) {
-        console.warn("Electron clipboard.writeText a échoué, tentative de fallback:", err);
+        console.warn("window.api.clipboard.writeText a échoué, tentative de fallback:", err);
     }
 
     try {

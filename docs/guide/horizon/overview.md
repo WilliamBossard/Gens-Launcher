@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Storage-Provider%20Agnostic-orange.svg" alt="Storage" />
 </div>
 
-**Gens-Horizon** (`C:\dev\Gens-Horizon`) is the standalone headless cloud synchronization engine of the Gens ecosystem. Designed to run in the background as a child process of Gens-Launcher, it orchestrates bidirectional synchronization, delta versioning, and disaster recovery across major cloud storage providers (Google Drive, Dropbox, OneDrive).
+**Gens-Horizon** is the standalone headless cloud synchronization engine of the Gens ecosystem, written in **Go (Golang)**. Designed to run in the background as a child process of Gens-Launcher, it orchestrates bidirectional synchronization, delta versioning, and disaster recovery across major cloud storage providers (Google Drive, Dropbox, OneDrive).
 
 ---
 
@@ -16,7 +16,7 @@ Traditional Minecraft launchers usually back up instances by compressing an enti
 
 Gens-Horizon replaces this model with:
 - **Delta Sync Technology:** Only altered blocks and files are compressed and transferred.
-- **Headless Isolation:** The engine runs decoupled from the GUI and can execute as a standalone CLI or compiled native binary (`pkg`).
+- **Headless Isolation:** Compiles to a standalone native Go binary (`Horizon.exe` / `Horizon`) with zero runtime dependencies.
 - **Provider Agnostic Design:** Extensible Factory pattern supporting diverse storage providers.
 - **Resilience and Concurrency Safety:** Atomic lockfiles and active heartbeats protect instances from concurrent writes and corrupted states.
 
@@ -26,42 +26,42 @@ Gens-Horizon replaces this model with:
 
 The internal architecture of Gens-Horizon is organized around focused modules:
 
-```
+```text
                                   [ CLI / Launcher IPC ]
                                              |
                                              v
-                                        index.js
+                                          main.go
                                              |
          +-----------------+-----------------+-----------------+
          |                 |                 |                 |
          v                 v                 v                 v
-      check.js          sync.js          upload.js        rollback.js
+operations/check  operations/sync   operations/upload  operations/rollback
          |                 |                 |                 |
          +-----------------+--------+--------+-----------------+
                                     |
                                     v
-                            scanner.js (SHA-256)
+                            scanner/ (SHA-256)
                                     |
                                     v
-                           provider.js (Factory)
+                           providers/ (Factory)
                      /              |              \
                     v               v               v
-             providers/google  providers/dropbox  providers/onedrive
+           providers/google  providers/dropbox  providers/onedrive
                                     |
         +---------------------------+---------------------------+
         |                           |                           |
         v                           v                           v
-     lock.js                     Auth.js               cloud-operations.js
+      lock/                       auth/              operations/cloud_ops
   (Atomic Locks)           (PBKDF2 / AES-GCM)        (Index & Cleanup)
 ```
 
-- **`index.js`**: Main CLI entry point. Intercepts standard loggers (`console.log`, `console.warn`) to redirect library text to `process.stderr`, preserving clean JSON on `process.stdout`.
-- **`scanner.js`**: High-performance local file scanner. Computes SHA-256 digests while enforcing concurrency limits (`withConcurrency`) to prevent file descriptor exhaustion (`EMFILE`).
-- **`upload.js`**: Analyzes differences against the last known local manifest, builds a targeted delta bundle, and uploads it.
-- **`sync.js`**: Queries the remote manifest index, downloads missing deltas in chronological sequence, and applies them locally.
-- **`cloud-operations.js`**: Centralizes remote index retrieval and purges obsolete or duplicate cloud backups (`getCloudIndexAndCleanDuplicates`).
-- **`rollback.js`**: Reconstructs previous instance states deterministically to restore any historical snapshot.
-- **`zip-utils.js`**: High-efficiency in-memory zip decompression using `yauzl`, with Path Traversal defenses and zip header verification (`0x504B0304`).
+- **`main.go`**: Main CLI entry point. Dispatches subcommands (`--sync`, `--login`, `--rollback`, `--check`, `--upload`, `--quota`) and listens on `os.Stdin` for graceful `SHUTDOWN` commands. Diagnostic logs go to `os.Stderr`, preserving clean JSON lines on `os.Stdout`.
+- **`scanner/`**: High-performance local file scanner. Computes SHA-256 digests with a 16-goroutine worker pool and fast `mtime`/size checks.
+- **`operations/upload.go`**: Analyzes differences against the last known local manifest, builds a targeted delta archive, and uploads it.
+- **`operations/sync.go`**: Queries the remote manifest index, downloads missing deltas in chronological sequence, and applies them locally.
+- **`operations/cloud_ops.go`**: Centralizes remote index retrieval and purges obsolete or duplicate cloud backups.
+- **`operations/rollback.go`**: Reconstructs previous instance states deterministically to restore any historical snapshot.
+- **`ziputils/`**: Streaming zip compression and extraction with Path Traversal (Zip-Slip) defenses and ZIP magic signature (`0x504B0304`) verification.
 
 ---
 

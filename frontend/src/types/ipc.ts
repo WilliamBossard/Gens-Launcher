@@ -13,14 +13,14 @@ export const INVOKE_CHANNELS = [
   "fetch-mojang-raw-skin", "extract-tar", "get-still-running", "force-stop-game",
   "check-for-updates", "check-shortcut-exists", "delete-desktop-shortcut",
   "create-desktop-shortcut", "compress-folder", "read-zip-text", "read-zip-text-batch", "extract-zip",
-  "search-modrinth", "upload-mojang-skin", "reconnect-discord", "download-file-stream",
+  "search-modrinth", "check-mod-updates", "upload-mojang-skin", "reconnect-discord", "download-file-stream", "download-mrpack-files", "download-curseforge-files",
   "copy-image-to-sandbox", "copy-file-to-sandbox", "delete-msa-cache", "hash-file",
   "check-internet", "do-deb-update", "run-forge-installer", "duplicate-instance-folder", "get-folder-size",
   "fs:readFile", "fs:readTail", "fs:writeFile", "fs:readdir", "fs:stat", "fs:mkdir", "fs:rm",
   "fs:unlink", "fs:rename", "fs:cp", "fs:copyFile", "fs:chmod", "fs:appendFile",
   "fs:access", "fs:exists", "system:open-external", "system:open-path",
   "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info", "system:export-diagnostic", "hash-buffer",
-  "nbt:parse", "auto-backup-instance", "collect-crash-logs", "bootstrap-storage", "verify-repair-instance", "analyze-crash", "detect-required-java-version", "sync-servers-dat", "ensure-loader-profile", "prepare-forge-installer", "find-managed-java", "detect-loader-from-folder", "copy-filtered-overrides", "inject-default-instance-files", "rename-horizon-instance", "has-instance-libraries", "get-managed-java-status", "set-default-instance-profile", "read-horizon-json", "load-skin-caches", "write-horizon-json", "get-mojang-versions", "inspect-instance-folder", "find-instance-icon", "clean-instance-icons", "read-servers-dat-ips", "list-instance-content", "toggle-instance-content", "delete-instance-content", "list-instance-worlds"
+  "nbt:parse", "nbt:write", "auto-backup-instance", "collect-crash-logs", "bootstrap-storage", "verify-repair-instance", "analyze-crash", "detect-required-java-version", "sync-servers-dat", "ensure-loader-profile", "prepare-forge-installer", "find-managed-java", "detect-loader-from-folder", "copy-filtered-overrides", "inject-default-instance-files", "rename-horizon-instance", "has-instance-libraries", "get-managed-java-status", "set-default-instance-profile", "read-horizon-json", "load-skin-caches", "write-horizon-json", "get-mojang-versions", "inspect-instance-folder", "find-instance-icon", "clean-instance-icons", "read-servers-dat-ips", "list-instance-content", "toggle-instance-content", "delete-instance-content", "list-instance-worlds"
 ] as const;
 
 export const RECEIVE_CHANNELS = [
@@ -405,7 +405,7 @@ export interface GensLauncherApi {
 
   nbt: {
     parse: (arr: ArrayBuffer | Uint8Array | number[]) => Promise<any>;
-    write: (data: any) => Uint8Array;
+    write: (data: any) => Promise<Uint8Array>;
   };
 
   security: {

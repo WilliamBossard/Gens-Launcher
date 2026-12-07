@@ -812,5 +812,6 @@
   "horizon_selective_profile_help": "Choisissez ce qui est sauvegardé sur le Cloud : Complet (tout), Essentiel (mondes + réglages + configs), Mondes uniquement, ou Mondes, Mods & Packs.",
   "horizon_selective_global_off_badge": "Option globale désactivée",
   "horizon_selective_global_off_notice": "Activez d'abord « Sauvegarde sélective par instance » dans Paramètres → Horizon pour que ce profil soit appliqué.",
-  "horizon_selective_need_v143_notice": "Mettez à jour Horizon vers la v1.4.3+ puis activez « Sauvegarde sélective par instance » dans Paramètres → Horizon."
+  "horizon_selective_need_v143_notice": "Mettez à jour Horizon vers la v1.4.3+ puis activez « Sauvegarde sélective par instance » dans Paramètres → Horizon.",
+  "ph_search_mods": "Rechercher des mods..."
 }

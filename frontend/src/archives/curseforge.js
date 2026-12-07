@@ -40,67 +40,6 @@ async function detectLoaderFromFolder(instDir) {
 }
 
 /**
- * @param {any} fileInfo
- * @param {string} mcVersion
- * @param {string} loaderType
- * @param {string} modsDir
- * @param {string} apiKey
- * @returns {Promise<boolean>}
- */
-async function downloadModrinthFallback(fileInfo, mcVersion, loaderType, modsDir, apiKey) {
-    try {
-        const projectRes = await window.api.invoke("fetch-curseforge", {
-            url: `https://api.curseforge.com/v1/mods/${fileInfo.projectID}`,
-            apiKey
-        });
-        const projectName = projectRes?.success ? projectRes.data?.data?.name : "";
-        if (!projectName) return false;
-
-        const facets = [["project_type:mod"], [`versions:${mcVersion}`]];
-        const searchUrl = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(projectName)}&facets=${encodeURIComponent(JSON.stringify(facets))}&index=relevance&limit=10`;
-        const searchRes = await window.api.invoke("search-modrinth", searchUrl);
-        const hits = searchRes?.success && Array.isArray(searchRes.data?.hits) ? searchRes.data.hits : [];
-        const loader = ["fabric", "forge", "neoforge", "quilt"].includes(loaderType) ? loaderType : "";
-
-        const normTarget = projectName.toLowerCase().replace(/[^a-z0-9]/g, "");
-        for (const hit of hits) {
-            const normTitle = String(hit.title || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-            const normSlug = String(hit.slug || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-            if (!normTarget || (normTitle !== normTarget && normSlug !== normTarget)) {
-                continue;
-            }
-            let versionsUrl = `https://api.modrinth.com/v2/project/${encodeURIComponent(hit.project_id)}/version?game_versions=${encodeURIComponent(JSON.stringify([mcVersion]))}`;
-            if (loader) versionsUrl += `&loaders=${encodeURIComponent(JSON.stringify([loader]))}`;
-            const versionsRes = await window.fetchWithTimeout(versionsUrl, { timeout: 30000 });
-            if (!versionsRes.ok) continue;
-            const versions = await versionsRes.json();
-            const version = Array.isArray(versions) ? versions[0] : null;
-            const modFile = version?.files?.find((/** @type {any} */ file) => file.primary) || version?.files?.[0];
-            if (!modFile?.url || !/^https:\/\//i.test(modFile.url)) continue;
-
-            const fileName = String(modFile.filename || `${hit.slug || hit.project_id}.jar`)
-                .replace(/[^a-zA-Z0-9.\-_+\[\]() ]/g, "_").substring(0, 200);
-            const filePath = path.join(modsDir, fileName);
-            const hashAlgo = modFile.hashes?.sha512 ? "sha512" : (modFile.hashes?.sha1 ? "sha1" : null);
-            const expectedHash = hashAlgo ? String(modFile.hashes[hashAlgo]).toLowerCase() : null;
-            if (!hashAlgo || !expectedHash) continue;
-            const dlRes = await window.api.invoke("download-file-stream", {
-                url: modFile.url,
-                destPath: filePath,
-                expectedHash,
-                hashAlgo
-            });
-            if (!dlRes || !dlRes.success) continue;
-            sysLog(`[IMPORT CF] Mod récupéré via Modrinth : ${projectName} -> ${fileName}`);
-            return true;
-        }
-    } catch (/** @type {any} */ e) {
-        sysLog(`[IMPORT CF] Fallback Modrinth impossible pour ${fileInfo.projectID}: ${e.message}`, true);
-    }
-    return false;
-}
-
-/**
  * @param {any} fileId
  * @param {string} fileName
  * @returns {string[]}
@@ -156,159 +95,25 @@ async function downloadCurseForgeFiles({
     loaderType,
     onProgress
 }) {
-    const modsDir = path.join(instDir, "mods");
-    const shadersDir = path.join(instDir, "shaderpacks");
-    const resourceDir = path.join(instDir, "resourcepacks");
-    await fs.promises.mkdir(modsDir, { recursive: true });
-    await fs.promises.mkdir(shadersDir, { recursive: true });
-    await fs.promises.mkdir(resourceDir, { recursive: true });
-
-    const total = filesToDownload.length;
-    let downloadedCount = 0;
-
-    const fileMetadataMap = new Map();
-    const projectClassMap = new Map();
-
-    const fileIds = filesToDownload.map(f => f.fileID).filter(Boolean);
-    for (let i = 0; i < fileIds.length; i += 100) {
-        const chunk = fileIds.slice(i, i + 100);
-        try {
-            const res = await window.api.invoke("fetch-curseforge", {
-                url: "https://api.curseforge.com/v1/mods/files",
-                apiKey,
-                method: "POST",
-                body: { fileIds: chunk }
-            });
-            if (res?.success && Array.isArray(res.data?.data)) {
-                for (const item of res.data.data) {
-                    if (item?.id) fileMetadataMap.set(item.id, item);
-                }
-            }
-        } catch (/** @type {any} */ e) {
-            sysLog(`[IMPORT CF] Échec batch files: ${e.message}`, true);
-        }
-    }
-
-    const modIds = [...new Set(filesToDownload.map(f => f.projectID).filter(Boolean))];
-    for (let i = 0; i < modIds.length; i += 100) {
-        const chunk = modIds.slice(i, i + 100);
-        try {
-            const res = await window.api.invoke("fetch-curseforge", {
-                url: "https://api.curseforge.com/v1/mods",
-                apiKey,
-                method: "POST",
-                body: { modIds: chunk }
-            });
-            if (res?.success && Array.isArray(res.data?.data)) {
-                for (const item of res.data.data) {
-                    if (item?.id && item?.classId) projectClassMap.set(item.id, item.classId);
-                }
-            }
-        } catch (_) {}
-    }
-
-    const queue = [...filesToDownload];
-    const workerCount = Math.min(4, Math.max(1, queue.length));
-    const workers = Array(workerCount).fill(null).map(async () => {
-        while (queue.length > 0) {
-            const fileInfo = queue.shift();
-            if (!fileInfo || !fileInfo.projectID || !fileInfo.fileID) {
-                downloadedCount++;
-                if (onProgress) onProgress(downloadedCount, total);
-                continue;
-            }
-
-            const safeProjId = Number(fileInfo?.projectID);
-            const safeFileId = Number(fileInfo?.fileID);
-            if (!Number.isInteger(safeProjId) || safeProjId <= 0 || !Number.isInteger(safeFileId) || safeFileId <= 0) {
-                downloadedCount++;
-                if (onProgress) onProgress(downloadedCount, total);
-                continue;
-            }
-
-            let fileData = fileMetadataMap.get(safeFileId);
-            if (!fileData) {
-                try {
-                    const singleRes = await window.api.invoke("fetch-curseforge", {
-                        url: `https://api.curseforge.com/v1/mods/${safeProjId}/files/${safeFileId}`,
-                        apiKey
-                    });
-                    if (singleRes?.success && singleRes.data?.data) {
-                        fileData = singleRes.data.data;
-                        fileMetadataMap.set(safeFileId, fileData);
-                    }
-                } catch (_) {}
-            }
-
-            const rawName = fileData?.fileName || "";
-            const safeName = rawName
-                ? rawName.replace(/[^a-zA-Z0-9.\-_+\[\]() ]/g, "_").substring(0, 200)
-                : `file_${safeFileId}.jar`;
-
-            const projectClassId = projectClassMap.get(safeProjId);
-            const targetFolder = determineTargetFolder(safeName, projectClassId);
-            const targetDir = targetFolder === "shaderpacks" ? shadersDir : (targetFolder === "resourcepacks" ? resourceDir : modsDir);
-            const finalPath = path.join(targetDir, safeName);
-
-            let downloaded = false;
-
-            /** @type {string[]} */
-            const candidateUrls = [];
-            if (fileData?.downloadUrl && /^https:\/\//i.test(fileData.downloadUrl)) {
-                candidateUrls.push(fileData.downloadUrl);
-            }
-            if (rawName) {
-                const cdnUrls = getCurseForgeCdnUrls(safeFileId, rawName);
-                for (const u of cdnUrls) {
-                    if (!candidateUrls.includes(u)) candidateUrls.push(u);
-                }
-            }
-
-            if (candidateUrls.length === 0) {
-                try {
-                    const dlUrlRes = await window.api.invoke("fetch-curseforge", {
-                        url: `https://api.curseforge.com/v1/mods/${safeProjId}/files/${safeFileId}/download-url`,
-                        apiKey
-                    });
-                    if (dlUrlRes?.success && /^https:\/\//i.test(dlUrlRes.data?.data || "")) {
-                        candidateUrls.push(dlUrlRes.data.data);
-                    }
-                } catch (_) {}
-            }
-
-            const sha1Obj = fileData?.hashes?.find((/** @type {any} */ h) => h.algo === 1);
-            const expectedSha1 = sha1Obj?.value ? String(sha1Obj.value).toLowerCase() : null;
-            for (const url of candidateUrls) {
-                try {
-                    const dlRes = await window.api.invoke("download-file-stream", {
-                        url,
-                        destPath: finalPath,
-                        expectedHash: expectedSha1,
-                        hashAlgo: expectedSha1 ? "sha1" : null
-                    });
-                    if (dlRes?.success) {
-                        downloaded = true;
-                        break;
-                    }
-                } catch (/** @type {any} */ e) {
-                    sysLog(`[IMPORT CF] Échec candidat ${url}: ${e.message}`, true);
-                }
-            }
-
-            if (!downloaded) {
-                downloaded = await downloadModrinthFallback(fileInfo, mcVersion, loaderType, targetDir, apiKey);
-            }
-
-            if (!downloaded) {
-                sysLog(`[IMPORT CF] Fichier ignoré après échec CurseForge et Modrinth : ${fileInfo.projectID}/${fileInfo.fileID} (${safeName})`, true);
-            }
-
-            downloadedCount++;
-            if (onProgress) onProgress(downloadedCount, total, safeName);
-        }
+    const files = Array.isArray(filesToDownload) ? filesToDownload : [];
+    const total = files.length;
+    const progressId = `cf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const unsub = window.api.on("download-progress", (/** @type {any} */ ev) => {
+        if (!ev || ev.progressId !== progressId) return;
+        if (onProgress) onProgress(Number(ev.done || 0), Number(ev.total || total), ev.fileName || undefined);
     });
-
-    await Promise.all(workers);
+    try {
+        await window.api.invoke("download-curseforge-files", {
+            instDir,
+            files,
+            apiKey,
+            mcVersion,
+            loaderType,
+            progressId
+        });
+    } finally {
+        if (typeof unsub === "function") unsub();
+    }
 }
 
 export function setup() {

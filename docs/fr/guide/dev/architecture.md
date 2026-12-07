@@ -24,9 +24,9 @@ L'architecture sépare strictement les opérations système privilégiées de l'
 |  - main.rs & commands.rs : Cycle de vie Tauri v2, commandes typées  |
 |  - game/ (launch, download, forge, java, rules) & game_validation |
 |  - sandbox.rs & fs_ops.rs : FS confiné (lexical + anti-symlink)   |
-|  - network.rs : OAuth2 Microsoft, proxy Mojang/Modrinth/CF        |
+|  - network/ (apis, download, ms_auth, upload) : OAuth2, proxy Mojang/CF|
 |  - crypto.rs : DPAPI Win, Keychain/Secret Service, PBKDF2/AES-GCM |
-|  - archive.rs, horizon.rs, updater.rs, system.rs, discord.rs,     |
+|  - archive.rs, horizon/, updater.rs, system/, discord.rs,          |
 |    ping.rs, nbt.rs                                                |
 +---------------------------------+---------------------------------+
                                   |
@@ -60,8 +60,8 @@ Compilé nativement (Rust édition 2024, LTO + strip, binaire ~11 Mo) avec le ru
 - **`main.rs` & `commands.rs`** : Point d'entrée Tauri v2. Initialise la barre d'état système, le verrou single-instance, le parsing `--auto-launch=`, `AppState`, les commandes `#[tauri::command]` typées et le routeur IPC (`ipc_invoke` / `ipc_send`).
 - **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`) & `game_validation.rs`** : Moteur de lancement Minecraft natif modulaire (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper, règles OS/arch Mojang, téléchargements parallèles vérifiés par SHA-1, scanner Java, installeur Adoptium asynchrone vérifié par SHA-256 et validateurs JVM/URL/overrides.
 - **`sandbox.rs` & `fs_ops.rs`** : Service de fichiers confiné appliquant les bornes lexicales et la résolution canonique `realpath` (anti-symlink/junction), le blocage UNC, la denylist renderer et les écritures atomiques.
-- **`network.rs`** : Téléchargements streamés HTTPS (`reqwest` + `rustls` + `tokio::fs`), OAuth2 Device Code Microsoft, proxy Mojang skins/profils, APIs Modrinth/CurseForge et validation Magic Bytes des fichiers importés.
-- **`horizon.rs`** : Pont exclusif vers `Horizon.exe` / `Horizon` avec vérification SHA-256 contre GitHub Releases et liste blanche stricte des arguments CLI.
+- **`network/` (`mod.rs`, `apis.rs`, `download.rs`, `ms_auth.rs`, `upload.rs`)** : Téléchargements streamés HTTPS (`reqwest` + `rustls` + `tokio::fs`), OAuth2 Device Code Microsoft, proxy Mojang skins/profils, APIs Modrinth/CurseForge et validation Magic Bytes des fichiers importés.
+- **`horizon/` (`mod.rs`, `install.rs`, `runner.rs`, `settings.rs`)** : Pont exclusif vers `Horizon.exe` / `Horizon` avec vérification SHA-256 contre GitHub Releases et liste blanche stricte des arguments CLI.
 - **`crypto.rs`** : DPAPI Windows (FFI direct `crypt32.dll`), trousseau natif macOS Keychain / Linux Secret Service (avec fallback transparent), déchiffrement de l'ancien format Electron `safeStorage:` (`Local State`), **PBKDF2 (600 000 itérations) + AES-256-GCM** et hachage de fichiers en streaming (64 Kio).
 - **`updater.rs`** : Auto-updater natif compatible avec les manifestes `electron-updater` (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) avec vérification SHA-512 obligatoire et support APT `.deb` sur Linux.
 

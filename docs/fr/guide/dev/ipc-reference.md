@@ -10,7 +10,7 @@ Toutes les communications entre le Frontend WebView (`frontend/`) et le Backend 
 
 ---
 
-## 1. Canaux d'Authentification & Profil Mojang (`src-tauri/src/network.rs`)
+## 1. Canaux d'Authentification & Profil Mojang (`src-tauri/src/network/`)
 
 | Canal IPC | Direction | Paramètres | Description |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Toutes les communications entre le Frontend WebView (`frontend/`) et le Backend 
 
 ---
 
-## 2. Canaux de Lancement, Java & Ping Serveur (`src-tauri/src/game.rs` & `ping.rs`)
+## 2. Canaux de Lancement, Java & Ping Serveur (`src-tauri/src/game/` & `ping.rs`)
 
 | Canal IPC | Direction | Paramètres | Description |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ Toutes les communications entre le Frontend WebView (`frontend/`) et le Backend 
 
 ---
 
-## 3. Système de Fichiers Confiné & Opérations OS (`src-tauri/src/fs_ops.rs` & `system.rs`)
+## 3. Système de Fichiers Confiné & Opérations OS (`src-tauri/src/fs_ops.rs` & `system/`)
 
 | Canal IPC | Direction | Paramètres | Description |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ Toutes les communications entre le Frontend WebView (`frontend/`) et le Backend 
 
 ---
 
-## 4. Canaux du Moteur Cloud Horizon (`src-tauri/src/horizon.rs`)
+## 4. Canaux du Moteur Cloud Horizon (`src-tauri/src/horizon/`)
 
 | Canal IPC | Direction | Paramètres | Description |
 | --- | --- | --- | --- |

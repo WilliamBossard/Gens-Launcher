@@ -383,6 +383,17 @@ pub fn cmd_nbt_parse(
 }
 
 #[tauri::command]
+pub fn cmd_nbt_write(root: Value) -> Result<Value, String> {
+    match nbt::write_nbt(&root) {
+        Ok(bytes) => Ok(json!({
+            "success": true,
+            "dataB64": encoding::base64_encode(&bytes)
+        })),
+        Err(e) => Ok(json!({ "success": false, "error": e })),
+    }
+}
+
+#[tauri::command]
 pub async fn cmd_reconnect_discord(state: State<'_, AppState>) -> Result<Value, String> {
     let discord = std::sync::Arc::clone(&state.discord);
     tokio::task::spawn_blocking(move || match discord.connect() {
@@ -1052,4 +1063,59 @@ pub async fn cmd_list_instance_worlds(instance_dir: String) -> Result<Vec<String
     tokio::task::spawn_blocking(move || fs_ops::list_instance_worlds(&instance_dir))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn cmd_check_mod_updates(
+    mods_dir: String,
+    loaders: Vec<String>,
+    game_version: String,
+    version_types: Vec<String>,
+) -> Result<Value, String> {
+    network::check_mod_updates(&mods_dir, loaders, &game_version, version_types).await
+}
+
+#[tauri::command]
+pub async fn cmd_download_mrpack_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    inst_dir: String,
+    files: Vec<Value>,
+    blocked_roots: Vec<String>,
+    progress_id: Option<String>,
+) -> Result<Value, String> {
+    network::download_mrpack_files(
+        &app,
+        &state.http,
+        &inst_dir,
+        files,
+        blocked_roots,
+        progress_id.as_deref().unwrap_or(""),
+    )
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn cmd_download_curseforge_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    inst_dir: String,
+    files: Vec<Value>,
+    api_key: String,
+    mc_version: String,
+    loader_type: String,
+    progress_id: Option<String>,
+) -> Result<Value, String> {
+    network::download_curseforge_files(
+        &app,
+        &state.http,
+        &inst_dir,
+        files,
+        &api_key,
+        &mc_version,
+        &loader_type,
+        progress_id.as_deref().unwrap_or(""),
+    )
+    .await
 }

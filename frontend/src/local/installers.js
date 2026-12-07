@@ -29,26 +29,6 @@ export function setup() {
         }
         window.showLoading(t("msg_check_updates", "Vérification des mises à jour..."));
         await yieldUI();
-        /** @type {Record<string, string>} */
-        let hashes = {};
-        const HASH_CONCURRENCY = 8;
-        let hashCursor = 0;
-        await Promise.all(Array.from({ length: Math.min(HASH_CONCURRENCY, files.length) }, async () => {
-            while (hashCursor < files.length) {
-                const f = files[hashCursor++];
-                try {
-                    const hash = await window.api.tools.hashFile(path.join(modsPath, f), "sha1");
-                    if (hash) hashes[hash] = f;
-                } catch (/** @type {any} */ err) {
-                    sysLog(`[MODS] Erreur calcul hash pour ${f} : ${err.message}`, true);
-                }
-            }
-        }));
-        if (Object.keys(hashes).length === 0) {
-            window.hideLoading();
-            window.showToast(t("msg_err_hash", "Impossible de calculer les empreintes des mods."), "error");
-            return;
-        }
         const loaders = [];
         if (inst.loader === "forge") loaders.push("forge");
         else if (inst.loader === "neoforge") loaders.push("neoforge", "forge");
@@ -61,42 +41,28 @@ export function setup() {
             ? ["release", "beta", "alpha"]
             : (channel === "beta" ? ["release", "beta"] : ["release"]);
 
-        const reqBody = {
-            hashes: Object.keys(hashes),
-            algorithm: "sha1",
-            loaders: loaders,
-            game_versions: [inst.version],
-            version_types: versionTypes
-        };
-        const checkController = new AbortController();
-        const checkTimeout = setTimeout(() => checkController.abort(), 30000);
         try {
-            const [res, currentRes] = await Promise.all([
-                fetch("https://api.modrinth.com/v2/version_files/update", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(reqBody),
-                    signal: checkController.signal,
-                }),
-                fetch("https://api.modrinth.com/v2/version_files", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ hashes: Object.keys(hashes), algorithm: "sha1" }),
-                    signal: checkController.signal,
-                }).catch(() => null)
-            ]);
-            clearTimeout(checkTimeout);            
-            if (!res.ok) {
+            const res = await window.api.invoke("check-mod-updates", {
+                modsDir: modsPath,
+                loaders,
+                gameVersion: inst.version,
+                versionTypes
+            });
+            if (!res || !res.success) {
                 window.hideLoading();
-                if (res.status === 404) {
+                if (res?.errorCode === "ERR_NO_HASHES") {
+                    window.showToast(t("msg_err_hash", "Impossible de calculer les empreintes des mods."), "error");
+                } else if (res?.status === 404) {
                     window.showToast(t("msg_no_updates", "Tous vos mods sont à jour !"), "success");
                 } else {
                     window.showToast(t("msg_err_dl", "Erreur lors de la vérification."), "error");
                 }
                 return;
             }
-            const currentVersions = (currentRes && currentRes.ok) ? await currentRes.json().catch(() => ({})) : {};
-            const data = await res.json();
+            /** @type {Record<string, string>} */
+            const hashes = res.hashes || {};
+            const currentVersions = res.currentVersions || {};
+            const data = res.updates || {};
             pendingUpdates = [];
             const targetInstanceName = inst.name;
             let listHTML = "";
@@ -142,7 +108,6 @@ export function setup() {
                 window.showToast(t("msg_no_updates", "Tous vos mods sont à jour !"), "success");
             }
         } catch (/** @type {any} */ e) {
-            clearTimeout(checkTimeout);
             window.hideLoading();
             if (e.name === "AbortError") {
                 window.showToast(t("msg_err_timeout", "Délai dépassé. Vérifiez votre connexion."), "error");

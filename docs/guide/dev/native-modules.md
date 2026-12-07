@@ -29,7 +29,7 @@ Pure-Rust Named Binary Tag (NBT) parser built on `flate2` (for GZIP-compressed f
 
 ---
 
-## 3. Microsoft OAuth2 & Mojang Proxy (`src-tauri/src/network.rs`)
+## 3. Microsoft OAuth2 & Mojang Proxy (`src-tauri/src/network/ms_auth.rs`)
 
 Implemented natively over `reqwest` (`rustls`, zero OpenSSL dependency):
 
@@ -56,7 +56,7 @@ Queries live Minecraft server status (MOTD, player count, protocol version, favi
 
 ---
 
-## 5. Native Minecraft Launch Engine (`src-tauri/src/game.rs`)
+## 5. Native Minecraft Launch Engine (`src-tauri/src/game/`)
 
 Full native Rust launcher supporting **Vanilla, Fabric, Quilt, Forge, and NeoForge**:
 

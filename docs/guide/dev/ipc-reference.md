@@ -10,7 +10,7 @@ All communication between the WebView Frontend (`frontend/`) and the Rust Backen
 
 ---
 
-## 1. Authentication & Mojang Profile Channels (`src-tauri/src/network.rs`)
+## 1. Authentication & Mojang Profile Channels (`src-tauri/src/network/`)
 
 | IPC Channel | Direction | Arguments | Description |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ All communication between the WebView Frontend (`frontend/`) and the Rust Backen
 
 ---
 
-## 2. Launch, Java Runtime & Server Ping Channels (`src-tauri/src/game.rs` & `ping.rs`)
+## 2. Launch, Java Runtime & Server Ping Channels (`src-tauri/src/game/` & `ping.rs`)
 
 | IPC Channel | Direction | Arguments | Description |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ All communication between the WebView Frontend (`frontend/`) and the Rust Backen
 
 ---
 
-## 3. Sandboxed Filesystem & System Operations (`src-tauri/src/fs_ops.rs` & `system.rs`)
+## 3. Sandboxed Filesystem & System Operations (`src-tauri/src/fs_ops.rs` & `system/`)
 
 | IPC Channel | Direction | Arguments | Description |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ All communication between the WebView Frontend (`frontend/`) and the Rust Backen
 
 ---
 
-## 4. Horizon Cloud Engine Channels (`src-tauri/src/horizon.rs`)
+## 4. Horizon Cloud Engine Channels (`src-tauri/src/horizon/`)
 
 | IPC Channel | Direction | Arguments | Description |
 | --- | --- | --- | --- |

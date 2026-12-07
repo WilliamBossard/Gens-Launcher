@@ -76,8 +76,8 @@ jobs:
         working-directory: frontend
         run: npx -y typescript@latest -p tsconfig.json --noEmit
 
-      - name: Run IPC Contract & Bridge Tests
-        run: node --test tests/ipc-contract.test.mjs
+      - name: Run IPC Contract & Frontend E2E Tests
+        run: node --test tests/ipc-contract.test.mjs tests/frontend-e2e.test.mjs
 
   security-audit:
     name: Rust Dependency Security Audit

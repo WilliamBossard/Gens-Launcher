@@ -25,6 +25,41 @@ async function ensureZipInSandbox(zipPath) {
     return { path: res.destPath, isTemp: true };
 }
 
+/**
+ * @param {string} instDir
+ * @param {any[]} files
+ * @param {string[]} blockedRoots
+ * @returns {Promise<{ downloaded: number; failed: number; total: number }>}
+ */
+async function downloadMrpackFilesViaRust(instDir, files, blockedRoots) {
+    const filtered = (Array.isArray(files) ? files : []).filter((f) => !(f.env && f.env.client === "unsupported"));
+    const total = filtered.length;
+    const progressId = `mrpack_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    window.showLoading(`${t("msg_dl_mods_pack", "Téléchargement des mods")} (0/${total})...`, 0);
+    const unsub = window.api.on("download-progress", (/** @type {any} */ ev) => {
+        if (!ev || ev.progressId !== progressId) return;
+        const done = Number(ev.done || 0);
+        const tot = Number(ev.total || total);
+        const pct = Number(ev.percent ?? (tot > 0 ? Math.round((done / tot) * 100) : 100));
+        window.updateLoadingPercent(pct, `${t("msg_dl_mods_pack", "Téléchargement des mods")} (${done}/${tot})...`);
+    });
+    try {
+        const res = await window.api.invoke("download-mrpack-files", {
+            instDir,
+            files: filtered,
+            blockedRoots,
+            progressId
+        });
+        return {
+            downloaded: Number(res?.downloaded || 0),
+            failed: Number(res?.failed || 0),
+            total: Number(res?.total || total)
+        };
+    } finally {
+        if (typeof unsub === "function") unsub();
+    }
+}
+
 export function setup() {
     window.doMrPackUpdate = async function(/** @type {string} */ packPath, /** @type {any} */ inst) {
       window.showLoading(t("msg_extract", "Extraction..."), 0);
@@ -79,67 +114,7 @@ export function setup() {
         try {
         await processOverrides("overrides");
         await processOverrides("client-overrides");
-        const queue = (Array.isArray(index.files) ? index.files : []).filter((/** @type {any} */ f) => !(f.env && f.env.client === "unsupported"));
-        const totalToDownload = queue.length;
-        let downloadedCount = 0;
-        window.showLoading(`${t("msg_dl_mods_pack", "Téléchargement des mods")} (0/${totalToDownload})...`, 0);
-        const concurrencyLimit = 10; 
-        let failedCount = 0;
-        const workers = Array(concurrencyLimit).fill(null).map(async () => {
-            while (queue.length > 0) {
-                const modFile = queue.shift();
-                const relModPath = String(modFile?.path || "").replace(/\\/g, "/").replace(/^\/+/, "");
-                const topSeg = relModPath.split("/")[0]?.toLowerCase() || "";
-                const modPath = path.join(instDir, relModPath);
-                const _resolvedMod = path.resolve(modPath);
-                const _resolvedInst = path.resolve(instDir);
-                if (!relModPath || BLOCKED_OVERRIDE_ROOTS.includes(topSeg) || !window.isPathInsideDir(_resolvedMod, _resolvedInst) || _resolvedMod.toLowerCase() === _resolvedInst.toLowerCase()) {
-                    failedCount++;
-                    downloadedCount++;
-                    continue;
-                }
-                const dir = path.dirname(modPath);
-                if (!(await window.existsSafe(dir))) await fs.promises.mkdir(dir, { recursive: true });
-                try {
-                    const urls = Array.isArray(modFile.downloads) ? modFile.downloads.filter((/** @type {any} */ u) => typeof u === "string" && /^https:\/\//i.test(u)) : [];
-                    const algo = modFile.hashes?.sha512 ? "sha512" : (modFile.hashes?.sha1 ? "sha1" : null);
-                    const expectedHash = algo ? String(modFile.hashes[algo]).toLowerCase() : null;
-                    if (urls.length === 0 || !algo || !expectedHash) {
-                        sysLog(`SÉCURITÉ : URL HTTPS ou empreinte SHA manquante pour ${modFile.path}`, true);
-                        failedCount++;
-                        downloadedCount++;
-                        continue;
-                    }
-                    let dlOk = false;
-                    let lastErr = "erreur inconnue";
-                    for (const candidateUrl of urls) {
-                        const dlRes = await window.api.invoke("download-file-stream", {
-                            url: candidateUrl,
-                            destPath: modPath,
-                            expectedHash,
-                            hashAlgo: algo
-                        });
-                        if (dlRes && dlRes.success) {
-                            dlOk = true;
-                            break;
-                        }
-                        lastErr = dlRes?.error || lastErr;
-                    }
-                    if (!dlOk) {
-                        sysLog(`SECURITE / DL échec MAJ mrpack (${modFile.path}) : ${lastErr}`, true);
-                        failedCount++;
-                        downloadedCount++;
-                        continue;
-                    }
-                } catch (/** @type {any} */ e) {
-                    failedCount++;
-                    sysLog(`Erreur téléchargement MAJ mrpack (${modFile.path}) : ${e?.message || e}`, true);
-                }
-                downloadedCount++;
-                window.updateLoadingPercent(totalToDownload > 0 ? Math.round((downloadedCount / totalToDownload) * 100) : 0, `${t("msg_dl_mods_pack", "Téléchargement des mods")} (${downloadedCount}/${totalToDownload})...`);
-            }
-        });
-        await Promise.all(workers);
+        const { failed: failedCount } = await downloadMrpackFilesViaRust(instDir, index.files, BLOCKED_OVERRIDE_ROOTS);
         if (failedCount > 0) {
             throw new Error(`${failedCount} fichier(s) du modpack ont échoué à la vérification ou au téléchargement.`);
         }
@@ -254,66 +229,7 @@ export function setup() {
         };
         await processOverrides("overrides");
         await processOverrides("client-overrides");
-        const queue = (Array.isArray(index.files) ? index.files : []).filter((/** @type {any} */ f) => !(f.env && f.env.client === "unsupported"));
-        const totalToDownload = queue.length;
-        let downloadedCount = 0;
-        let failedCount = 0;
-        window.showLoading(`${t("msg_dl_mods_pack", "Téléchargement des mods")} (0/${totalToDownload})...`, 0);
-        const concurrencyLimit = 10; 
-        const workers = Array(concurrencyLimit).fill(null).map(async () => {
-            while (queue.length > 0) {
-                const modFile = queue.shift();
-                const relModPath = String(modFile?.path || "").replace(/\\/g, "/").replace(/^\/+/, "");
-                const topSeg = relModPath.split("/")[0]?.toLowerCase() || "";
-                const modPath = path.join(instDir, relModPath);
-                const _resolvedMod = path.resolve(modPath);
-                const _resolvedInst = path.resolve(instDir);
-                if (!relModPath || BLOCKED_OVERRIDE_ROOTS.includes(topSeg) || !window.isPathInsideDir(_resolvedMod, _resolvedInst) || _resolvedMod.toLowerCase() === _resolvedInst.toLowerCase()) {
-                    sysLog(`SECURITE : Path traversal bloque dans mrpack : ${modFile.path}`, true);
-                    failedCount++;
-                    downloadedCount++;
-                    continue;
-                }
-                const dir = path.dirname(modPath);
-                if (!(await window.existsSafe(dir))) await fs.promises.mkdir(dir, { recursive: true });
-                try {
-                    const urls = Array.isArray(modFile.downloads) ? modFile.downloads.filter((/** @type {any} */ u) => typeof u === "string" && /^https:\/\//i.test(u)) : [];
-                    const algo = modFile.hashes?.sha512 ? "sha512" : (modFile.hashes?.sha1 ? "sha1" : null);
-                    const expectedHash = algo ? String(modFile.hashes[algo]).toLowerCase() : null;
-                    if (urls.length === 0 || !algo || !expectedHash) {
-                        sysLog(`SÉCURITÉ : URL HTTPS ou empreinte SHA manquante pour ${modFile.path}`, true);
-                        failedCount++;
-                        downloadedCount++;
-                        continue;
-                    }
-                    let dlOk = false;
-                    let lastErr = "erreur inconnue";
-                    for (const candidateUrl of urls) {
-                        const dlRes = await window.api.invoke("download-file-stream", {
-                            url: candidateUrl,
-                            destPath: modPath,
-                            expectedHash,
-                            hashAlgo: algo
-                        });
-                        if (dlRes && dlRes.success) {
-                            dlOk = true;
-                            break;
-                        }
-                        lastErr = dlRes?.error || lastErr;
-                    }
-                    if (!dlOk) {
-                        failedCount++;
-                        sysLog(`SECURITE / DL échec import mrpack (${modFile.path}) : ${lastErr}`, true);
-                    }
-                } catch (/** @type {any} */ e) {
-                    failedCount++;
-                    sysLog(`Erreur téléchargement fichier modpack: ${e.message}`, true);
-                }
-                downloadedCount++;
-                window.updateLoadingPercent(totalToDownload > 0 ? Math.round((downloadedCount / totalToDownload) * 100) : 0, `${t("msg_dl_mods_pack", "Téléchargement des mods")} (${downloadedCount}/${totalToDownload})...`);
-            }
-        });
-        await Promise.all(workers);
+        const { failed: failedCount } = await downloadMrpackFilesViaRust(instDir, index.files, BLOCKED_OVERRIDE_ROOTS);
         if (failedCount > 0 && updateTargetInstIdx !== null && modsBackupDir && (await window.existsSafe(modsBackupDir))) {
             if (prevInstMeta) Object.assign(newInst, prevInstMeta);
             const modsDir = path.join(instDir, "mods");

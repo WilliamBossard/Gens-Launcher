@@ -807,5 +807,11 @@
   "horizon_selective_profile_help": "Choose what gets backed up to the Cloud: Full (everything), Essential (worlds + settings + configs), Worlds only, or Worlds, Mods & Packs.",
   "horizon_selective_global_off_badge": "Global option disabled",
   "horizon_selective_global_off_notice": "Enable \"Per-instance selective backup\" in Settings → Horizon first for this profile to take effect.",
-  "horizon_selective_need_v143_notice": "Update Horizon to v1.4.3+ and enable \"Per-instance selective backup\" in Settings → Horizon."
+  "horizon_selective_need_v143_notice": "Update Horizon to v1.4.3+ and enable \"Per-instance selective backup\" in Settings → Horizon.",
+  "msg_skin_uploading": "Uploading to Mojang...",
+  "msg_skin_uploaded": "Skin successfully updated on Mojang!",
+  "msg_err_skin_upload": "Upload error: ",
+  "btn_update_modpack": "Update modpack",
+  "msg_update_modpack_warn": "Warning: Current mods and configuration files in this instance will be replaced by those from the archive (your worlds and resource packs will be preserved). Do you want to continue?",
+  "ph_search_mods": "Search mods..."
 }
