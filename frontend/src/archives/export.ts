@@ -1,8 +1,9 @@
 import { store } from "../store.js";
 import { sysLog, yieldUI } from "../utils.js";
+import { fsUtils, ipcInvoke, pathUtils, shellUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 export function setup(): void {
     window.exportInstance = () => {
@@ -54,7 +55,7 @@ export function setup(): void {
                       ]
                     : ["instance.lock"];
             try {
-                const res = await window.api.invoke("compress-folder", {
+                const res = await ipcInvoke("compress-folder", {
                     src: sourceFolder,
                     dest: zipPath,
                     exclude: EXPORT_EXCLUDED,
@@ -62,7 +63,7 @@ export function setup(): void {
                 if (res && !res.success) {
                     throw new Error(res.error || "Erreur de compression inconnue");
                 }
-                window.api.shell.showItemInFolder(zipPath);
+                shellUtils.showItemInFolder(zipPath);
                 window.showToast(t("msg_zip_success", "Export ZIP réussi !"), "success");
             } catch (e: any) {
                 sysLog(`Erreur Export ZIP: ${e.message}`, true);

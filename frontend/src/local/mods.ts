@@ -1,8 +1,9 @@
 import { store } from "../store.js";
 import { yieldUI } from "../utils.js";
+import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 interface ModCacheEntry {
     key: string;
@@ -65,7 +66,7 @@ export function setup(): void {
                 statChunk.map(async (f: string) => {
                     try {
                         const fullPath = path.join(modsPath, f);
-                        const stat = await window.api.fs.promises.stat(fullPath);
+                        const stat = await fsUtils.stat(fullPath);
                         const isDir = typeof stat.isDirectory === "function" ? stat.isDirectory() : Boolean(stat.isDirectory);
                         if (isDir) return;
 
@@ -90,7 +91,7 @@ export function setup(): void {
         for (let i = 0; i < pendingZipReads.length; i += BATCH_SIZE) {
             const batch = pendingZipReads.slice(i, i + BATCH_SIZE);
             try {
-                const batchRes = await window.api.invoke("read-zip-text-batch", {
+                const batchRes = await ipcInvoke("read-zip-text-batch", {
                     items: batch.map((b) => b.fullPath),
                     entryNames: ["fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml"],
                 });
@@ -173,7 +174,7 @@ export function setup(): void {
         return warnings;
     }
 
-    window.renderModsManager = async function () {
+    window.renderModsManager = async () => {
         const modsListDiv = document.getElementById("mods-list");
         if (!modsListDiv) return;
         const savedScroll = modsListDiv.scrollTop;

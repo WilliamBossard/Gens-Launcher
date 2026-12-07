@@ -350,7 +350,7 @@ export interface InvokeResultByChannel {
   "set-default-instance-profile": boolean;
   "read-horizon-json": { exists: boolean; data: Record<string, unknown> };
   "load-skin-caches": { skinCache: Record<string, string>; customSkinCache: Record<string, string> };
-  "write-horizon-json": void;
+  "write-horizon-json": undefined;
   "get-mojang-versions": Array<Record<string, unknown>>;
   "inspect-instance-folder": {
     foundJson: boolean;
@@ -362,7 +362,7 @@ export interface InvokeResultByChannel {
   "clean-instance-icons": number;
   "read-servers-dat-ips": string[];
   "list-instance-content": Array<{ fileName: string; enabled: boolean }>;
-  "toggle-instance-content": void;
+  "toggle-instance-content": undefined;
   "delete-instance-content": boolean;
   "list-instance-worlds": string[];
 }

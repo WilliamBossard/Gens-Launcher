@@ -91,8 +91,8 @@ export function setupAuth(): void {
     window.loginMicrosoft = async () => {
         const btn = document.getElementById("btn-ms-login") as HTMLButtonElement | null;
         if (!btn) return;
-        const originalText = btn.innerText;
-        btn.innerText = t("msg_conn_ms", "Connexion...");
+        const originalText = btn.textContent;
+        btn.textContent = t("msg_conn_ms", "Connexion...");
         btn.disabled = true;
         isLoginSessionActive = true;
         const msModal = document.getElementById("modal-ms-device");
@@ -100,7 +100,7 @@ export function setupAuth(): void {
             const codeDisplay = document.getElementById("ms-device-code-display");
             if (codeDisplay) codeDisplay.innerHTML = `<span class="u-s214">${t("msg_ms_generating_code", "⏳ Génération du code...")}</span>`;
             const statusText = document.getElementById("ms-device-status");
-            if (statusText) statusText.innerText = t("msg_conn_ms", "Connexion...");
+            if (statusText) statusText.textContent = t("msg_conn_ms", "Connexion...");
             msModal.style.display = "flex";
         }
         try {
@@ -148,7 +148,7 @@ export function setupAuth(): void {
         } finally {
             isLoginSessionActive = false;
             closeMicrosoftDeviceModal();
-            btn.innerText = originalText;
+            btn.textContent = originalText;
             btn.disabled = false;
         }
     };

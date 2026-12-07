@@ -4,13 +4,14 @@ import { setup as setupModrinth } from "./archives/modrinth";
 import { setup as setupCurseforge } from "./archives/curseforge";
 import { setup as setupExport } from "./archives/export";
 import { setup as setupPrism } from "./archives/prism";
+import { getFilePath } from "./tauri/client";
 
 export function setupArchives(): void {
     window.handleImport = async (input: HTMLInputElement) => {
         if (!input.files || input.files.length === 0) return;
         const file = input.files[0];
         if (!file) return;
-        const p = typeof file === "string" ? file : window.api.getFilePath(file);
+        const p = typeof file === "string" ? file : getFilePath(file);
         input.value = "";
         const lower = (p || "").toLowerCase();
         if (lower.endsWith(".zip")) await window.handleZipImport(p);
@@ -22,7 +23,7 @@ export function setupArchives(): void {
         if (!input.files || input.files.length === 0) return;
         const file = input.files[0];
         if (!file) return;
-        const p = typeof file === "string" ? file : window.api.getFilePath(file);
+        const p = typeof file === "string" ? file : getFilePath(file);
         input.value = "";
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];

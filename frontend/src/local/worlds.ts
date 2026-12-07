@@ -1,26 +1,27 @@
 import { store } from "../store.js";
 import { yieldUI } from "../utils.js";
+import { fsUtils, getBootInfo, ipcInvoke, nbtUtils, osUtils, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 export function setup(): void {
     function getMinecraftSavesDir(): string {
-        const platform = window.api.platform;
-        const os = window.api.os;
+        const platform = getBootInfo().platform;
+        const os = osUtils;
         if (platform === "win32") {
-            return path.join(window.api.appData, ".minecraft", "saves");
+            return path.join(getBootInfo().appData, ".minecraft", "saves");
         }
         if (platform === "darwin") {
             return path.join(
-                os.userInfo().homedir || window.api.appData.replace(/\/Library.*/, ""),
+                os.userInfo().homedir || getBootInfo().appData.replace(/\/Library.*/, ""),
                 "Library",
                 "Application Support",
                 "minecraft",
                 "saves",
             );
         }
-        return path.join(os.userInfo().homedir || path.join(window.api.appData, ".."), ".minecraft", "saves");
+        return path.join(os.userInfo().homedir || path.join(getBootInfo().appData, ".."), ".minecraft", "saves");
     }
 
     window.openImportMCWorldsModal = async () => {
@@ -144,7 +145,7 @@ export function setup(): void {
                         const levelDat = path.join(folderPath, "level.dat");
                         if (await window.existsSafe(levelDat)) {
                             const buffer = await fs.promises.readFile(levelDat);
-                            const { parsed } = await window.api.nbt.parse(buffer);
+                            const { parsed } = await nbtUtils.parse(buffer);
                             if (parsed?.value?.Data?.value?.LevelName) {
                                 worldName = parsed.value.Data.value.LevelName.value;
                             }
@@ -289,7 +290,7 @@ export function setup(): void {
         window.showLoading(t("msg_backup", "Création de la sauvegarde..."));
         await yieldUI();
         try {
-            const res = await window.api.invoke("compress-folder", { src, dest: zipPath });
+            const res = await ipcInvoke("compress-folder", { src, dest: zipPath });
             if (res && !res.success) throw new Error(res.error || "Erreur de compression inconnue");
             window.showToast(t("msg_world_backedup", "Sauvegarde créée dans le dossier 'backups' !"), "success");
         } catch (e: any) {
@@ -305,7 +306,7 @@ export function setup(): void {
         const backupDir = path.join(store.instancesRoot, window.safeDir(inst.name), "backups");
         const listDiv = document.getElementById("restore-list");
         const titleEl = document.getElementById("restore-world-name");
-        if (titleEl) titleEl.innerText = folderName;
+        if (titleEl) titleEl.textContent = folderName;
         if (!listDiv) return;
         listDiv.innerHTML = "";
         const modal = document.getElementById("modal-restore");
@@ -386,7 +387,7 @@ export function setup(): void {
             const tmpExtractDir = path.join(savesDir, "_restore_tmp_" + stamp);
             const oldBackupDir = path.join(savesDir, "_restore_old_" + stamp);
             try {
-                const exRes = await window.api.invoke("extract-zip", { zipPath, destDir: tmpExtractDir });
+                const exRes = await ipcInvoke("extract-zip", { zipPath, destDir: tmpExtractDir });
                 if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur d'extraction ZIP");
                 let extractedWorld = path.join(tmpExtractDir, folderName);
                 let isDirect = false;

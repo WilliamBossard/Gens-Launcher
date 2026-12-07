@@ -1,8 +1,9 @@
 import { store } from "../store.js";
 import { sysLog, yieldUI } from "../utils.js";
+import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 export type PrismLoader = "vanilla" | "fabric" | "forge" | "neoforge" | "quilt";
 
@@ -79,7 +80,7 @@ export function setup(): void {
         await yieldUI();
         const tempExtractDir = path.join(store.dataDir, "temp_prism_import_" + Date.now());
         try {
-            const exRes = await window.api.invoke("extract-zip", { zipPath, destDir: tempExtractDir });
+            const exRes = await ipcInvoke("extract-zip", { zipPath, destDir: tempExtractDir });
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction archive Prism.");
 
             let extractRoot = tempExtractDir;
@@ -114,7 +115,7 @@ export function setup(): void {
             }
 
             const BLOCKED_ITEMS = ["mmc-pack.json", "instance.cfg", ".packignore", "instance.json", "instance.lock", "gens", "saves", "resourcepacks"];
-            await window.api.invoke("copy-filtered-overrides", {
+            await ipcInvoke("copy-filtered-overrides", {
                 srcDir: contentSrc,
                 destDir: instDir,
                 blockedNames: BLOCKED_ITEMS,

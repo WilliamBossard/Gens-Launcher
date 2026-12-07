@@ -1,4 +1,3 @@
-import "./src/tauri/bridge";
 import { ACHIEVEMENTS, checkAchievement } from "./src/achievements";
 import { setupArchives } from "./src/archives";
 import { setupAuth } from "./src/auth";
@@ -20,19 +19,21 @@ import { setupTheme } from "./src/ui/theme";
 import { setupUICore } from "./src/uiCore";
 import "./src/utils";
 import { setupWorldsAndGallery } from "./src/worlds";
+import { getBootInfo, initPathToFileUrl, ipcInvoke, ipcOn, ipcSend, osUtils, pathUtils } from "./src/tauri/client";
+
+initPathToFileUrl();
 
 window.checkAchievement = checkAchievement;
 window.ACHIEVEMENTS = ACHIEVEMENTS;
-const ipcRenderer = window.api;
-const os = window.api.os;
+const os = osUtils;
 const $ = <T extends HTMLElement = any>(id: string): T | null => document.getElementById(id) as T | null;
 
-if (window.api.isAutoLaunch) {
+if (getBootInfo().isAutoLaunch) {
     window._isAutoLaunch = true;
     document.body.classList.add("is-auto-launch");
 }
 
-window._isAppImage = window.api.isAppImage || false;
+window._isAppImage = getBootInfo().isAppImage || false;
 
 const _setupFunctions: Array<[string, () => void]> = [
     ["initRPC", initRPC],
@@ -65,16 +66,16 @@ for (const [name, fn] of _setupFunctions) {
     }
 }
 
-ipcRenderer.on("update-msg", (data: any) => {
+ipcOn("update-msg", (data: any) => {
     const text = data.key && store.currentLangObj[data.key] ? store.currentLangObj[data.key] : data.text;
     window.showToast(text, data.type);
     const statusDiv = $("update-status");
     if (statusDiv) statusDiv.innerText = text;
 });
 
-ipcRenderer.on("update-available-prompt", async (info: any) => {
+ipcOn("update-available-prompt", async (info: any) => {
     store.pendingLauncherUpdate = info;
-    if (window.api.isAutoLaunch) return;
+    if (getBootInfo().isAutoLaunch) return;
     const badge = $("settings-update-badge");
     if (badge) badge.style.display = "block";
     const tabBadge = $("updates-tab-badge");
@@ -82,14 +83,14 @@ ipcRenderer.on("update-available-prompt", async (info: any) => {
     if (window.renderUpdateTab) window.renderUpdateTab();
     if (store.globalSettings.autoDownloadUpdates) {
         window.showToast(t("msg_update_found_bg", "Mise à jour trouvée ! Téléchargement en arrière-plan..."), "info");
-        ipcRenderer.send("download-update");
+        ipcSend("download-update");
     } else {
         const title = t("lbl_new_version", "Nouvelle version disponible :");
         window.showToast(`${title} v${info.version}`, "success");
     }
 });
 
-ipcRenderer.on("update-progress", (pct: number) => {
+ipcOn("update-progress", (pct: number) => {
     const statusDiv = $("update-status");
     if (statusDiv) statusDiv.innerText = `${t("msg_update_downloading", "Téléchargement en cours... (Patientez)")} ${pct}%`;
     const overlay = $("loading-overlay");
@@ -105,13 +106,13 @@ ipcRenderer.on("update-progress", (pct: number) => {
     }
 });
 
-ipcRenderer.on("update-downloaded", async () => {
+ipcOn("update-downloaded", async () => {
     const overlay = $("loading-overlay");
     if (overlay) overlay.style.display = "none";
     const msg = t("msg_update_restart", "Mise à jour prête ! Voulez-vous redémarrer maintenant ?");
     if (await window.showCustomConfirm(msg)) {
-        ipcRenderer.send("confirm-update");
-        ipcRenderer.send("restart_app");
+        ipcSend("confirm-update");
+        ipcSend("restart_app");
     } else {
         const statusDiv = $("update-status");
         if (statusDiv) statusDiv.innerText = t("msg_update_later", "Mise à jour prête. Redémarrez plus tard.");
@@ -121,8 +122,8 @@ ipcRenderer.on("update-downloaded", async () => {
             btn.disabled = false;
             btn.innerText = t("btn_restart_update", "Redémarrer pour mettre à jour");
             btn.onclick = () => {
-                ipcRenderer.send("confirm-update");
-                ipcRenderer.send("restart_app");
+                ipcSend("confirm-update");
+                ipcSend("restart_app");
             };
         }
     }
@@ -213,11 +214,11 @@ async function init(): Promise<void> {
             if (el) el.max = String(store.maxSafeRam);
         });
         const appVer = $("app-version");
-        if (appVer) appVer.innerText = "v" + window.api.version;
+        if (appVer) appVer.innerText = "v" + getBootInfo().version;
         await window.loadStorage();
         window._isStorageLoaded = true;
-        window.api.send("set-auto-download", store.globalSettings.autoDownloadUpdates);
-        window.api.send("set-offline-mode", store.globalSettings.offlineMode);
+        ipcSend("set-auto-download", store.globalSettings.autoDownloadUpdates);
+        ipcSend("set-offline-mode", store.globalSettings.offlineMode);
         if (window.updateOfflineUIState) window.updateOfflineUIState();
         if (window._pendingAutoLaunch && window.processAutoLaunch) {
             window.processAutoLaunch(window._pendingAutoLaunch);
@@ -233,8 +234,8 @@ async function init(): Promise<void> {
         window.renderUI();
         if (window.renderAccountManager) window.renderAccountManager();
         if (window.updateAccountDropdown) window.updateAccountDropdown();
-        if (!window.api.isAutoLaunch) {
-            window.api.send("show-window");
+        if (!getBootInfo().isAutoLaunch) {
+            ipcSend("show-window");
         }
         window.dispatchEvent(new Event("resize"));
         if (window.restoreRunningInstances) window.restoreRunningInstances();
@@ -248,7 +249,7 @@ async function init(): Promise<void> {
             if (store.globalSettings.serverIp?.trim()) window.checkServerStatus();
         }, 120000);
         try {
-            const cached = await window.api.invoke("get-mojang-versions", { refresh: false });
+            const cached = await ipcInvoke("get-mojang-versions", { refresh: false });
             if (Array.isArray(cached) && cached.length > 0) {
                 store.rawVersions = cached;
                 if (window.updateVersionList) window.updateVersionList(false);
@@ -257,7 +258,7 @@ async function init(): Promise<void> {
 
         (async () => {
             try {
-                const fresh = await window.api.invoke("get-mojang-versions", { refresh: true });
+                const fresh = await ipcInvoke("get-mojang-versions", { refresh: true });
                 if (Array.isArray(fresh) && fresh.length > 0) {
                     store.rawVersions = fresh;
                     if (window.updateVersionList) window.updateVersionList(false);
@@ -266,7 +267,7 @@ async function init(): Promise<void> {
         })();
     } catch (e) {
         console.error("Critical error in init():", e);
-        window.api.send("show-window");
+        ipcSend("show-window");
     }
 }
 
@@ -279,7 +280,7 @@ window.ctxSyncCloud = async () => {
         window._isManualHorizon = true;
         try {
             const slug = window.safeDir(inst.name);
-            await window.api.invoke("call-horizon", ["--sync", slug]);
+            await ipcInvoke("call-horizon", ["--sync", slug]);
             if (window.mergeInstanceConfigFromDisk) await window.mergeInstanceConfigFromDisk(slug);
             inst._iconCacheBuster = Date.now();
             if (window.renderUI) window.renderUI();
@@ -299,7 +300,7 @@ window.ctxUploadCloud = async () => {
         window._isManualHorizon = true;
         try {
             if (window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(inst);
-            await window.api.invoke("call-horizon", ["--upload", window.safeDir(inst.name)]);
+            await ipcInvoke("call-horizon", ["--upload", window.safeDir(inst.name)]);
             if (window.horizonScheduleCloudRefresh) await window.horizonScheduleCloudRefresh({ refreshQuota: true });
         } finally {
             window._isManualHorizon = false;
@@ -322,7 +323,7 @@ const getRealName = async (safeName: string): Promise<string> => {
     }
     if (_realNameCache.has(safeName)) return _realNameCache.get(safeName) || safeName;
     try {
-        const res = await window.api.invoke("read-horizon-json", { category: "metadata", file: `meta_${safeName}.json` });
+        const res = await ipcInvoke("read-horizon-json", { category: "metadata", file: `meta_${safeName}.json` });
         if (res?.exists && typeof res.data?.realName === "string" && res.data.realName) {
             _realNameCache.set(safeName, res.data.realName);
             return res.data.realName;
@@ -411,14 +412,14 @@ async function renderHorizonQuotaPanel(el: HTMLElement, data: any, persistCache 
     el.querySelector("#btn-refresh-quota")?.addEventListener("click", () => window.refreshHorizonQuota());
     if (persistCache) {
         try {
-            await window.api.invoke("write-horizon-json", { category: "cache", file: "horizon_quota_cache.json", data });
+            await ipcInvoke("write-horizon-json", { category: "cache", file: "horizon_quota_cache.json", data });
         } catch (_) {}
     }
 }
 
 let _lastHorizonAuthExpiredToastTs = 0;
 
-window.api.on("horizon-status", async (data: any) => {
+ipcOn("horizon-status", async (data: any) => {
     if (data.type === "CHECK_RESULT") {
         if (data.status === "UPDATE_AVAILABLE") {
             window.showToast(t("horizon_cloud_check", "Des sauvegardes plus récentes sont disponibles sur le Cloud !"), "info");
@@ -457,13 +458,13 @@ window.api.on("horizon-status", async (data: any) => {
             }
             let iconSrc = store.defaultIcons.vanilla;
             if (isLocal) {
-                const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(localInst.name));
+                const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(localInst.name));
                 const customIcon = localInst.icon || "";
 
                 if (customIcon && !customIcon.startsWith("file://")) {
                     iconSrc = customIcon;
                 } else {
-                    const foundIcon = await window.api.invoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+                    const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
                     if (foundIcon?.path) {
                         const baseUrl = window.pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
                         iconSrc = localInst._iconCacheBuster ? `${baseUrl}?t=${localInst._iconCacheBuster}` : baseUrl;
@@ -518,7 +519,7 @@ window.api.on("horizon-status", async (data: any) => {
             });
         });
         try {
-            await window.api.invoke("write-horizon-json", { category: "cache", file: "horizon_cloud_cache.json", data });
+            await ipcInvoke("write-horizon-json", { category: "cache", file: "horizon_cloud_cache.json", data });
         } catch (_) {}
         return;
     }
@@ -662,7 +663,7 @@ window.api.on("horizon-status", async (data: any) => {
                 const wantsRollback = await window.showCustomConfirm(msg, true);
                 if (wantsRollback) {
                     window.showLoading(t("msg_restore_loading", "Restauration de la sauvegarde..."), 0);
-                    if (data.instance) await window.api.invoke("call-horizon", ["--rollback", window.safeDir(data.instance)]);
+                    if (data.instance) await ipcInvoke("call-horizon", ["--rollback", window.safeDir(data.instance)]);
                     window.hideLoading();
                     if (window.renderUI) window.renderUI();
                 }
@@ -680,7 +681,7 @@ window.api.on("horizon-status", async (data: any) => {
             finalMsg = t("horizon_already_running", "Une opération Horizon est déjà en cours. Réessayez dans quelques instants.");
         } else if (errCode === "HORIZON_KEYRING_UNAVAILABLE") {
             finalMsg =
-                window.api.platform === "linux"
+                getBootInfo().platform === "linux"
                     ? t(
                           "horizon_keyring_unavailable_linux",
                           "Trousseau système (Secret Service) indisponible. Installez ou déverrouillez gnome-keyring / kwallet pour utiliser Horizon.",
@@ -747,7 +748,7 @@ window.api.on("horizon-status", async (data: any) => {
                     window.showToast(t("horizon_uploading", "Envoi de") + " " + data.instance + "...", "info");
                     window._isManualHorizon = true;
                     try {
-                        await window.api.invoke("call-horizon", ["--upload", slug, "--force"]);
+                        await ipcInvoke("call-horizon", ["--upload", slug, "--force"]);
                         if (window.horizonScheduleCloudRefresh) await window.horizonScheduleCloudRefresh({ refreshQuota: true });
                     } finally {
                         window._isManualHorizon = false;
@@ -891,7 +892,7 @@ window.ctxRestoreCloud = async () => {
         window._isManualHorizon = true;
         let syncResult: any;
         try {
-            syncResult = await window.api.invoke("call-horizon", ["--sync", targetSlug, "--force"]);
+            syncResult = await ipcInvoke("call-horizon", ["--sync", targetSlug, "--force"]);
         } finally {
             window._isManualHorizon = false;
         }
@@ -907,11 +908,11 @@ window.ctxRestoreCloud = async () => {
         const idx = store.allInstances.findIndex((i) => i.name === targetName || window.sameFolderSlug(window.safeDir(i.name), targetSlug));
         if (idx === -1) return;
         await window.horizonScheduleCloudRefresh({ refreshQuota: true });
-        const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(targetName));
-        const jsonPath = window.api.path.join(instFolder, "instance.json");
+        const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(targetName));
+        const jsonPath = pathUtils.join(instFolder, "instance.json");
         let inspected: any = null;
         try {
-            inspected = await window.api.invoke("inspect-instance-folder", { instanceDir: instFolder });
+            inspected = await ipcInvoke("inspect-instance-folder", { instanceDir: instFolder });
         } catch (_) {}
         const realInst = inspected?.foundJson ? inspected.instanceJson : null;
         if (realInst) {
@@ -999,7 +1000,7 @@ window.ctxDeleteCloudOnly = async () => {
             store.cloudTargetSlug ||
             window._cloudRichData?.find((r: any) => r.name === store.cloudTarget || r.realName === store.cloudTarget)?.name ||
             window.safeDir(store.cloudTarget || "");
-        await window.api.invoke("call-horizon", ["--sync", "--delete", slug]);
+        await ipcInvoke("call-horizon", ["--sync", "--delete", slug]);
         await window.horizonScheduleCloudRefresh({ refreshQuota: true });
     }
 };
@@ -1021,7 +1022,7 @@ window.ctxSyncCloudFromMenu = async () => {
     window.showToast(t("horizon_downloading", "Téléchargement de") + " " + targetName + "...", "info");
     window._isManualHorizon = true;
     try {
-        await window.api.invoke("call-horizon", ["--sync", slug]);
+        await ipcInvoke("call-horizon", ["--sync", slug]);
         if (window.mergeInstanceConfigFromDisk) await window.mergeInstanceConfigFromDisk(slug);
         const inst = store.allInstances.find((i) => window.safeDir(i.name) === slug);
         if (inst) {
@@ -1049,7 +1050,7 @@ window.ctxUploadCloudFromMenu = async () => {
     try {
         const inst = store.allInstances.find((i) => window.safeDir(i.name) === slug);
         if (inst && window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(inst);
-        await window.api.invoke("call-horizon", ["--upload", slug]);
+        await ipcInvoke("call-horizon", ["--upload", slug]);
         await window.horizonScheduleCloudRefresh({ refreshQuota: true });
     } finally {
         window._isManualHorizon = false;
@@ -1079,7 +1080,7 @@ window.horizonOpFailed = (result: any) => {
 window.horizonScheduleCloudRefresh = async (opts: any = {}) => {
     const { refreshQuota = false } = opts;
     try {
-        const listRes = await window.api.invoke("call-horizon", ["--sync", "--list"]);
+        const listRes = await ipcInvoke("call-horizon", ["--sync", "--list"]);
         const lastJson = listRes?.lastJson as any;
         const lastErrCode = lastJson && "errorCode" in lastJson ? lastJson.errorCode : undefined;
         const lastMsg = lastJson && "message" in lastJson && lastJson.message ? String(lastJson.message) : "";
@@ -1096,7 +1097,7 @@ window.refreshHorizonQuota = async () => {
     if (!el) return;
     if (!window._lastQuotaHtml) {
         try {
-            const res = await window.api.invoke("read-horizon-json", { category: "cache", file: "horizon_quota_cache.json" });
+            const res = await ipcInvoke("read-horizon-json", { category: "cache", file: "horizon_quota_cache.json" });
             if (res?.exists && res.data && res.data.type === "QUOTA") {
                 await renderHorizonQuotaPanel(el, res.data, false);
             }
@@ -1120,11 +1121,11 @@ window.refreshHorizonQuota = async () => {
             window.refreshHorizonQuota();
         });
     }
-    await window.api.invoke("call-horizon", ["--quota"]);
+    await ipcInvoke("call-horizon", ["--quota"]);
 };
 
 window.refreshHorizonQuotaSilent = async () => {
-    await window.api.invoke("call-horizon", ["--quota"]);
+    await ipcInvoke("call-horizon", ["--quota"]);
 };
 
 init().catch((e) => console.error("[INIT FATAL]", e));

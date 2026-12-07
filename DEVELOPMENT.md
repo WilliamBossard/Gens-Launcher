@@ -42,17 +42,16 @@ Compiled natively with Rust (edition 2024) and Tokio async runtime. It owns all 
 - **`encoding.rs`**: Zero-dependency base64 and hex codecs.
 - **`tests_suite.rs`**: Integrated unit & security test suite covering sandbox confinement, cryptography, archive extraction, NBT parsing, and Horizon argument validation.
 
-### 2.2 The Tauri Client & Security Bridge (`frontend/src/tauri/client.ts`, `frontend/src/tauri/bridge.ts`)
+### 2.2 The Tauri Client (`frontend/src/tauri/client.ts`)
 
-- `frontend/src/tauri/client.ts` provides typed Tauri v2 wrappers (`tauriInvoke`, `tauriListen`, `ipcSend`, `getBootInfo`, `pathUtils`, `fs*`, `writeSecureJson`, `readSecureJson`, `openExternalUrl`).
-- `frontend/src/tauri/bridge.ts` exposes the legacy 1:1 `window.api` contract over Tauri v2 (`__TAURI__.core.invoke` / `__TAURI__.event.listen`) for modules still migrating off `window.api`.
-- Enforces static channel whitelists (`VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, `VALID_RECEIVE_CHANNELS`).
+- `frontend/src/tauri/client.ts` provides all typed Tauri v2 wrappers (`ipcInvoke`, `ipcSend`, `ipcOn`, `getBootInfo`, `pathUtils`, `fsUtils`, `osUtils`, `shellUtils`, `clipboardUtils`, `dialogUtils`, `nbtUtils`, `toolsUtils`, `writeSecureJson`, `readSecureJson`, `copyImageToSandbox`, `copyFileToSandbox`).
+- Enforces static channel whitelists (`VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, `VALID_RECEIVE_CHANNELS`) without any legacy `window.api` shim.
 - Maps local image paths via Tauri's `asset://` protocol (`convertFileSrc`) scoped to `$APPDATA/GensLauncher/**`.
-- Restricts `window.api.security.writeJSON` to `accounts.json` and `cf_api_key.enc`.
+- Restricts `writeSecureJson` to `accounts.json` and `cf_api_key.enc`.
 
 ### 2.3 Frontend (`frontend/`)
 
-- **`frontend/renderer.ts` & `frontend/src/ui/*`, `launch/*`, `archives/*`, `local/*`**: Lightweight modular ES/TypeScript interface with zero direct OS/Node access. System interactions pass asynchronously through `frontend/src/tauri/client.ts` or the `window.api` bridge.
+- **`frontend/renderer.ts` & `frontend/src/ui/*`, `launch/*`, `archives/*`, `local/*`**: Lightweight modular ES/TypeScript interface with zero direct OS/Node access. All system interactions pass asynchronously through `frontend/src/tauri/client.ts`.
 
 ---
 
@@ -64,7 +63,7 @@ The application follows the **Defense in Depth** principle:
 2. **Anti-Traversal & Anti-Symlink Sandbox (`sandbox.rs`)**: All paths are validated lexically and via canonical `realpath` resolution to block symlink/junction escapes, UNC shares, and Zip/Tar Slip attacks. Writing is strictly confined to `$APPDATA/GensLauncher`.
 3. **Strict CSP (`tauri.conf.json`)**: Enforces `script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-src 'none'`, and explicit HTTPS allowlists for `img-src` and `connect-src`.
 4. **Encryption (`crypto.rs`)**: Local Microsoft tokens and CurseForge API keys are encrypted via Windows DPAPI or **PBKDF2 (600,000 iterations) + AES-256-GCM**, with automatic migration from Electron `safeStorage:` on Windows.
-5. **Static IPC Whitelist**: All channels (`send`, `invoke`, `receive`) are statically whitelisted in `frontend/src/tauri/bridge.ts` and typed in `frontend/src/types/ipc.ts`.
+5. **Static IPC Whitelist**: All channels (`send`, `invoke`, `receive`) are statically whitelisted in `frontend/src/tauri/client.ts` and typed in `frontend/src/types/ipc.ts`.
 6. **HTTPS & Domain Allowlists (`game_validation.rs`)**: Remote downloads enforce `https:` and domain allowlists; multi-tenant hosts (GitHub/GitLab) require hash verification.
 7. **Binary Magic Bytes Verification (`network/upload.rs`)**: Uploaded images and archives are verified by both extension and binary header signature before entering the sandbox.
 8. **Smart Offline Mode**: `frontend/src/uiCore.ts` dynamically locks network-dependent actions and suppresses background pings when offline.

@@ -1,22 +1,23 @@
 import { store } from "../store.js";
 import { yieldUI } from "../utils.js";
+import { fsUtils, getBootInfo, ipcInvoke, ipcOn, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 async function ensureZipInSandbox(zipPath: string): Promise<{ path: string; isTemp: boolean }> {
     const resolved = path.resolve(zipPath);
     const sandboxRoot = path.resolve(store.dataDir);
     const sep = (path as unknown as { sep?: string }).sep || (resolved.includes("/") ? "/" : "\\");
-    const isWin = window.api?.platform === "win32";
+    const isWin = getBootInfo().platform === "win32";
     const r = isWin ? resolved.toLowerCase() : resolved;
     const s = isWin ? sandboxRoot.toLowerCase() : sandboxRoot;
     const isInSandbox = r.startsWith(s + (s.endsWith(sep) ? "" : sep)) || r === s;
     if (isInSandbox) return { path: zipPath, isTemp: false };
     const destName = "temp_mrpack_import_" + Date.now() + ".mrpack";
-    const res = await window.api.invoke("copy-file-to-sandbox", { srcPath: zipPath, destName });
-    if (!res || !res.success) {
-        throw new Error((res && res.error) || "Impossible de copier le fichier dans le sandbox.");
+    const res = await ipcInvoke("copy-file-to-sandbox", { srcPath: zipPath, destName });
+    if (!res?.success) {
+        throw new Error((res?.error) || "Impossible de copier le fichier dans le sandbox.");
     }
     return { path: res.destPath, isTemp: true };
 }
@@ -30,7 +31,7 @@ async function downloadMrpackFilesViaRust(
     const total = filtered.length;
     const progressId = `mrpack_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     window.showLoading(`${t("msg_dl_mods_pack", "Téléchargement des mods")} (0/${total})...`, 0);
-    const unsub = window.api.on("download-progress", (ev: any) => {
+    const unsub = ipcOn("download-progress", (ev: any) => {
         if (!ev || ev.progressId !== progressId) return;
         const done = Number(ev.done || 0);
         const tot = Number(ev.total || total);
@@ -38,7 +39,7 @@ async function downloadMrpackFilesViaRust(
         window.updateLoadingPercent(pct, `${t("msg_dl_mods_pack", "Téléchargement des mods")} (${done}/${tot})...`);
     });
     try {
-        const res = await window.api.invoke("download-mrpack-files", {
+        const res = await ipcInvoke("download-mrpack-files", {
             instDir,
             files: filtered,
             blockedRoots,
@@ -55,7 +56,7 @@ async function downloadMrpackFilesViaRust(
 }
 
 export function setup(): void {
-    window.doMrPackUpdate = async function (packPath: string, inst: any) {
+    window.doMrPackUpdate = async (packPath: string, inst: any) => {
         window.showLoading(t("msg_extract", "Extraction..."), 0);
         await yieldUI();
         const tempExtractDir = path.join(store.dataDir, "temp_mrpack_" + Date.now());
@@ -64,7 +65,7 @@ export function setup(): void {
             const sandboxZip = await ensureZipInSandbox(packPath);
             let exRes: any;
             try {
-                exRes = await window.api.invoke("extract-zip", { zipPath: sandboxZip.path, destDir: tempExtractDir });
+                exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip.path, destDir: tempExtractDir });
             } finally {
                 if (sandboxZip.isTemp) {
                     try {
@@ -106,7 +107,7 @@ export function setup(): void {
             await fs.promises.mkdir(modsDir, { recursive: true });
             const BLOCKED_OVERRIDE_ROOTS = ["saves", "resourcepacks", "gens", "instance.json", "instance.lock"];
             const processOverrides = async (folderName: string) => {
-                await window.api.invoke("copy-filtered-overrides", {
+                await ipcInvoke("copy-filtered-overrides", {
                     srcDir: path.join(tempExtractDir, folderName),
                     destDir: instDir,
                     blockedNames: BLOCKED_OVERRIDE_ROOTS,
@@ -155,12 +156,12 @@ export function setup(): void {
         }
     };
 
-    window.handleMrPackImport = async function (
+    window.handleMrPackImport = async (
         packPath: string,
         projectId: string | null = null,
         updateTargetInstIdx: number | null = null,
         versionNumber: string | null = null,
-    ) {
+    ) => {
         window.showLoading(t("msg_extract", "Extraction..."), 0);
         await yieldUI();
         const tempExtractDir = path.join(store.dataDir, "temp_mrpack_" + Date.now());
@@ -168,7 +169,7 @@ export function setup(): void {
             const sandboxZip = await ensureZipInSandbox(packPath);
             let exRes: any;
             try {
-                exRes = await window.api.invoke("extract-zip", { zipPath: sandboxZip.path, destDir: tempExtractDir });
+                exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip.path, destDir: tempExtractDir });
             } finally {
                 if (sandboxZip.isTemp) {
                     try {
@@ -252,7 +253,7 @@ export function setup(): void {
             if (!(await window.existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
             const BLOCKED_OVERRIDE_ROOTS = ["saves", "resourcepacks", "gens", "instance.json", "instance.lock"];
             const processOverrides = async (folderName: string) => {
-                await window.api.invoke("copy-filtered-overrides", {
+                await ipcInvoke("copy-filtered-overrides", {
                     srcDir: path.join(tempExtractDir, folderName),
                     destDir: instDir,
                     blockedNames: BLOCKED_OVERRIDE_ROOTS,

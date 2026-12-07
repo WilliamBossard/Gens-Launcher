@@ -10,12 +10,12 @@ export function createCurseForgeBuilderCard(
     mod: any,
     builderSelectedMods: Array<{ id: string }>
 ): HTMLElement | null {
-    if (!mod || !mod.id) return null;
+    if (!mod?.id) return null;
     const safeId = window.escapeHTML(mod.id.toString());
     const safeTitle = window.escapeHTML(mod.name);
     const safeDesc = window.escapeHTML(mod.summary || "");
     const safeAuthor = window.escapeHTML(
-        mod.authors && mod.authors[0] ? mod.authors[0].name : ""
+        mod.authors?.[0] ? mod.authors[0].name : ""
     );
     const downloads =
         mod.downloadCount >= 1_000_000
@@ -28,7 +28,7 @@ export function createCurseForgeBuilderCard(
         ? `<button class="btn-secondary u-s273" disabled>${t("btn_added", "Ajouté")}</button>`
         : `<button class="btn-primary builder-add-btn u-s274">${t("btn_add_to_pack", "Ajouter")}</button>`;
     const rawThumb =
-        mod.logo && mod.logo.thumbnailUrl ? String(mod.logo.thumbnailUrl) : "";
+        mod.logo?.thumbnailUrl ? String(mod.logo.thumbnailUrl) : "";
     const iconUrl = /^https:\/\//i.test(rawThumb) ? window.escapeHTML(rawThumb) : "";
     const iconHtml = iconUrl
         ? `<img src="${iconUrl}" alt="" loading="lazy" class="u-s276">`

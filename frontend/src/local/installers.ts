@@ -1,9 +1,10 @@
 import { store } from "../store.js";
 import { verifyNewModCompatibility } from "../ui/ModsUI";
 import { sysLog, yieldUI } from "../utils.js";
+import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 interface PendingModUpdate {
     oldFile: string;
@@ -52,13 +53,13 @@ export function setup(): void {
                   : ["release"];
 
         try {
-            const res = await window.api.invoke("check-mod-updates", {
+            const res = await ipcInvoke("check-mod-updates", {
                 modsDir: modsPath,
                 loaders,
                 gameVersion: inst.version,
                 versionTypes,
             });
-            if (!res || !res.success) {
+            if (!res?.success) {
                 window.hideLoading();
                 if (res?.errorCode === "ERR_NO_HASHES") {
                     window.showToast(t("msg_err_hash", "Impossible de calculer les empreintes des mods."), "error");
@@ -174,13 +175,13 @@ export function setup(): void {
                         throw new Error("Tentative d'écriture de mod hors du dossier mods bloquée.");
                     }
                     const oldPath = path.join(modsPath, path.basename(String(update.oldFile || "")));
-                    const dlRes = await window.api.invoke("download-file-stream", {
+                    const dlRes = await ipcInvoke("download-file-stream", {
                         url: dlUrl,
                         destPath: newPath,
                         expectedHash,
                         hashAlgo,
                     });
-                    if (!dlRes || !dlRes.success) {
+                    if (!dlRes?.success) {
                         sysLog(`SÉCURITÉ / DL échec MAJ mod ${update.newFileObj.filename} : ${dlRes?.error || "erreur inconnue"}`, true);
                         window.showToast(t("msg_err_hash", "Fichier corrompu ou modifié !") + ` : ${update.newFileObj.filename}`, "error");
                         continue;
@@ -207,7 +208,7 @@ export function setup(): void {
                                         const altName = path.basename(String(altFile?.filename || "")).replace(/[^a-zA-Z0-9._\-+() ]/g, "_");
                                         if (altFile?.url && /^https:\/\//i.test(altFile.url) && altAlgo && altHash && altName.endsWith(".jar")) {
                                             const altPath = path.resolve(modsPath, altName);
-                                            const altDl = await window.api.invoke("download-file-stream", {
+                                            const altDl = await ipcInvoke("download-file-stream", {
                                                 url: altFile.url,
                                                 destPath: altPath,
                                                 expectedHash: altHash,

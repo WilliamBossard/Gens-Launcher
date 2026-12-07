@@ -1,14 +1,15 @@
 import { store } from "../store.js";
+import { getBootInfo, ipcInvoke, pathUtils, toolsUtils, writeSecureJson } from "../tauri/client";
 
 export function setupAccountUI(): void {
-    const skinCacheFile = window.api.path.join(window.api.appData, "GensLauncher", "skin-cache.json");
+    const skinCacheFile = pathUtils.join(getBootInfo().appData, "GensLauncher", "skin-cache.json");
     let _skinCache: Record<string, string> | null = null;
     let _customSkinCache: Record<string, string> | null = null;
 
     async function ensureSkinCachesLoaded(): Promise<void> {
         if (_skinCache !== null && _customSkinCache !== null) return;
         try {
-            const loaded = await window.api.invoke("load-skin-caches");
+            const loaded = await ipcInvoke("load-skin-caches");
             _skinCache = loaded?.skinCache && typeof loaded.skinCache === "object" ? loaded.skinCache : {};
             _customSkinCache = loaded?.customSkinCache && typeof loaded.customSkinCache === "object" ? loaded.customSkinCache : {};
         } catch (_) {
@@ -33,7 +34,7 @@ export function setupAccountUI(): void {
         return cache[name] || null;
     }
 
-    const customSkinCacheFile = window.api.path.join(window.api.appData, "GensLauncher", "custom-skins.json");
+    const customSkinCacheFile = pathUtils.join(getBootInfo().appData, "GensLauncher", "custom-skins.json");
 
     async function getCustomSkinCache(): Promise<Record<string, string>> {
         await ensureSkinCachesLoaded();
@@ -46,7 +47,7 @@ export function setupAccountUI(): void {
         window.safeWriteJSONAsync(customSkinCacheFile, cache);
     }
 
-    window.getCustomSkin = async function (name: string) {
+    window.getCustomSkin = async (name: string) => {
         const cache = await getCustomSkinCache();
         return cache[name] || null;
     };
@@ -61,7 +62,7 @@ export function setupAccountUI(): void {
             }
         });
         if (changed) {
-            await window.api.security.writeJSON(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
+            await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
         }
 
         const customCache = await getCustomSkinCache();
@@ -81,7 +82,7 @@ export function setupAccountUI(): void {
 
     async function fetchSkinBase64(acc: any): Promise<string | null> {
         try {
-            const res = await window.api.invoke("fetch-mojang-raw-skin", {
+            const res = await ipcInvoke("fetch-mojang-raw-skin", {
                 name: acc.name,
                 uuid: acc.type === "microsoft" ? acc.uuid : null,
             });
@@ -127,7 +128,7 @@ export function setupAccountUI(): void {
         window.renderAccountManager();
     };
 
-    window.renderAccountManager = async function () {
+    window.renderAccountManager = async () => {
         const list = document.getElementById("account-list");
         if (!list) return;
         list.innerHTML = "";
@@ -218,7 +219,7 @@ export function setupAccountUI(): void {
     window.useSelectedRow = async () => {
         if (store.uiSelectedAccRow !== null) {
             store.selectedAccountIdx = store.uiSelectedAccRow;
-            await window.api.security.writeJSON(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
+            await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
             if (window.renderAccountManager) window.renderAccountManager();
             if (window.updateAccountDropdown) window.updateAccountDropdown();
         }
@@ -232,7 +233,7 @@ export function setupAccountUI(): void {
                 if (accToDel.type === "microsoft") {
                     const msaCacheKey = accToDel.mclcAuth?.meta?.msaCacheKey;
                     if (msaCacheKey) {
-                        await window.api.invoke("delete-msa-cache", msaCacheKey);
+                        await ipcInvoke("delete-msa-cache", msaCacheKey);
                     }
                 }
                 store.allAccounts.splice(store.uiSelectedAccRow, 1);
@@ -242,7 +243,7 @@ export function setupAccountUI(): void {
                     store.selectedAccountIdx--;
                 }
                 store.uiSelectedAccRow = null;
-                await window.api.security.writeJSON(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
+                await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
                 if (window.renderAccountManager) window.renderAccountManager();
                 if (window.updateAccountDropdown) window.updateAccountDropdown();
             }
@@ -271,7 +272,7 @@ export function setupAccountUI(): void {
         }
         const encoder = new TextEncoder();
         const dataToHash = encoder.encode("OfflinePlayer:" + name);
-        const md5Hex = await window.api.tools.hashBuffer(dataToHash, "md5");
+        const md5Hex = await toolsUtils.hashBuffer(dataToHash, "md5");
         const offlineUuid =
             md5Hex.substring(0, 12) +
             "3" +
@@ -284,7 +285,7 @@ export function setupAccountUI(): void {
             uuid: offlineUuid,
         });
         store.selectedAccountIdx = store.allAccounts.length - 1;
-        await window.api.security.writeJSON(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
+        await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
         nameInput.value = "";
         const offlineContainer = document.getElementById("offline-input-container");
         if (offlineContainer) offlineContainer.style.display = "none";
@@ -310,7 +311,7 @@ export function setupAccountUI(): void {
         store.allAccounts.forEach((acc, i) => {
             const opt = document.createElement("option");
             opt.value = String(i);
-            opt.innerText = acc.name;
+            opt.textContent = acc.name;
             if (i === store.selectedAccountIdx) opt.selected = true;
             dropdown.appendChild(opt);
         });
@@ -341,9 +342,9 @@ export function setupAccountUI(): void {
         const dropdown = document.getElementById("account-dropdown") as HTMLSelectElement | null;
         if (!dropdown) return;
         const newIdx = parseInt(dropdown.value, 10);
-        if (!isNaN(newIdx)) {
+        if (!Number.isNaN(newIdx)) {
             store.selectedAccountIdx = newIdx;
-            await window.api.security.writeJSON(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
+            await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
             window.updateAccountDropdown();
             if (window.renderUI) window.renderUI();
             if (window.renderAccountManager) window.renderAccountManager();
@@ -361,20 +362,20 @@ export function setupAccountUI(): void {
         const btnLink = document.getElementById("btn-link-ms-skin") as HTMLButtonElement | null;
         const divider = document.getElementById("skin-divider");
         const titleName = document.getElementById("skin-modal-name");
-        if (titleName) titleName.innerText = acc.name;
+        if (titleName) titleName.textContent = acc.name;
         const modalSkin = document.getElementById("modal-skin");
         if (modalSkin) modalSkin.style.display = "flex";
         if (acc.type === "offline") {
             if (btnUpload) {
                 btnUpload.style.display = "block";
-                btnUpload.innerText = t("btn_test_skin", "Charger un Skin Local");
+                btnUpload.textContent = t("btn_test_skin", "Charger un Skin Local");
             }
             if (btnLink) btnLink.style.display = "none";
             if (divider) divider.style.display = "none";
         } else {
             if (btnUpload) {
                 btnUpload.style.display = "block";
-                btnUpload.innerText = t("btn_test_skin", "Charger un Skin Local");
+                btnUpload.textContent = t("btn_test_skin", "Charger un Skin Local");
             }
             if (btnLink) btnLink.style.display = "block";
             if (divider) divider.style.display = "block";
@@ -390,7 +391,7 @@ export function setupAccountUI(): void {
             let token = null;
             if (accParam.type === "microsoft" && accParam.mclcAuth?.access_token) {
                 try {
-                    const refreshRes = await window.api.invoke("refresh-microsoft", accParam.mclcAuth.meta.msaCacheKey);
+                    const refreshRes = await ipcInvoke("refresh-microsoft", accParam.mclcAuth.meta.msaCacheKey);
                     if (refreshRes.success && refreshRes.access_token) {
                         accParam.mclcAuth.access_token = refreshRes.access_token;
                     }
@@ -400,7 +401,7 @@ export function setupAccountUI(): void {
                 }
             }
 
-            const res = await window.api.invoke("fetch-mojang-profile", { token, uuid });
+            const res = await ipcInvoke("fetch-mojang-profile", { token, uuid });
             if (res.success && res.data) {
                 return res.data;
             }
@@ -428,7 +429,7 @@ export function setupAccountUI(): void {
                 }
             } else if (!customSkin && window.isTrulyOnline) {
                 try {
-                    const rawRes = await window.api.invoke("fetch-mojang-raw-skin", { name: acc.name, uuid: null });
+                    const rawRes = await ipcInvoke("fetch-mojang-raw-skin", { name: acc.name, uuid: null });
                     if (seq !== skinModalSeq) return;
                     if (rawRes?.success && rawRes.data) {
                         currentSkinUrl = "data:image/png;base64," + rawRes.data;
@@ -468,7 +469,7 @@ export function setupAccountUI(): void {
                         fallback.style.textAlign = "center";
                         fallback.style.padding = "20px";
                         fallback.style.width = "200px";
-                        fallback.innerText = window.t("msg_webgl_unsupported", "Aperçu 3D indisponible\n(WebGL non supporté)");
+                        fallback.textContent = window.t("msg_webgl_unsupported", "Aperçu 3D indisponible\n(WebGL non supporté)");
                         if (canvas.parentElement) canvas.parentElement.appendChild(fallback);
                     }
                     return;
@@ -598,16 +599,16 @@ export function setupAccountUI(): void {
         const variant = variantSelect?.value || "classic";
         if (window.showToast) window.showToast(window.t("msg_skin_uploading", "Envoi vers Mojang en cours..."), "info");
         try {
-            const refreshRes = await window.api.invoke("refresh-microsoft", acc.mclcAuth.meta.msaCacheKey);
+            const refreshRes = await ipcInvoke("refresh-microsoft", acc.mclcAuth.meta.msaCacheKey);
             if (refreshRes.success && refreshRes.access_token) {
                 acc.mclcAuth.access_token = refreshRes.access_token;
-                await window.api.security.writeJSON(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
+                await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
             }
             if (file.size > 2 * 1024 * 1024) {
                 throw new Error(window.t("msg_err_skin_size", "Fichier skin trop volumineux (max 2 Mo)."));
             }
             const skinData = await file.arrayBuffer();
-            const res = await window.api.invoke("upload-mojang-skin", {
+            const res = await ipcInvoke("upload-mojang-skin", {
                 accessToken: acc.mclcAuth.access_token,
                 skinData,
                 variant,

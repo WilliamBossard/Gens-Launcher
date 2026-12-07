@@ -2,6 +2,7 @@ import { updateRPC } from "../discord";
 import { store } from "../store.js";
 import { showE2EKeyPromptModal } from "../ui/ModalManager";
 import { sysLog, yieldUI } from "../utils.js";
+import { fsUtils, getBootInfo, ipcInvoke, ipcOn, ipcSend, osUtils, pathUtils, writeSecureJson } from "../tauri/client";
 import {
     detectRequiredJavaVersion,
     getCloudSettings,
@@ -9,9 +10,8 @@ import {
     performAutoBackup,
 } from "./launchCore";
 
-const ipcRenderer = window.api;
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 const _javaCheckCache = new Map<string, { res: any; ts: number }>();
 const JAVA_CHECK_TTL_MS = 5 * 60 * 1000;
@@ -22,7 +22,7 @@ async function checkJavaCached(javaPath: string): Promise<any> {
     if (cached && now - cached.ts < JAVA_CHECK_TTL_MS && !cached.res?.err) {
         return cached.res;
     }
-    const res = await ipcRenderer.invoke("check-java", javaPath);
+    const res = await ipcInvoke("check-java", javaPath);
     if (res && !res.err) {
         _javaCheckCache.set(javaPath, { res, ts: now });
     }
@@ -45,7 +45,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
     if (store.activeInstances.has(inst.name) || (store.activeInstances.size > 0 && !store.globalSettings.multiInstance)) {
         try {
             const targetToStop = store.activeInstances.has(inst.name) ? inst.name : Array.from(store.activeInstances)[0];
-            await ipcRenderer.invoke("force-stop-game", targetToStop);
+            await ipcInvoke("force-stop-game", targetToStop);
             if (ui.showToast) ui.showToast(window.t("msg_force_stop_sent", "Tentative d'arrêt forcé envoyée."), "info");
         } catch (e) {
             console.error(e);
@@ -71,7 +71,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             if (inst.disableHorizon) {
                 sysLog(`[HORIZON] Sync ignorée pour "${inst.name}" (désactivée).`);
             } else if (cloudPrefs.autoSync) {
-                const horizonStatus = await window.api.invoke("check-horizon-status");
+                const horizonStatus = await ipcInvoke("check-horizon-status");
                 if (horizonStatus.installed && horizonStatus.linked) {
                     const preSyncSnapshot = {
                         version: inst.version,
@@ -84,20 +84,20 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         ui.setAutoStatusText(window.t("msg_cloud_sync", "Vérification du Cloud..."));
                     }
                     window._isManualHorizon = false;
-                    let syncRes = await window.api.invoke("call-horizon", ["--sync", window.safeDir(inst.name)]);
+                    let syncRes = await ipcInvoke("call-horizon", ["--sync", window.safeDir(inst.name)]);
                     const errCode = (syncRes?.lastJson as any)?.errorCode;
-                    if (window.horizonOpFailed && window.horizonOpFailed(syncRes) && (errCode === "E2E_KEY_REQUIRED" || errCode === "E2E_KEY_MISMATCH")) {
+                    if (window.horizonOpFailed?.(syncRes) && (errCode === "E2E_KEY_REQUIRED" || errCode === "E2E_KEY_MISMATCH")) {
                         const enteredPass = await showE2EKeyPromptModal(errCode, window.t);
                         if (enteredPass) {
-                            const setRes = await window.api.invoke("horizon:set-e2e-key", { passphrase: enteredPass });
-                            if (setRes && setRes.success) {
-                                syncRes = await window.api.invoke("call-horizon", ["--sync", window.safeDir(inst.name)]);
+                            const setRes = await ipcInvoke("horizon:set-e2e-key", { passphrase: enteredPass });
+                            if (setRes?.success) {
+                                syncRes = await ipcInvoke("call-horizon", ["--sync", window.safeDir(inst.name)]);
                             } else if (ui.showToast) {
                                 ui.showToast(setRes?.error || "Erreur E2E", "error");
                             }
                         }
                     }
-                    if (window.horizonOpFailed && window.horizonOpFailed(syncRes)) {
+                    if (window.horizonOpFailed?.(syncRes)) {
                         const lastJson = syncRes?.lastJson as any;
                         const errMsg = lastJson?.message || `Code ${syncRes?.exitCode ?? "?"}`;
                         sysLog(`[HORIZON] Avertissement sync avant lancement : ${errMsg}`, true);
@@ -126,9 +126,9 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         sysLog(`=== LANCEMENT DE L'INSTANCE : ${inst.name} ===`);
         window._gameLogFiles = window._gameLogFiles || {};
         const dateStr = new Date().toISOString().replace(/[:.]/g, "-");
-        window._gameLogFiles[inst.name] = window.api.path.join(store.logsDir, `game_${window.safeDir(inst.name)}_${dateStr}.log`);
+        window._gameLogFiles[inst.name] = pathUtils.join(store.logsDir, `game_${window.safeDir(inst.name)}_${dateStr}.log`);
         try {
-            await window.api.fs.promises.writeFile(
+            await fsUtils.writeFile(
                 window._gameLogFiles[inst.name],
                 `=== Gens Launcher Game Log - ${inst.name} - ${new Date().toLocaleString()} ===\n`,
             );
@@ -139,7 +139,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         if (ui.addSystemLog) ui.addSystemLog(`${window.t("msg_launching", "Lancement de ")}${window.escapeHTML(inst.name)}...`);
 
         try {
-            const injected = await ipcRenderer.invoke("inject-default-instance-files", {
+            const injected = await ipcInvoke("inject-default-instance-files", {
                 instanceDir: instancePath,
                 overwrite: false,
                 includeServers: false,
@@ -152,7 +152,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         if (ramMB > 0 && ramMB < 8) ramMB = ramMB * 1024;
         ramMB = Math.max(1024, ramMB);
 
-        const totalMemBytes = window.api?.os?.totalmem ? window.api.os.totalmem() : 0;
+        const totalMemBytes = osUtils.totalmem ? osUtils.totalmem() : 0;
         const totalMemMB = totalMemBytes > 0 ? Math.floor(totalMemBytes / (1024 * 1024)) : 0;
         if (totalMemMB > 0 && ramMB > totalMemMB - 512) {
             const safeMaxRam = Math.max(1024, totalMemMB - 1024);
@@ -165,7 +165,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             }
             ramMB = safeMaxRam;
         }
-        const defaultJavaExe = window.api.platform === "win32" ? "javaw" : "java";
+        const defaultJavaExe = getBootInfo().platform === "win32" ? "javaw" : "java";
         const instanceJavaPath = inst.javaPath?.trim() || "";
         let validInstanceJava = false;
         if (instanceJavaPath) {
@@ -244,7 +244,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             }
         }
 
-        if (window.api.platform === "darwin" && !customArgs.includes("-XstartOnFirstThread")) {
+        if (getBootInfo().platform === "darwin" && !customArgs.includes("-XstartOnFirstThread")) {
             customArgs.push("-XstartOnFirstThread");
         }
 
@@ -254,8 +254,8 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         sysLog(`Version MC: ${inst.version} → Java requis: ${requiredJava}`);
 
         if (!validInstanceJava) {
-            jPath = window.api.platform === "win32" ? "javaw" : "java";
-            const localJava = await ipcRenderer.invoke("find-managed-java", { major: requiredJava }).catch(() => null);
+            jPath = getBootInfo().platform === "win32" ? "javaw" : "java";
+            const localJava = await ipcInvoke("find-managed-java", { major: requiredJava }).catch(() => null);
 
             if (localJava) {
                 jPath = localJava;
@@ -290,7 +290,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 }
                 if (!globalJavaMatched) {
                     try {
-                        const scan = await window.api.invoke("scan-java-versions");
+                        const scan = await ipcInvoke("scan-java-versions");
                         const candidates = scan?.success && Array.isArray(scan.paths) ? scan.paths : [];
                         const BATCH_SIZE = 4;
                         for (let b = 0; b < candidates.length; b += BATCH_SIZE) {
@@ -392,7 +392,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
         if (inst.servers?.length > 0) {
             try {
-                await ipcRenderer.invoke("sync-servers-dat", {
+                await ipcInvoke("sync-servers-dat", {
                     instanceDir: instancePath,
                     servers: inst.servers,
                 });
@@ -417,13 +417,13 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             let sessionValid = tokenIsFresh;
             if (!sessionValid) {
                 try {
-                    const refreshRes = await ipcRenderer.invoke("refresh-microsoft", acc.mclcAuth.meta.msaCacheKey);
+                    const refreshRes = await ipcInvoke("refresh-microsoft", acc.mclcAuth.meta.msaCacheKey);
                     if (refreshRes.success && refreshRes.access_token) {
                         acc.mclcAuth.access_token = refreshRes.access_token;
                         if (!acc.mclcAuth.meta) acc.mclcAuth.meta = {};
                         if (typeof refreshRes.expiresAt === "number") acc.mclcAuth.meta.expiresAt = refreshRes.expiresAt;
                         try {
-                            await window.api.security.writeJSON(store.accountFile, {
+                            await writeSecureJson(store.accountFile, {
                                 list: store.allAccounts,
                                 lastUsed: store.selectedAccountIdx,
                             });
@@ -446,13 +446,13 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 if (ui.showMsModal) ui.showMsModal();
 
                 try {
-                    const result = await ipcRenderer.invoke("login-microsoft");
+                    const result = await ipcInvoke("login-microsoft");
                     if (result.success) {
                         acc.mclcAuth = result.auth;
                         acc.name = result.auth.name;
                         acc.uuid = result.auth.uuid;
                         try {
-                            await window.api.security.writeJSON(store.accountFile, {
+                            await writeSecureJson(store.accountFile, {
                                 list: store.allAccounts,
                                 lastUsed: store.selectedAccountIdx,
                             });
@@ -490,7 +490,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
         let effectiveFastSizeOnly = Boolean(store.globalSettings.fastSizeOnly);
         try {
-            const hSettings = await window.api.invoke("get-horizon-settings");
+            const hSettings = await ipcInvoke("get-horizon-settings");
             if (hSettings && hSettings.verifyIntegrityOnLaunch === true) {
                 effectiveFastSizeOnly = false;
             }
@@ -544,7 +544,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                             : window.t("msg_install_quilt", "Installation de Quilt..."),
                     );
                 }
-                opts.version.custom = await ipcRenderer.invoke("ensure-loader-profile", {
+                opts.version.custom = await ipcInvoke("ensure-loader-profile", {
                     instanceDir: instancePath,
                     loader: inst.loader,
                     mcVersion: inst.version,
@@ -592,7 +592,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
             let prep: any = null;
             try {
-                prep = await ipcRenderer.invoke("prepare-forge-installer", {
+                prep = await ipcInvoke("prepare-forge-installer", {
                     instanceDir: instancePath,
                     loader: inst.loader,
                     mcVersion: inst.version,
@@ -622,7 +622,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
                     sysLog(`Téléchargement de l'installeur depuis : ${downloadUrl}`);
                     const progressId = `loader-${inst.loader}-${Date.now()}`;
-                    const unsubscribeDl = window.api.on("download-progress", (p: any) => {
+                    const unsubscribeDl = ipcOn("download-progress", (p: any) => {
                         if (p?.progressId !== progressId) return;
                         if (p.totalBytes > 0) {
                             const pct = Math.min(100, p.percent || 0);
@@ -633,14 +633,14 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         }
                     });
                     try {
-                        const dlRes = await window.api.invoke("download-file-stream", {
+                        const dlRes = await ipcInvoke("download-file-stream", {
                             url: downloadUrl,
                             destPath: installerPath,
                             expectedHash: expectedSha1,
                             hashAlgo: "sha1",
                             progressId,
                         });
-                        if (!dlRes || !dlRes.success) {
+                        if (!dlRes?.success) {
                             throw new Error(dlRes?.error || `Impossible de télécharger ou vérifier l'installeur ${inst.loader}.`);
                         }
                     } finally {
@@ -673,7 +673,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         ui.setStatusText(window.t("msg_install_forge", "Installation de {0} (Patientez quelques minutes)...").replace("{0}", inst.loader));
                     }
                     try {
-                        const res = await ipcRenderer.invoke("run-forge-installer", {
+                        const res = await ipcInvoke("run-forge-installer", {
                             javaPath: javaToTest,
                             installerPath,
                             rootPath: instancePath,
@@ -689,8 +689,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                             opts.forge = installerPath;
                         } else {
                             sysLog("Installation Forge terminée.");
-                            const postPrep = await ipcRenderer
-                                .invoke("prepare-forge-installer", {
+                            const postPrep = await ipcInvoke("prepare-forge-installer", {
                                     instanceDir: instancePath,
                                     loader: inst.loader,
                                     mcVersion: inst.version,
@@ -721,7 +720,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         updateRPC(inst);
 
         if (isOffline) {
-            const hasLibs = await ipcRenderer.invoke("has-instance-libraries", { instanceDir: instancePath }).catch(() => false);
+            const hasLibs = await ipcInvoke("has-instance-libraries", { instanceDir: instancePath }).catch(() => false);
             if (!hasLibs) {
                 sysLog("Premier lancement en mode hors-ligne détecté (pas de librairies). Annulation.", true);
                 if (ui.showToast) {
@@ -745,7 +744,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             opts.quickPlay = extraOpts.quickPlay;
         }
         sysLog("Démarrage du processus MCLC...");
-        window.api.send("launch-game", opts);
+        ipcSend("launch-game", opts);
     } finally {
         _launchingInstances.delete(inst.name);
     }

@@ -3,9 +3,10 @@ import { detectModCompatibilityConflicts, findModCompatibilityIssues, normalizeM
 import { store } from "../store.js";
 import { sysLog } from "../utils.js";
 import { createCurseForgeBuilderCard, renderCatalogProgressive } from "./mods/ModCatalogRenderer";
+import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 const $ = (id: string): any => document.getElementById(id);
 const translate = (k: string, fallback = ""): string => (window.t ? window.t(k, fallback) : fallback || k);
 
@@ -50,7 +51,7 @@ async function streamVerifiedAsset({
         sysLog(`[SECURITY][WARN] ${msg}`, false);
         if (window.showToast) window.showToast(msg, "info");
     }
-    const dlRes = await window.api.invoke("download-file-stream", {
+    const dlRes = await ipcInvoke("download-file-stream", {
         url,
         destPath,
         expectedHash,
@@ -63,7 +64,7 @@ async function streamVerifiedAsset({
 
 async function readJarModMetadata(jarPath: string) {
     try {
-        const res = await window.api.invoke("read-zip-text", {
+        const res = await ipcInvoke("read-zip-text", {
             zipPath: jarPath,
             entryNames: ["fabric.mod.json", "quilt.mod.json"],
         });
@@ -75,7 +76,7 @@ async function readJarModMetadata(jarPath: string) {
             if (Array.isArray(ql.depends)) {
                 for (const d of ql.depends) {
                     if (typeof d === "string") depMap[d] = "*";
-                    else if (d && d.id) depMap[d.id] = d.versions || "*";
+                    else if (d?.id) depMap[d.id] = d.versions || "*";
                 }
             }
             return {
@@ -135,7 +136,7 @@ export async function verifyNewModCompatibility(
     context: { gameVersion?: string; loader?: string; projectId?: string } = {},
 ): Promise<{ ok: boolean; adjustToVersionId?: string | null }> {
     const candidate = await readJarModMetadata(newFilePath);
-    if (!candidate || !candidate.id || !candidate.version) return { ok: true };
+    if (!candidate?.id || !candidate.version) return { ok: true };
     const newBase = path.basename(newFilePath);
     const ignored = new Set([newBase, ...ignoreFiles]);
     let entries: string[] = [];
@@ -149,7 +150,7 @@ export async function verifyNewModCompatibility(
         await Promise.all(
             entries.map(async (f: string) => {
                 const meta = await readJarModMetadata(path.join(modsDir, f));
-                return meta && meta.id ? { file: f, ...meta } : null;
+                return meta?.id ? { file: f, ...meta } : null;
             }),
         )
     ).filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -187,7 +188,7 @@ export async function verifyNewModCompatibility(
                 label: f.filename,
             });
             const realMeta = await readJarModMetadata(tempPath);
-            if (realMeta && realMeta.id && detectModCompatibilityConflicts(realMeta, againstMetas).length === 0) {
+            if (realMeta?.id && detectModCompatibilityConflicts(realMeta, againstMetas).length === 0) {
                 return { verObj, tempPath, fileName: safeAltName };
             }
         } catch (_) {}
@@ -199,7 +200,7 @@ export async function verifyNewModCompatibility(
     let selfProbeCount = 0;
     for (const v of altList) {
         if (selfProbeCount >= 5) break;
-        if (!v || !v.version_number) continue;
+        if (!v?.version_number) continue;
         const normVer = normalizeModVersionString(String(v.version_number));
         if (!normVer || normVer === candNorm || String(v.version_number) === candidate.version) continue;
         const altCand = { id: candidate.id, version: normVer, depends: {}, breaks: {} };
@@ -238,7 +239,7 @@ export async function verifyNewModCompatibility(
             let otherProbeCount = 0;
             for (const v of existingVersions) {
                 if (otherProbeCount >= 5) break;
-                if (!v || !v.version_number || !Array.isArray(v.files) || v.files.length === 0) continue;
+                if (!v?.version_number || !Array.isArray(v.files) || v.files.length === 0) continue;
                 const normVer = normalizeModVersionString(String(v.version_number));
                 if (!normVer || normVer === exNorm || String(v.version_number) === existingMeta.version) continue;
                 const altEx = { id: existingMeta.id, version: normVer, depends: {}, breaks: {} };
@@ -294,7 +295,7 @@ function setupMods(): void {
     let catalogAbortController: AbortController | null = null;
 
     window.openCatalogModal = () => {
-        $("catalog-status").innerText = "";
+        $("catalog-status").textContent = "";
         if (store.selectedInstanceIdx !== null) {
             const inst = store.allInstances[store.selectedInstanceIdx];
             if (inst.loader !== "vanilla") {
@@ -423,7 +424,7 @@ function setupMods(): void {
                 }
                 const sortIndex = query ? "relevance" : "downloads";
                 const url = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(query)}&facets=${encodeURIComponent(facets)}&index=${sortIndex}&limit=20`;
-                const res = await window.api.invoke("search-modrinth", url);
+                const res = await ipcInvoke("search-modrinth", url);
                 if (signal.aborted) return;
                 if (!res.success) throw new Error(res.error);
                 const data = res.data;
@@ -489,10 +490,10 @@ function setupMods(): void {
                 }
                 let url = `https://api.curseforge.com/v1/mods/search?gameId=432&classId=${cfClassId}&searchFilter=${encodeURIComponent(query)}&gameVersion=${version}&sortField=2&sortOrder=desc&pageSize=20`;
                 if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                const res = await window.api.invoke("fetch-curseforge", { url, apiKey });
+                const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
                 if (!res.success) throw new Error(translate("msg_cf_api_invalid", "Clé invalide") + " " + (res.error || ""));
                 const data = res.data;
-                if (!data || !data.data) throw new Error("Réponse API CurseForge invalide");
+                if (!data?.data) throw new Error("Réponse API CurseForge invalide");
                 const compatibleResults = data.data.filter((mod: any) => {
                     if (type !== "modpack" || !modLoaderType) return true;
                     const indexes = Array.isArray(mod.latestFilesIndexes) ? mod.latestFilesIndexes : [];
@@ -591,7 +592,7 @@ function setupMods(): void {
         }
         if (!version) version = "1.20.4";
         try {
-            if (!isDependency) statusText.innerText = translate("msg_dl_mod", "Téléchargement en cours...");
+            if (!isDependency) statusText.textContent = translate("msg_dl_mod", "Téléchargement en cours...");
             if (source === "modrinth") {
                 let fileData: any = null;
                 let compatiblePool: any[] = [];
@@ -635,7 +636,7 @@ function setupMods(): void {
                     if (compatible.length === 0) {
                         if (!isDependency) {
                             const msg = translate("msg_no_compat", "Aucun fichier compatible pour cette version/loader.");
-                            statusText.innerText = msg;
+                            statusText.textContent = msg;
                             if (window.showToast) window.showToast(`${msg} (${version} / ${loader})`, "error");
                         }
                         return;
@@ -664,7 +665,7 @@ function setupMods(): void {
                         throw new Error(translate("msg_err_invalid_mrpack", "Aucun fichier .mrpack valide trouvé pour ce modpack."));
                     }
                     file = mrpackFile;
-                    statusText.innerText = translate("msg_dl_mp", "Téléchargement du modpack...");
+                    statusText.textContent = translate("msg_dl_mp", "Téléchargement du modpack...");
                     const tempPath = path.join(store.dataDir, `temp_mrpack_dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mrpack`);
                     try {
                         await streamVerifiedAsset({
@@ -674,7 +675,7 @@ function setupMods(): void {
                             requireHash: true,
                             label: sanitizeFilename(file.filename || "modpack.mrpack"),
                         });
-                        statusText.innerText = translate("msg_install_mp", "Installation du modpack...");
+                        statusText.textContent = translate("msg_install_mp", "Installation du modpack...");
                         window.closeCatalogModal();
                         await window.handleMrPackImport(tempPath, projectId, null, fileData.version_number);
                     } finally {
@@ -722,7 +723,7 @@ function setupMods(): void {
                 if (!(await window.existsSafe(filePath))) {
                     if (!file.url || !/^https:\/\//i.test(file.url)) {
                         sysLog(`URL rejetée (protocole invalide) : ${file.url}`, true);
-                        if (!isDependency) statusText.innerText = translate("msg_err_dl", "Erreur : URL invalide.");
+                        if (!isDependency) statusText.textContent = translate("msg_err_dl", "Erreur : URL invalide.");
                         return;
                     }
                     try {
@@ -760,7 +761,7 @@ function setupMods(): void {
                                         compatRes.adjustToVersionId,
                                     );
                                 }
-                                if (!isDependency) statusText.innerText = translate("msg_install_cancelled_compat", "Installation annulée (incompatibilité détectée).");
+                                if (!isDependency) statusText.textContent = translate("msg_install_cancelled_compat", "Installation annulée (incompatibilité détectée).");
                                 return;
                             }
                         }
@@ -769,7 +770,7 @@ function setupMods(): void {
                         }
                     } catch (dlErr: any) {
                         sysLog(`SÉCURITÉ / DL échec Modrinth (${file.filename}) : ${dlErr.message}`, true);
-                        if (!isDependency) statusText.innerText = translate("msg_err_hash", "Fichier corrompu ou modifié !");
+                        if (!isDependency) statusText.textContent = translate("msg_err_hash", "Fichier corrompu ou modifié !");
                         if (window.showToast) window.showToast(dlErr.message || translate("msg_err_hash", "Fichier corrompu ou modifié !"), "error");
                         return;
                     }
@@ -788,7 +789,7 @@ function setupMods(): void {
                                 } catch (_) {}
                             }
                             if (depId) {
-                                statusText.innerText = translate("msg_deps", "Dépendances...");
+                                statusText.textContent = translate("msg_deps", "Dépendances...");
                                 await window.installGlobalMod(depId, true, "mod", "modrinth", visitedDeps, "", "", dep.version_id || null);
                             }
                         }
@@ -797,7 +798,7 @@ function setupMods(): void {
             } else if (source === "curseforge") {
                 const apiKey = store.globalSettings.cfApiKey;
                 if (projType === "modpack" && !isDependency) {
-                    statusText.innerText = translate("msg_dl_mp", "Téléchargement du modpack...");
+                    statusText.textContent = translate("msg_dl_mp", "Téléchargement du modpack...");
                 }
                 let modLoaderType = 0;
                 if (projType === "mod" || projType === "modpack") {
@@ -808,11 +809,11 @@ function setupMods(): void {
                 }
                 let url = `https://api.curseforge.com/v1/mods/${encodeURIComponent(projectId)}/files?gameVersion=${encodeURIComponent(version)}`;
                 if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                const res = await window.api.invoke("fetch-curseforge", { url, apiKey });
+                const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
                 if (!res.success) throw new Error(translate("msg_cf_api_invalid", "Erreur API"));
                 const data = res.data;
                 if (!data.data || data.data.length === 0) {
-                    if (!isDependency) statusText.innerText = translate("msg_no_compat", "Aucun fichier compatible.");
+                    if (!isDependency) statusText.textContent = translate("msg_no_compat", "Aucun fichier compatible.");
                     return;
                 }
                 const cfChannel = String($("catalog-channel")?.value || "release").toLowerCase();
@@ -833,7 +834,7 @@ function setupMods(): void {
                 if (!fileData) {
                     if (!isDependency) {
                         const msg = translate("msg_no_compat", "Aucun fichier compatible pour cette version/loader.");
-                        statusText.innerText = msg;
+                        statusText.textContent = msg;
                         if (window.showToast) window.showToast(`${msg} (${version} / ${loader})`, "error");
                     }
                     return;
@@ -841,7 +842,7 @@ function setupMods(): void {
                 if (projType === "modpack" && !isDependency) {
                     let downloadUrl = fileData.downloadUrl;
                     if (!/^https:\/\//i.test(downloadUrl || "") && fileData.id) {
-                        const linkRes = await window.api.invoke("fetch-curseforge", {
+                        const linkRes = await ipcInvoke("fetch-curseforge", {
                             url: `https://api.curseforge.com/v1/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileData.id)}/download-url`,
                             apiKey,
                         });
@@ -872,7 +873,7 @@ function setupMods(): void {
                         let downloaded = false;
                         for (const testUrl of candidateUrls) {
                             try {
-                                const dlRes = await window.api.invoke("download-file-stream", {
+                                const dlRes = await ipcInvoke("download-file-stream", {
                                     url: testUrl,
                                     destPath: tempPath,
                                     expectedHash: cfSha1,
@@ -890,7 +891,7 @@ function setupMods(): void {
                         }
 
                         if (downloaded) {
-                            statusText.innerText = translate("msg_install_mp", "Installation du modpack...");
+                            statusText.textContent = translate("msg_install_mp", "Installation du modpack...");
                             window.closeCatalogModal();
                             await window.handleCurseForgeImport(tempPath, null);
                             try {
@@ -900,8 +901,8 @@ function setupMods(): void {
                         }
                     }
 
-                    statusText.innerText = translate("msg_cf_download_unavailable", "CurseForge ne fournit pas de lien de téléchargement direct pour ce modpack.");
-                    window.showToast(statusText.innerText, "error");
+                    statusText.textContent = translate("msg_cf_download_unavailable", "CurseForge ne fournit pas de lien de téléchargement direct pour ce modpack.");
+                    window.showToast(statusText.textContent, "error");
                     const fallbackUrl =
                         websiteUrl ||
                         (cfSlug
@@ -912,7 +913,7 @@ function setupMods(): void {
                 }
                 let downloadUrl = fileData.downloadUrl;
                 if (!/^https:\/\//i.test(downloadUrl || "") && fileData.id) {
-                    const linkRes = await window.api.invoke("fetch-curseforge", {
+                    const linkRes = await ipcInvoke("fetch-curseforge", {
                         url: `https://api.curseforge.com/v1/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileData.id)}/download-url`,
                         apiKey,
                     });
@@ -928,7 +929,7 @@ function setupMods(): void {
                     }
                 }
                 if (candidateUrls.length === 0) {
-                    statusText.innerText = translate("msg_dl_browser", "Lien de téléchargement sécurisé... Ouverture du navigateur.");
+                    statusText.textContent = translate("msg_dl_browser", "Lien de téléchargement sécurisé... Ouverture du navigateur.");
                     const fallbackModUrl =
                         websiteUrl ||
                         (cfSlug
@@ -971,7 +972,7 @@ function setupMods(): void {
                                 sysLog(`[SECURITY][WARN] ${warnMsg}`, false);
                                 if (window.showToast) window.showToast(warnMsg, "info");
                             }
-                            const dlRes = await window.api.invoke("download-file-stream", {
+                            const dlRes = await ipcInvoke("download-file-stream", {
                                 url: candidateUrl,
                                 destPath: filePath,
                                 expectedHash: cfHashes?.sha1 || null,
@@ -988,13 +989,13 @@ function setupMods(): void {
                         }
                     }
                     if (!downloaded) {
-                        statusText.innerText = translate("msg_err_dl", "Erreur : Téléchargement échoué.");
+                        statusText.textContent = translate("msg_err_dl", "Erreur : Téléchargement échoué.");
                         return;
                     }
                     if (projType === "mod") {
                         const compatRes = await verifyNewModCompatibility(destPath, filePath, [], [], { gameVersion: version, loader });
                         if (!compatRes.ok) {
-                            if (!isDependency) statusText.innerText = translate("msg_install_cancelled_compat", "Installation annulée (incompatibilité détectée).");
+                            if (!isDependency) statusText.textContent = translate("msg_install_cancelled_compat", "Installation annulée (incompatibilité détectée).");
                             return;
                         }
                     }
@@ -1002,14 +1003,14 @@ function setupMods(): void {
                 if (projType === "mod" && fileData.dependencies && fileData.dependencies.length > 0) {
                     for (const dep of fileData.dependencies) {
                         if (dep.relationType === 3) {
-                            statusText.innerText = translate("msg_deps", "Dépendances...");
+                            statusText.textContent = translate("msg_deps", "Dépendances...");
                             await window.installGlobalMod(dep.modId, true, "mod", "curseforge", visitedDeps);
                         }
                     }
                 }
             }
             if (!isDependency) {
-                statusText.innerText = "";
+                statusText.textContent = "";
                 sysLog("[MODS] Mod installé avec succès depuis le catalogue.");
                 window.showToast(translate("msg_install_success", "Installation réussie !"), "success");
                 if (projType === "mod" && window.renderModsManager) window.renderModsManager();
@@ -1023,7 +1024,7 @@ function setupMods(): void {
             }
         } catch (e) {
             sysLog("Erreur catalog install: " + e, true);
-            if (!isDependency) statusText.innerText = translate("msg_err_dl", "Erreur.");
+            if (!isDependency) statusText.textContent = translate("msg_err_dl", "Erreur.");
         }
     };
 
@@ -1121,7 +1122,7 @@ function setupMods(): void {
                         : `[["project_type:${type}"],["versions:${version}"]]`;
                 const sortIndex = query ? "relevance" : "downloads";
                 const url = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(query)}&facets=${encodeURIComponent(facets)}&index=${sortIndex}&limit=20`;
-                const res = await window.api.invoke("search-modrinth", url);
+                const res = await ipcInvoke("search-modrinth", url);
                 if (signal.aborted) return;
                 if (!res.success) throw new Error(res.error);
                 const data = res.data;
@@ -1191,11 +1192,11 @@ function setupMods(): void {
 
                 let url = `https://api.curseforge.com/v1/mods/search?gameId=432&classId=${cfClassId}&searchFilter=${encodeURIComponent(query)}&gameVersion=${version}&sortField=2&sortOrder=desc&pageSize=20`;
                 if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                const res = await window.api.invoke("fetch-curseforge", { url, apiKey });
+                const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
                 if (signal.aborted) return;
                 if (!res.success) throw new Error(res.error);
                 const data = res.data;
-                if (!data || !data.data) throw new Error("Invalid API response");
+                if (!data?.data) throw new Error("Invalid API response");
 
                 data.data.forEach((mod: any) => {
                     if (mod.id) {
@@ -1252,7 +1253,7 @@ function setupMods(): void {
     };
 
     window.renderBuilderSelectedList = () => {
-        $("builder-count").innerText = builderSelectedMods.length;
+        $("builder-count").textContent = builderSelectedMods.length;
         const list = $("builder-selected-list");
         list.innerHTML = "";
         if (builderSelectedMods.length === 0) {
@@ -1400,10 +1401,10 @@ function setupMods(): void {
                             if (!apiKey) throw new Error("Clé API CurseForge manquante");
                             let url = `https://api.curseforge.com/v1/mods/${encodeURIComponent(mod.id)}/files?gameVersion=${encodeURIComponent(version)}`;
                             if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                            const res = await window.api.invoke("fetch-curseforge", { url, apiKey });
+                            const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
                             if (!res.success) throw new Error(res.error);
                             const data = res.data;
-                            if (!data || !data.data || data.data.length === 0) {
+                            if (!data?.data || data.data.length === 0) {
                                 sysLog(`Aucune version compatible pour ${mod.name} (${version}/${loader})`, false);
                                 failed.push(mod.name);
                                 done++;
@@ -1412,7 +1413,7 @@ function setupMods(): void {
                             const cfFile = data.data[0];
                             if (!cfFile.downloadUrl && cfFile.id && cfFile.fileName) {
                                 try {
-                                    const dlUrlRes = await window.api.invoke("fetch-curseforge", {
+                                    const dlUrlRes = await ipcInvoke("fetch-curseforge", {
                                         url: `https://api.curseforge.com/v1/mods/${encodeURIComponent(mod.id)}/files/${encodeURIComponent(cfFile.id)}/download-url`,
                                         apiKey,
                                     });
@@ -1449,7 +1450,7 @@ function setupMods(): void {
                                 continue;
                             }
                             fileObj = versionsData[0].files.find((f: any) => f.primary) || versionsData[0].files[0];
-                            if (!fileObj || !fileObj.url || !fileObj.filename) {
+                            if (!fileObj?.url || !fileObj.filename) {
                                 sysLog(`Pas de fichier pour ${mod.name}`, false);
                                 failed.push(mod.name);
                                 done++;
@@ -1512,7 +1513,7 @@ function setupMods(): void {
 
     let _modpackUpdateCheckSeq = 0;
     window.checkModpackUpdate = async (inst: any) => {
-        if (!inst || !inst.modrinthId) return;
+        if (!inst?.modrinthId) return;
         const seq = ++_modpackUpdateCheckSeq;
         const expectedName = inst.name;
         const expectedModrinthId = inst.modrinthId;

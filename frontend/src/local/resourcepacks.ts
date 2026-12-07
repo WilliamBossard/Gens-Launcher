@@ -1,6 +1,7 @@
 import { store } from "../store.js";
+import { ipcInvoke, pathUtils } from "../tauri/client";
 
-const path = window.api.path;
+const path = pathUtils;
 
 export function setup(): void {
     window.renderResourcePacksManager = async () => {
@@ -11,8 +12,7 @@ export function setup(): void {
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
         let rpHtml = "";
-        const items = await window.api
-            .invoke("list-instance-content", {
+        const items = await ipcInvoke<Array<{ fileName: string; enabled: boolean }>>("list-instance-content", {
                 instanceDir: instDir,
                 subdir: "resourcepacks",
                 extensions: [".zip"],
@@ -51,7 +51,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        await window.api.invoke("toggle-instance-content", {
+        await ipcInvoke("toggle-instance-content", {
             instanceDir: instDir,
             subdir: "resourcepacks",
             fileName: filename,
@@ -68,7 +68,7 @@ export function setup(): void {
             if (!inst) return;
             const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
             try {
-                const deleted = await window.api.invoke("delete-instance-content", {
+                const deleted = await ipcInvoke("delete-instance-content", {
                     instanceDir: instDir,
                     subdir: "resourcepacks",
                     fileName: filename,

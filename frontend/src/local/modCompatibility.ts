@@ -123,7 +123,7 @@ export function findModCompatibilityIssues(
     installedMods: ModCompatEntry[],
 ): ModCompatIssue[] {
     const issues: ModCompatIssue[] = [];
-    if (!candidate || !candidate.id || !candidate.version || !Array.isArray(installedMods)) return issues;
+    if (!candidate?.id || !candidate.version || !Array.isArray(installedMods)) return issues;
     const candId = candidate.id.toLowerCase();
     const tr = (k: string, fb: string): string =>
         typeof globalThis !== "undefined" && (globalThis as any).window?.t
@@ -131,7 +131,7 @@ export function findModCompatibilityIssues(
             : fb;
 
     for (const existing of installedMods) {
-        if (!existing || !existing.id || !existing.version) continue;
+        if (!existing?.id || !existing.version) continue;
         const exId = existing.id.toLowerCase();
         if (exId === candId) continue;
 

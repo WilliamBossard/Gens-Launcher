@@ -1,4 +1,5 @@
 import { store } from "../store.js";
+import { getBootInfo, ipcInvoke } from "../tauri/client";
 
 function asBool(value: unknown): boolean {
     return value === true || value === "true";
@@ -11,7 +12,7 @@ async function readSettingsDirect(
     file: string
 ): Promise<{ exists: boolean; data: Record<string, unknown> }> {
     try {
-        const res = await window.api.invoke("read-horizon-json", { category: root, file });
+        const res = await ipcInvoke("read-horizon-json", { category: root, file });
         if (res && typeof res.exists === "boolean") {
             return {
                 exists: res.exists,
@@ -31,7 +32,7 @@ export function setupCloud(): void {
 
     const getCoalescedHorizonStatus = (): Promise<any> => {
         if (!_sharedStatusPromise) {
-            _sharedStatusPromise = window.api.invoke("check-horizon-status").finally(() => {
+            _sharedStatusPromise = ipcInvoke("check-horizon-status").finally(() => {
                 setTimeout(() => {
                     _sharedStatusPromise = null;
                 }, 2000);
@@ -73,7 +74,7 @@ export function setupCloud(): void {
 
             const status = await getCoalescedHorizonStatus();
             if (status.installed && status.linked && !status.offline) {
-                window.api.invoke("call-horizon", ["--check"]).catch(() => {});
+                ipcInvoke("call-horizon", ["--check"]).catch(() => {});
             }
         } catch (e) {
             console.error("[Cloud] Erreur démarrage:", e);
@@ -95,7 +96,7 @@ export function setupCloud(): void {
                 ? asBool(settingsRes.data.systemEnabled)
                 : false;
             store.horizonActive = isInstalled && !status.offline && systemEnabled;
-            const isWin = window.api.platform === "win32";
+            const isWin = getBootInfo().platform === "win32";
             console.log(
                 `[Horizon] Détection OK : Installé=${isInstalled}, Activé=${systemEnabled}, OS=${isWin ? "Windows" : "Linux/Mac"}`
             );

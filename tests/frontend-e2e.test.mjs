@@ -12,8 +12,9 @@ const rootDir = path.resolve(__dirname, "..");
 const frontendDir = path.join(rootDir, "frontend");
 
 const indexHtml = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8");
-const bridgeSrc = fs.readFileSync(path.join(frontendDir, "src/tauri/bridge.ts"), "utf8");
-const bridgeJs = stripTypeScriptTypes(bridgeSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, ""));
+const clientSrc = fs.readFileSync(path.join(frontendDir, "src/tauri/client.ts"), "utf8");
+const clientJs = stripTypeScriptTypes(clientSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, "")).replace(/^export\s+/gm, "")
+    + "\n;Object.assign(globalThis, { ipcSend, ipcInvoke, ipcOn, fsUtils, pathUtils, osUtils, writeSecureJson, readSecureJson, toolsUtils, nbtUtils, clipboardUtils, shellUtils, dialogUtils, getBootInfo, getFilePath, copyImageToSandbox, copyFileToSandbox, initPathToFileUrl });";
 const enLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/en.json"), "utf8"));
 const frLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/fr.json"), "utf8"));
 
@@ -80,7 +81,7 @@ test("E2E Frontend: zero Electron or Node.js runtime leftovers in frontend/", ()
     walk(frontendDir);
 });
 
-test("E2E Frontend: window.api exposes 100% of expected namespaces and methods", () => {
+test("E2E Frontend: tauri/client.ts exposes 100% of expected helpers and namespaces", () => {
     const sandbox = {
         navigator: { userAgent: "Windows", hardwareConcurrency: 8 },
         TextEncoder,
@@ -115,39 +116,36 @@ test("E2E Frontend: window.api exposes 100% of expected namespaces and methods",
     };
     sandbox.window = sandbox;
     sandbox.exports = {};
-    vm.runInNewContext(bridgeJs, sandbox, { filename: "bridge.ts" });
+    vm.runInNewContext(clientJs, sandbox, { filename: "client.ts" });
 
-    const api = sandbox.window.api;
-    assert.ok(api, "window.api should be initialized");
-
-    const requiredTopLevel = [
-        "send", "invoke", "on", "fs", "path", "os", "security",
-        "tools", "nbt", "clipboard", "shell", "dialog",
-        "getFilePath", "copyImageToSandbox", "copyFileToSandbox",
-        "appData", "platform", "arch", "version"
+    const requiredHelpers = [
+        "ipcSend", "ipcInvoke", "ipcOn", "fsUtils", "pathUtils", "osUtils",
+        "writeSecureJson", "readSecureJson", "toolsUtils", "nbtUtils",
+        "clipboardUtils", "shellUtils", "dialogUtils", "getBootInfo",
+        "getFilePath", "copyImageToSandbox", "copyFileToSandbox", "initPathToFileUrl"
     ];
-    for (const key of requiredTopLevel) {
-        assert.ok(key in api && api[key] !== undefined, `window.api.${key} is missing`);
+    for (const key of requiredHelpers) {
+        assert.ok(sandbox[key] !== undefined, `client.ts helper ${key} is missing`);
     }
 
-    const requiredFsPromises = [
+    const requiredFs = [
         "readFile", "readTail", "writeFile", "readdir", "stat",
         "mkdir", "rm", "unlink", "rename", "cp", "copyFile", "exists"
     ];
-    for (const fn of requiredFsPromises) {
-        assert.equal(typeof api.fs.promises[fn], "function", `window.api.fs.promises.${fn} must be a function`);
+    for (const fn of requiredFs) {
+        assert.equal(typeof sandbox.fsUtils[fn], "function", `fsUtils.${fn} must be a function`);
     }
 
     const requiredPath = ["join", "dirname", "basename", "extname", "resolve"];
     for (const fn of requiredPath) {
-        assert.equal(typeof api.path[fn], "function", `window.api.path.${fn} must be a function`);
+        assert.equal(typeof sandbox.pathUtils[fn], "function", `pathUtils.${fn} must be a function`);
     }
 
-    assert.equal(typeof api.security.writeJSON, "function");
-    assert.equal(typeof api.security.readJSON, "function");
-    assert.equal(typeof api.clipboard.writeText, "function");
-    assert.equal(typeof api.shell.openExternal, "function");
-    assert.equal(typeof api.shell.openPath, "function");
-    assert.equal(typeof api.shell.showItemInFolder, "function");
-    assert.equal(typeof api.dialog.openFile, "function");
+    assert.equal(typeof sandbox.writeSecureJson, "function");
+    assert.equal(typeof sandbox.readSecureJson, "function");
+    assert.equal(typeof sandbox.clipboardUtils.writeText, "function");
+    assert.equal(typeof sandbox.shellUtils.openExternal, "function");
+    assert.equal(typeof sandbox.shellUtils.openPath, "function");
+    assert.equal(typeof sandbox.shellUtils.showItemInFolder, "function");
+    assert.equal(typeof sandbox.dialogUtils.openFile, "function");
 });

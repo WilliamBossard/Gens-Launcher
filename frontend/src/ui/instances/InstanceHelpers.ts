@@ -1,7 +1,8 @@
 import type { MinecraftInstance } from "../../types/models";
+import { fsUtils, pathUtils } from "../../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 const _screenshotCache = new Map<string, { dir: string; file: string | null; ts: number }>();
 const SCREENSHOT_CACHE_TTL = 86_400_000;

@@ -1,6 +1,7 @@
 import { store } from "../store.js";
+import { ipcInvoke, pathUtils } from "../tauri/client";
 
-const path = window.api.path;
+const path = pathUtils;
 
 export function setup(): void {
     /**
@@ -11,8 +12,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        return await window.api
-            .invoke("list-instance-worlds", { instanceDir: instDir })
+        return await ipcInvoke("list-instance-worlds", { instanceDir: instDir })
             .catch(() => []);
     };
 
@@ -21,8 +21,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        const items = await window.api
-            .invoke("list-instance-content", {
+        const items = await ipcInvoke<Array<{ fileName: string; enabled: boolean }>>("list-instance-content", {
                 instanceDir: instDir,
                 subdir: `saves/${worldName}/datapacks`,
                 extensions: [".zip"],
@@ -40,7 +39,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        await window.api.invoke("toggle-instance-content", {
+        await ipcInvoke("toggle-instance-content", {
             instanceDir: instDir,
             subdir: `saves/${worldName}/datapacks`,
             fileName: filename,
@@ -53,7 +52,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        await window.api.invoke("delete-instance-content", {
+        await ipcInvoke("delete-instance-content", {
             instanceDir: instDir,
             subdir: `saves/${worldName}/datapacks`,
             fileName: filename,

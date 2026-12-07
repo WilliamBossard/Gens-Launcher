@@ -1,8 +1,9 @@
 import { ACHIEVEMENTS } from "./achievements";
 import { store } from "./store";
+import { fsUtils, ipcInvoke, pathUtils } from "./tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 export function setupStats(): void {
     async function getCacheInfoAsync(): Promise<{ files: string[]; size: number }> {
@@ -206,12 +207,12 @@ export function setupStats(): void {
         const DISK_CACHE_TTL = 5 * 60 * 1000;
         if (diskEl) {
             if (store._diskSizeCache && Date.now() - store._diskSizeCache.ts < DISK_CACHE_TTL) {
-                diskEl.innerText = `${store._diskSizeCache.value} ${t("lbl_gb", "Go")}`;
+                diskEl.textContent = `${store._diskSizeCache.value} ${t("lbl_gb", "Go")}`;
             } else {
-                diskEl.innerText = t("msg_calc", "Calcul...");
+                diskEl.textContent = t("msg_calc", "Calcul...");
             }
         }
-        if (cacheEl) cacheEl.innerText = t("msg_calc", "Calcul...");
+        if (cacheEl) cacheEl.textContent = t("msg_calc", "Calcul...");
         let totalTimeMs = 0;
         let totalMods = 0;
         let favInstance = "-";
@@ -240,23 +241,23 @@ export function setupStats(): void {
             const h = Math.floor(totalTimeMs / 3600000);
             const m = Math.floor((totalTimeMs % 3600000) / 60000);
             const timeEl = document.getElementById("dashboard-time");
-            if (timeEl) timeEl.innerText = `${h}h ${m}m`;
+            if (timeEl) timeEl.textContent = `${h}h ${m}m`;
             const instEl = document.getElementById("dashboard-instances");
-            if (instEl) instEl.innerText = String(store.globalSettings.totalInstancesCreated || store.allInstances.length);
+            if (instEl) instEl.textContent = String(store.globalSettings.totalInstancesCreated || store.allInstances.length);
             const modsEl = document.getElementById("dashboard-mods");
-            if (modsEl) modsEl.innerText = String(totalMods);
+            if (modsEl) modsEl.textContent = String(totalMods);
             const favEl = document.getElementById("dashboard-fav");
-            if (favEl) favEl.innerText = maxTime > 0 ? favInstance : "-";
+            if (favEl) favEl.textContent = maxTime > 0 ? favInstance : "-";
             const sessEl = document.getElementById("dashboard-sessions");
-            if (sessEl) sessEl.innerText = String(totalSessions);
+            if (sessEl) sessEl.textContent = String(totalSessions);
             const longEl = document.getElementById("dashboard-longest");
             if (longEl) {
                 if (longestSessionMs > 0) {
                     const lh = Math.floor(longestSessionMs / 3600000);
                     const lm = Math.floor((longestSessionMs % 3600000) / 60000);
-                    longEl.innerText = lh > 0 ? `${lh}h ${lm}m` : `${lm}m`;
+                    longEl.textContent = lh > 0 ? `${lh}h ${lm}m` : `${lm}m`;
                 } else {
-                    longEl.innerText = "-";
+                    longEl.textContent = "-";
                 }
             }
         } catch (e) {
@@ -320,8 +321,8 @@ export function setupStats(): void {
             getCacheInfoAsync(),
             cacheStale
                 ? (async () => {
-                      const folderRes = await window.api.invoke("get-folder-size", store.dataDir).catch(() => null);
-                      if (folderRes && folderRes.success && typeof folderRes.bytes === "number") {
+                      const folderRes = await ipcInvoke("get-folder-size", store.dataDir).catch(() => null);
+                      if (folderRes?.success && typeof folderRes.bytes === "number") {
                           return folderRes.bytes;
                       }
                       return await getFolderSizeAsync(store.dataDir);
@@ -331,20 +332,20 @@ export function setupStats(): void {
         if (igRes.status === "fulfilled" && igRes.value) {
             igStats = igRes.value;
             const statMobs = document.getElementById("stat-mobs");
-            if (statMobs) statMobs.innerText = igStats.kills.toLocaleString();
+            if (statMobs) statMobs.textContent = igStats.kills.toLocaleString();
             const statWalk = document.getElementById("stat-walk");
-            if (statWalk) statWalk.innerText = (igStats.walkCm / 100000).toFixed(1) + " " + t("lbl_km", "km");
+            if (statWalk) statWalk.textContent = (igStats.walkCm / 100000).toFixed(1) + " " + t("lbl_km", "km");
             const statJumps = document.getElementById("stat-jumps");
-            if (statJumps) statJumps.innerText = igStats.jumps.toLocaleString();
+            if (statJumps) statJumps.textContent = igStats.jumps.toLocaleString();
         } else if (igRes.status === "rejected") {
             console.error(igRes.reason);
         }
         if (cacheRes.status === "fulfilled" && cacheRes.value) {
             const cacheMB = (cacheRes.value.size / 1024 ** 2).toFixed(1);
-            if (cacheEl) cacheEl.innerText = `${cacheMB} Mo`;
+            if (cacheEl) cacheEl.textContent = `${cacheMB} Mo`;
         } else if (cacheRes.status === "rejected") {
             console.error(cacheRes.reason);
-            if (cacheEl) cacheEl.innerText = t("msg_err_ping", "Erreur");
+            if (cacheEl) cacheEl.textContent = t("msg_err_ping", "Erreur");
         }
         if (cacheStale) {
             if (diskRes.status === "fulfilled" && typeof diskRes.value === "number") {
@@ -352,11 +353,11 @@ export function setupStats(): void {
                 store._diskSizeCache = { value: totalGB, ts: Date.now() };
                 const modal = document.getElementById("modal-stats");
                 if (diskEl && modal && modal.style.display === "flex") {
-                    diskEl.innerText = `${totalGB} ${t("lbl_gb", "Go")}`;
+                    diskEl.textContent = `${totalGB} ${t("lbl_gb", "Go")}`;
                 }
             } else if (diskRes.status === "rejected") {
                 console.error(diskRes.reason);
-                if (diskEl) diskEl.innerText = t("msg_err_ping", "Erreur");
+                if (diskEl) diskEl.textContent = t("msg_err_ping", "Erreur");
             }
         }
         if (window.checkAchievement) {

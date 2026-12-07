@@ -34,7 +34,7 @@ export function setupNews(): void {
 
         try {
             const btn = document.getElementById("btn-toggle-news") as HTMLButtonElement | null;
-            if (btn) btn.innerText = "...";
+            if (btn) btn.textContent = "...";
 
             const newsController = new AbortController();
             const newsTimeout = setTimeout(() => newsController.abort(new Error("Timeout")), 5000);
@@ -118,7 +118,7 @@ export function setupNews(): void {
                 console.warn("[News] loadNews failed:", e.message);
             }
             const btn = document.getElementById("btn-toggle-news") as HTMLButtonElement | null;
-            if (btn) btn.innerText = store.currentLangObj?.btn_show || "Afficher";
+            if (btn) btn.textContent = store.currentLangObj?.btn_show || "Afficher";
         }
     };
 
@@ -135,10 +135,10 @@ export function setupNews(): void {
         const btn = document.getElementById("btn-toggle-news") as HTMLButtonElement | null;
         if (store.globalSettings.newsCollapsed) {
             if (wrapper) wrapper.style.display = "none";
-            if (btn) btn.innerText = store.currentLangObj?.btn_show || "Afficher";
+            if (btn) btn.textContent = store.currentLangObj?.btn_show || "Afficher";
         } else {
             if (wrapper) wrapper.style.display = "block";
-            if (btn) btn.innerText = store.currentLangObj?.btn_hide || "Masquer";
+            if (btn) btn.textContent = store.currentLangObj?.btn_hide || "Masquer";
         }
     };
 }

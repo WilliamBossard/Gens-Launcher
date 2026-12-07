@@ -1,10 +1,11 @@
 import { store } from "./store";
+import { clipboardUtils, fsUtils, getBootInfo, ipcInvoke, ipcOn, pathUtils, shellUtils } from "./tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
-const shell = window.api.shell;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
+const shell = shellUtils;
 
-window.existsSafe = async function (p: string) {
+window.existsSafe = async (p: string) => {
     try {
         if (typeof window.enforceReadSandbox !== "undefined") p = window.enforceReadSandbox(p, true);
         await fs.promises.access(p);
@@ -168,7 +169,7 @@ async function flushLogQueue(): Promise<void> {
             logQueue = toWrite + logQueue;
         }
         if (_logFlushFailCount <= MAX_LOG_FLUSH_RETRIES && !_logFlushTimer) {
-            const backoffMs = Math.min(60000, 1000 * Math.pow(2, _logFlushFailCount - 1));
+            const backoffMs = Math.min(60000, 1000 * 2 ** (_logFlushFailCount - 1));
             _logFlushTimer = setTimeout(() => {
                 _logFlushTimer = null;
                 flushLogQueue();
@@ -270,12 +271,12 @@ window.copyToClipboard = async (text: string) => {
     if (!text) return false;
 
     try {
-        if (window.api?.clipboard?.writeText) {
-            await window.api.clipboard.writeText(text);
+        if (clipboardUtils.writeText) {
+            await clipboardUtils.writeText(text);
             return true;
         }
     } catch (err) {
-        console.warn("window.api.clipboard.writeText a échoué, tentative de fallback:", err);
+        console.warn("clipboardUtils.writeText a échoué, tentative de fallback:", err);
     }
 
     try {
@@ -306,8 +307,8 @@ window.copyToClipboard = async (text: string) => {
 
     try {
         await new Promise((r) => setTimeout(r, 100));
-        if (window.api?.clipboard?.writeText) {
-            await window.api.clipboard.writeText(text);
+        if (clipboardUtils.writeText) {
+            await clipboardUtils.writeText(text);
             return true;
         }
     } catch (err) {
@@ -324,7 +325,7 @@ window.copyLogs = async () => {
         return;
     }
 
-    const text = (logOutput.innerText || logOutput.textContent || "").trim();
+    const text = (logOutput.textContent || logOutput.textContent || "").trim();
     if (!text) {
         window.showToast(t("msg_no_logs", "Aucun log à copier."), "info");
         return;
@@ -351,11 +352,10 @@ window.safeWriteJSONAsync = (filePath: string, data: any) => {
     const next = _writeQueues[filePath]
         .then(async () => {
             try {
-                const parentDir = window.api?.path ? window.api.path.dirname(filePath) : typeof path !== "undefined" ? path.dirname(filePath) : null;
+                const parentDir = pathUtils ? pathUtils.dirname(filePath) : typeof path !== "undefined" ? path.dirname(filePath) : null;
                 if (parentDir) await fs.promises.mkdir(parentDir, { recursive: true });
                 let payload = data;
                 if (
-                    typeof store !== "undefined" &&
                     store?.settingsFile &&
                     filePath === store.settingsFile &&
                     data &&
@@ -427,7 +427,7 @@ window.showCustomConfirm = (msg: string, isDestructive = false) => {
                 resolve(false);
                 return;
             }
-            msgEl.innerText = msg;
+            msgEl.textContent = msg;
             msgEl.style.textAlign = typeof msg === "string" && msg.includes("\n• ") ? "left" : "";
             yesBtn.style.background = isDestructive ? "#f87171" : "var(--accent)";
             yesBtn.style.borderColor = isDestructive ? "#f87171" : "var(--accent)";
@@ -463,27 +463,27 @@ window.showCustomConfirm = (msg: string, isDestructive = false) => {
 
 window.showLoading = (text = "", percent: number | null = null) => {
     const txtEl = document.getElementById("loading-text");
-    if (txtEl) txtEl.innerText = text;
+    if (txtEl) txtEl.textContent = text;
     const pctEl = document.getElementById("loading-percent");
-    if (pctEl) pctEl.innerText = percent !== null ? percent + "%" : "";
+    if (pctEl) pctEl.textContent = percent !== null ? percent + "%" : "";
     const overlay = document.getElementById("loading-overlay");
     if (overlay) overlay.style.display = "flex";
     const autoStatus = document.getElementById("auto-status-text");
     const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
-    if (autoStatus) autoStatus.innerText = text + (percent !== null ? " " + percent + "%" : "");
+    if (autoStatus) autoStatus.textContent = text + (percent !== null ? " " + percent + "%" : "");
     if (autoBar && percent !== null) autoBar.value = Math.max(0, Math.min(100, percent));
 };
 
 window.updateLoadingPercent = (percent: number | null, text: string | null = null) => {
     const pctEl = document.getElementById("loading-percent");
-    if (percent !== null && pctEl) pctEl.innerText = percent + "%";
+    if (percent !== null && pctEl) pctEl.textContent = percent + "%";
     if (text !== null) {
         const txtEl = document.getElementById("loading-text");
-        if (txtEl) txtEl.innerText = text;
+        if (txtEl) txtEl.textContent = text;
     }
     const autoStatus = document.getElementById("auto-status-text");
     const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
-    if (autoStatus && text !== null) autoStatus.innerText = text + (percent !== null ? " " + percent + "%" : "");
+    if (autoStatus && text !== null) autoStatus.textContent = text + (percent !== null ? " " + percent + "%" : "");
     if (autoBar && percent !== null) autoBar.value = Math.max(0, Math.min(100, percent));
 };
 
@@ -492,41 +492,39 @@ window.hideLoading = () => {
     if (overlay) overlay.style.display = "none";
 };
 
-if (window.api?.on) {
-    window.api.on("zip-progress", (data: any) => {
+if (ipcOn) {
+    ipcOn("zip-progress", (data: any) => {
         if (data && typeof data.percent === "number") {
             window.updateLoadingPercent(data.percent);
         }
     });
 }
 
-window.t = function (key: string, fallback = "") {
-    return store.currentLangObj[key] || fallback;
-};
+window.t = (key: string, fallback = "") => store.currentLangObj[key] || fallback;
 
-window.safeDir = function (name: string) {
+window.safeDir = (name: string) => {
     if (!name) return "";
     return name.replace(/[^a-z0-9]/gi, "_");
 };
 
-window.sameFolderSlug = function (a: string, b: string) {
+window.sameFolderSlug = (a: string, b: string) => {
     const sa = String(a || "");
     const sb = String(b || "");
-    if (window.api.platform === "win32") return sa.toLowerCase() === sb.toLowerCase();
+    if (getBootInfo().platform === "win32") return sa.toLowerCase() === sb.toLowerCase();
     return sa === sb;
 };
 
-window.sameFsPath = function (a: string, b: string) {
+window.sameFsPath = (a: string, b: string) => {
     if (!a || !b) return false;
     return window.sameFolderSlug(path.resolve(String(a)), path.resolve(String(b)));
 };
 
-window.instanceNameTaken = function (name: string, exceptIdx = -1) {
+window.instanceNameTaken = (name: string, exceptIdx = -1) => {
     const slug = window.safeDir(name);
     return store.allInstances.some((i, idx) => idx !== exceptIdx && window.sameFolderSlug(window.safeDir(i.name), slug));
 };
 
-window.nextAvailableInstanceName = function (baseName: string) {
+window.nextAvailableInstanceName = (baseName: string) => {
     const name = String(baseName || "").trim() || "Instance";
     let candidate = name;
     let counter = 1;
@@ -536,13 +534,13 @@ window.nextAvailableInstanceName = function (baseName: string) {
     return candidate;
 };
 
-window.resolveInstanceFolder = function (nameOrFolder: string) {
+window.resolveInstanceFolder = (nameOrFolder: string) => {
     const slug = window.safeDir(nameOrFolder);
     const inst = store.allInstances.find((i) => i.name === nameOrFolder || window.sameFolderSlug(window.safeDir(i.name), slug));
     return inst ? window.safeDir(inst.name) : slug;
 };
 
-window.resolveInstanceName = function (nameOrFolder: string) {
+window.resolveInstanceName = (nameOrFolder: string) => {
     const inst = store.allInstances.find(
         (i) => i.name === nameOrFolder || window.sameFolderSlug(window.safeDir(i.name), window.safeDir(nameOrFolder)),
     );
@@ -588,8 +586,8 @@ window.reconnectDiscord = async () => {
     }
     window.showToast(t("msg_rpc_connecting", "Connexion à Discord en cours..."));
     try {
-        const res = await window.api.invoke("reconnect-discord");
-        if (res && res.success) {
+        const res = await ipcInvoke("reconnect-discord");
+        if (res?.success) {
             window.showToast(t("msg_rpc_success", "Discord RPC reconnecté avec succès !"), "success");
             if (window.updateRPC) window.updateRPC();
         } else {
@@ -619,12 +617,12 @@ window.isSafeIconDataUri = (raw: string) => {
 
 window.isPathInsideDir = (targetPath: string, parentDir: string) => {
     if (typeof targetPath !== "string" || typeof parentDir !== "string" || !targetPath || !parentDir) return false;
-    const resolveFn = window.api?.path?.resolve;
+    const resolveFn = pathUtils.resolve;
     let resolvedTarget = resolveFn ? resolveFn(targetPath) : targetPath;
     let resolvedParent = resolveFn ? resolveFn(parentDir) : parentDir;
     resolvedTarget = resolvedTarget.replace(/\\/g, "/").replace(/\/+$/, "");
     resolvedParent = resolvedParent.replace(/\\/g, "/").replace(/\/+$/, "");
-    const isWin = window.api?.platform === "win32" || /^[A-Za-z]:\//.test(resolvedParent);
+    const isWin = getBootInfo().platform === "win32" || /^[A-Za-z]:\//.test(resolvedParent);
     if (isWin) {
         resolvedTarget = resolvedTarget.toLowerCase();
         resolvedParent = resolvedParent.toLowerCase();

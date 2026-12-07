@@ -1,8 +1,8 @@
 import { store } from "./store";
-import { ipcSend } from "./tauri/client";
+import { fsUtils, ipcSend, pathUtils } from "./tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 async function _getModCount(inst: any): Promise<number> {
     if (inst.loader === "vanilla") return 0;
@@ -79,7 +79,7 @@ async function updateRPC(inst?: any, customState?: string): Promise<void> {
 }
 
 function clearRPC(): void {
-    window.api.send("update-discord", "clear");
+    ipcSend("update-discord", "clear");
 }
 
 window.updateRPC = updateRPC;

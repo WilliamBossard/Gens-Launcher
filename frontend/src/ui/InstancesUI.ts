@@ -4,10 +4,11 @@ import { clearConsoleLogBuffer, resetLogLineCount } from "../launch/launchUI";
 import { store } from "../store.js";
 import { sysLog, yieldUI } from "../utils.js";
 import { getCachedScreenshot as _getCachedScreenshotImpl, invalidateScreenshotCache, sortSemverDesc } from "./instances/InstanceHelpers";
+import { copyFileToSandbox, copyImageToSandbox, fsUtils, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
-const shell = window.api.shell;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
+const shell = shellUtils;
 
 const getCachedScreenshot = (inst: any) => _getCachedScreenshotImpl(inst, store.instancesRoot);
 
@@ -170,7 +171,7 @@ export function setupInstances(): void {
         if (isNewInstance) invalidateScreenshotCache(inst.name);
         $("action-panel").style.opacity = "1";
         $("action-panel").style.pointerEvents = "auto";
-        $("panel-title").innerText = inst.name;
+        $("panel-title").textContent = inst.name;
         $("btn-mods").style.display = inst.loader === "vanilla" ? "none" : "block";
         $("panel-stats").style.display = "block";
         const updateBtn = $("btn-update-modpack");
@@ -182,8 +183,8 @@ export function setupInstances(): void {
         }
         const h = Math.floor((inst.playTime || 0) / 3600000);
         const m = Math.floor(((inst.playTime || 0) % 3600000) / 60000);
-        $("stat-time").innerText = `${h}h ${m}m`;
-        $("stat-last").innerText = inst.lastPlayed ? new Date(inst.lastPlayed).toLocaleDateString() : t("lbl_never", "Jamais");
+        $("stat-time").textContent = `${h}h ${m}m`;
+        $("stat-last").textContent = inst.lastPlayed ? new Date(inst.lastPlayed).toLocaleDateString() : t("lbl_never", "Jamais");
         const appBg = $("app-background");
         const root = document.documentElement;
         const imgPath = await getCachedScreenshot(inst);
@@ -246,7 +247,7 @@ export function setupInstances(): void {
         if (ramMB < 128) ramMB = ramMB * 1024;
         const searchBar = $("local-mod-search");
         if (searchBar) searchBar.value = "";
-        $("edit-modal-title").innerText = `${t("btn_settings")} : ${inst.name}`;
+        $("edit-modal-title").textContent = `${t("btn_settings")} : ${inst.name}`;
         $("edit-name").value = inst.name;
         $("edit-group").value = inst.group || "";
         $("edit-ram-input").value = ramMB;
@@ -261,7 +262,7 @@ export function setupInstances(): void {
         const instFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
         let resolvedIcon = inst.icon;
         if (!resolvedIcon || resolvedIcon === "") {
-            const foundIcon = await window.api.invoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+            const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
             if (foundIcon?.path) {
                 resolvedIcon = window.pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
             } else {
@@ -278,7 +279,7 @@ export function setupInstances(): void {
         const selBadge = $("edit-horizon-selective-badge");
         const selNotice = $("edit-horizon-selective-notice");
         if (selSelect) {
-            Promise.all([window.api.invoke("get-horizon-settings"), window.api.invoke("check-horizon-status")])
+            Promise.all([ipcInvoke("get-horizon-settings"), ipcInvoke("check-horizon-status")])
                 .then(([hSettings, hStatus]) => {
                     const v = String(hStatus?.localVersion || "").replace(/^v/i, "").split(/[-+]/)[0].trim();
                     const [maj = 0, min = 0, pat = 0] = v ? v.split(".").map((n: string) => parseInt(n, 10) || 0) : [0, 0, 0];
@@ -535,8 +536,7 @@ export function setupInstances(): void {
         window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
         sysLog(`[INSTANCE] Nouvelle instance créée : "${newInst.name}" (${newInst.loader} ${newInst.version})`);
         if (store.allInstances.length >= 5 && window.checkAchievement) window.checkAchievement("architect");
-        await window.api
-            .invoke("inject-default-instance-files", {
+        await ipcInvoke("inject-default-instance-files", {
                 instanceDir: destFolder,
                 overwrite: true,
                 includeServers: true,
@@ -557,8 +557,7 @@ export function setupInstances(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const destFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
-        const success = await window.api
-            .invoke("inject-default-instance-files", {
+        const success = await ipcInvoke("inject-default-instance-files", {
                 instanceDir: destFolder,
                 overwrite: true,
                 includeServers: true,
@@ -618,7 +617,7 @@ export function setupInstances(): void {
                         } else if (!sameDir) {
                             await fs.promises.rename(oldFolder, newFolder);
                         }
-                        if (inst.icon && inst.icon.includes(safeOldName)) {
+                        if (inst.icon?.includes(safeOldName)) {
                             inst.icon = inst.icon.replace(`/${safeOldName}/`, `/${safeNewName}/`);
                         }
                         inst.name = newName;
@@ -637,8 +636,8 @@ export function setupInstances(): void {
                         }
                         if (store.horizonActive && safeNewName !== safeOldName) {
                             await writeInstanceMetaForCloud(inst);
-                            const uploadRes = await window.api.invoke("call-horizon", ["--upload", safeNewName]);
-                            if (window.horizonOpFailed && window.horizonOpFailed(uploadRes)) {
+                            const uploadRes = await ipcInvoke("call-horizon", ["--upload", safeNewName]);
+                            if (window.horizonOpFailed?.(uploadRes)) {
                                 window.showToast(
                                     t(
                                         "msg_err_cloud_rename_upload",
@@ -647,9 +646,8 @@ export function setupInstances(): void {
                                     "error",
                                 );
                             } else {
-                                await window.api.invoke("call-horizon", ["--sync", "--delete", safeOldName]);
-                                await window.api
-                                    .invoke("rename-horizon-instance", {
+                                await ipcInvoke("call-horizon", ["--sync", "--delete", safeOldName]);
+                                await ipcInvoke("rename-horizon-instance", {
                                         oldSafeName: safeOldName,
                                         newSafeName: safeNewName,
                                     })
@@ -675,11 +673,11 @@ export function setupInstances(): void {
         inst.resH = $("edit-res-h").value;
         if (inst.resW) {
             const w = parseInt(String(inst.resW), 10);
-            inst.resW = isNaN(w) ? "" : String(Math.max(320, Math.min(7680, w)));
+            inst.resW = Number.isNaN(w) ? "" : String(Math.max(320, Math.min(7680, w)));
         }
         if (inst.resH) {
             const h = parseInt(String(inst.resH), 10);
-            inst.resH = isNaN(h) ? "" : String(Math.max(240, Math.min(4320, h)));
+            inst.resH = Number.isNaN(h) ? "" : String(Math.max(240, Math.min(4320, h)));
         }
         inst.jvmArgs = $("edit-jvmargs").value;
         inst.jvmProfile = $("edit-jvm-profile").value;
@@ -692,7 +690,7 @@ export function setupInstances(): void {
         const selSelectSave = $("edit-horizon-selective-profile") as HTMLSelectElement | null;
         if (selSelectSave && !selSelectSave.disabled) {
             try {
-                const hSettings = await window.api.invoke("get-horizon-settings");
+                const hSettings = await ipcInvoke("get-horizon-settings");
                 const profiles = { ...(hSettings?.selectiveProfiles || {}) };
                 if (selSelectSave.value && selSelectSave.value !== "FULL") {
                     profiles[inst.name] = selSelectSave.value;
@@ -708,7 +706,7 @@ export function setupInstances(): void {
                 } else {
                     delete profiles[inst.name];
                 }
-                await window.api.invoke("save-horizon-settings", { selectiveProfiles: profiles });
+                await ipcInvoke("save-horizon-settings", { selectiveProfiles: profiles });
             } catch (_) {}
         }
         const editVersionEl = $("edit-mc-version");
@@ -718,7 +716,7 @@ export function setupInstances(): void {
             const newVersion = editVersionEl.value;
             const newLoader = editLoaderEl.value;
             const newLoaderVer = editLoaderVerEl ? editLoaderVerEl.value : "";
-            const isUnknownLocal = editLoaderVerEl && editLoaderVerEl.options[editLoaderVerEl.selectedIndex]?.textContent.includes("Local");
+            const isUnknownLocal = editLoaderVerEl?.options[editLoaderVerEl.selectedIndex]?.textContent.includes("Local");
             const loaderVerEmpty = !newLoaderVer && newLoader !== "vanilla" && !isUnknownLocal;
             if (loaderVerEmpty) {
                 window.showToast(
@@ -763,9 +761,8 @@ export function setupInstances(): void {
         let newIcon = oldIcon;
 
         const _cleanOldIconFiles = async (exceptExt = ""): Promise<void> => {
-            const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(inst.name));
-            await window.api
-                .invoke("clean-instance-icons", {
+            const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+            await ipcInvoke("clean-instance-icons", {
                     instanceDir: instFolder,
                     exceptExt: exceptExt || null,
                 })
@@ -773,12 +770,12 @@ export function setupInstances(): void {
         };
 
         if (store.pendingIconPath) {
-            const newExt = window.api.path.extname(store.pendingIconPath).toLowerCase();
+            const newExt = pathUtils.extname(store.pendingIconPath).toLowerCase();
             await _cleanOldIconFiles(newExt);
 
             const safeInstName = window.safeDir(inst.name);
             const subDir = path.join("instances", safeInstName);
-            const result = await window.api.copyImageToSandbox(store.pendingIconPath, "icon", subDir);
+            const result = await copyImageToSandbox(store.pendingIconPath, "icon", subDir);
             if (result.success) {
                 newIcon = window.pathToFileUrl(result.destPath.replace(/\\/g, "/"));
             } else {
@@ -787,7 +784,7 @@ export function setupInstances(): void {
             store.pendingIconPath = null;
         } else {
             newIcon = $("edit-icon-preview").src;
-            if (newIcon && newIcon.startsWith("data:image/svg+xml")) {
+            if (newIcon?.startsWith("data:image/svg+xml")) {
                 await _cleanOldIconFiles();
             }
         }
@@ -809,8 +806,7 @@ export function setupInstances(): void {
             if (e && e.code !== "ENOENT") console.warn("Ignored error in InstancesUI.ts:", e);
         }
         if (iconWasChanged && inst._hasDesktopShortcut) {
-            window.api
-                .invoke("create-desktop-shortcut", { instanceName: inst.name, iconPath: inst.icon })
+            ipcInvoke("create-desktop-shortcut", { instanceName: inst.name, iconPath: inst.icon })
                 .then((res: any) => {
                     if (res?.success) window.showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
                 })
@@ -823,16 +819,16 @@ export function setupInstances(): void {
             window.showCustomConfirm(t("msg_rename_shortcut_confirm", "L'instance a été renommée. Mettre à jour le raccourci bureau ?")).then(
                 async (confirmed) => {
                     if (confirmed) {
-                        await window.api.invoke("delete-desktop-shortcut", { instanceName: oldInstName });
+                        await ipcInvoke("delete-desktop-shortcut", { instanceName: oldInstName });
                         let iconPathToUse = inst.icon;
                         if (!iconPathToUse || iconPathToUse.startsWith("data:image/svg+xml")) {
-                            const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(inst.name));
-                            const pngPath = window.api.path.join(instFolder, "icon.png");
-                            if (await window.api.fs.promises.access(pngPath).then(() => true).catch(() => false)) {
+                            const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+                            const pngPath = pathUtils.join(instFolder, "icon.png");
+                            if (await fsUtils.access(pngPath).then(() => true).catch(() => false)) {
                                 iconPathToUse = "file:///" + encodeURI(pngPath.replace(/\\/g, "/"));
                             }
                         }
-                        const res = await window.api.invoke("create-desktop-shortcut", {
+                        const res = await ipcInvoke("create-desktop-shortcut", {
                             instanceName: inst.name,
                             iconPath: iconPathToUse,
                         });
@@ -883,8 +879,8 @@ export function setupInstances(): void {
             if (await fs.promises.exists(oldPath)) {
                 let copyOk = false;
                 try {
-                    const dupRes = await window.api.invoke("duplicate-instance-folder", { srcPath: oldPath, destPath: newPath });
-                    if (dupRes && dupRes.success) copyOk = true;
+                    const dupRes = await ipcInvoke("duplicate-instance-folder", { srcPath: oldPath, destPath: newPath });
+                    if (dupRes?.success) copyOk = true;
                 } catch (_) {}
                 if (!copyOk) {
                     await fs.promises.cp(oldPath, newPath, {
@@ -898,7 +894,7 @@ export function setupInstances(): void {
             }
             const safeOldName = window.safeDir(oldInst.name);
             const safeNewName = window.safeDir(inst.name);
-            if (inst.icon && inst.icon.includes(safeOldName)) {
+            if (inst.icon?.includes(safeOldName)) {
                 inst.icon = inst.icon.replace(`/${safeOldName}/`, `/${safeNewName}/`);
             }
             store.allInstances.push(inst);
@@ -929,17 +925,17 @@ export function setupInstances(): void {
         const baseMsg = t("msg_repairing", "Vérification de l'intégrité en cours...");
         window.showLoading(baseMsg, 0);
         await yieldUI();
-        const unlistenRepair = window.api.on("repair-progress", (p: any) => {
+        const unlistenRepair = ipcOn("repair-progress", (p: any) => {
             const pct = typeof p?.percent === "number" ? p.percent : 0;
             const detail = p?.total > 0 ? ` (${p.checked}/${p.total})` : "";
             window.showLoading(`${baseMsg}${detail}`, pct);
         });
         try {
-            const res = await window.api.invoke("verify-repair-instance", {
+            const res = await ipcInvoke("verify-repair-instance", {
                 instanceDir,
                 version: inst.version || "",
             });
-            if (res && res.success) {
+            if (res?.success) {
                 const checked = res.checked ?? 0;
                 const corrupted = res.corruptedRemoved ?? 0;
                 const missing = res.missing ?? 0;
@@ -986,7 +982,7 @@ export function setupInstances(): void {
             try {
                 if (store.horizonActive) {
                     const metaPath = await window.resolveHorizonFilePath("metadata", `meta_${safeName}.json`);
-                    const onCloud = (window._cloudInstances && window._cloudInstances.includes(safeName)) || (await window.existsSafe(metaPath));
+                    const onCloud = (window._cloudInstances?.includes(safeName)) || (await window.existsSafe(metaPath));
                     if (onCloud) {
                         const confirmMsg = t("msg_also_delete_cloud", 'Voulez-vous ÉGALEMENT supprimer "{name}" du Cloud ?').replace(
                             "{name}",
@@ -1003,14 +999,14 @@ export function setupInstances(): void {
             $("panel-stats").style.display = "none";
             $("action-panel").style.opacity = "0.4";
             $("action-panel").style.pointerEvents = "none";
-            $("panel-title").innerText = t("panel_title", "Sélectionnez une instance");
+            $("panel-title").textContent = t("panel_title", "Sélectionnez une instance");
             if (window.applyTheme) window.applyTheme();
             window.renderUI();
             window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
             if (deleteCloudToo) {
                 try {
                     window.showToast(t("horizon_cloud_deleting", "Suppression du Cloud en cours..."), "info");
-                    await window.api.invoke("call-horizon", ["--sync", "--delete", safeName]);
+                    await ipcInvoke("call-horizon", ["--sync", "--delete", safeName]);
                     if (window.horizonScheduleCloudRefresh) {
                         await window.horizonScheduleCloudRefresh({ refreshQuota: true });
                     }
@@ -1029,7 +1025,7 @@ export function setupInstances(): void {
                 }
                 invalidateScreenshotCache(instName);
                 if (hasShortcut) {
-                    window.api.invoke("delete-desktop-shortcut", { instanceName: instName }).catch((e: any) => console.warn("Erreur raccourci:", e));
+                    ipcInvoke("delete-desktop-shortcut", { instanceName: instName }).catch((e: any) => console.warn("Erreur raccourci:", e));
                 }
                 sysLog(`[INSTANCE] Instance "${instName}" et ses fichiers ont été supprimés avec succès.`);
             } catch (localErr: any) {
@@ -1045,7 +1041,7 @@ export function setupInstances(): void {
     window.previewInstanceIcon = async (input: HTMLInputElement) => {
         const file = input.files?.[0];
         if (file) {
-            const filePath = typeof file === "string" ? file : window.api.getFilePath(file);
+            const filePath = typeof file === "string" ? file : getFilePath(file);
             store.pendingIconPath = filePath;
             if (typeof file !== "string" && typeof FileReader !== "undefined") {
                 try {
@@ -1061,8 +1057,8 @@ export function setupInstances(): void {
                 }
             } else {
                 try {
-                    const previewRes = await window.api.copyImageToSandbox(filePath, "preview_icon", "temp");
-                    if (previewRes && previewRes.success && previewRes.destPath) {
+                    const previewRes = await copyImageToSandbox(filePath, "preview_icon", "temp");
+                    if (previewRes?.success && previewRes.destPath) {
                         store.pendingIconPath = previewRes.destPath;
                         $("edit-icon-preview").src = window.pathToFileUrl(previewRes.destPath.replace(/\\/g, "/")) + "?t=" + Date.now();
                     } else {
@@ -1085,7 +1081,7 @@ export function setupInstances(): void {
         e.preventDefault();
         e.stopPropagation();
         const idx = parseInt(e.dataTransfer.getData("instIdx"), 10);
-        if (!isNaN(idx) && store.allInstances[idx]) {
+        if (!Number.isNaN(idx) && store.allInstances[idx]) {
             store.allInstances[idx].group = targetGroup;
             window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
             window.renderUI();
@@ -1136,12 +1132,12 @@ export function setupInstances(): void {
         if (!store.defaultIcons) return;
         const fallbackIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
         let iconSrc = fallbackIcon;
-        const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
 
         if (inst.icon && isSafeIconDataUri(inst.icon)) {
             iconSrc = inst.icon;
         } else {
-            const foundIcon = await window.api.invoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+            const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
             if (foundIcon?.path) {
                 const mtime = foundIcon.mtimeMs || Date.now();
                 const expectedUrl = window.pathToFileUrl(foundIcon.path);
@@ -1151,7 +1147,7 @@ export function setupInstances(): void {
                 if (!inst.icon || (inst.icon !== iconSrc && inst.icon !== expectedUrl && !inst.icon.startsWith(expectedUrl))) {
                     inst.icon = expectedUrl;
                 }
-            } else if (inst.icon && inst.icon.startsWith("file://")) {
+            } else if (inst.icon?.startsWith("file://")) {
                 console.warn(`[Icon] Icône stale réinitialisée pour "${inst.name}" : ${inst.icon}`);
                 inst.icon = "";
                 iconSrc = fallbackIcon;
@@ -1341,12 +1337,12 @@ export function setupInstances(): void {
                 if (fb && img.src !== fb) img.src = fb;
             });
         });
-        if (store.allInstances.length > 0 && window.api) {
+        if (store.allInstances.length > 0) {
             const recent = [...store.allInstances].sort((a, b) => (Number(b.lastPlayed) || 0) - (Number(a.lastPlayed) || 0)).slice(0, 3);
             const jumpKey = recent.map((i) => i.name).join("\0");
             if (jumpKey !== _lastJumpListKey) {
                 _lastJumpListKey = jumpKey;
-                window.api.send(
+                ipcSend(
                     "update-jump-list",
                     recent.map((i) => ({ name: i.name })),
                 );
@@ -1387,7 +1383,7 @@ export function setupInstances(): void {
                 text = store.currentLangObj[key];
             }
             if (text) {
-                tooltipEl.innerText = text;
+                tooltipEl.textContent = text;
                 const rect = trigger.getBoundingClientRect();
                 tooltipEl.style.left = rect.left + rect.width / 2 + "px";
                 tooltipEl.style.top = rect.top - 8 + "px";
@@ -1439,10 +1435,10 @@ export function setupInstances(): void {
         }
         dragCounter = 0;
         if (dropOverlay) dropOverlay.style.display = "none";
-        if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+        if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return;
         const files = e.dataTransfer.files;
         if (files.length === 1) {
-            const f0path = window.api.getFilePath(files[0]);
+            const f0path = getFilePath(files[0]);
             if (f0path.endsWith(".zip") || f0path.endsWith(".mrpack")) {
                 const nameLower = files[0].name.toLowerCase();
                 if (
@@ -1468,7 +1464,7 @@ export function setupInstances(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         let added = 0;
         for (const file of files) {
-            const filePath = window.api.getFilePath(file);
+            const filePath = getFilePath(file);
             const rawName = path.basename(String(file.name || filePath || ""));
             const safeDropName = rawName.replace(/[^a-zA-Z0-9._\-+() ]/g, "_");
             if (!safeDropName || safeDropName === "." || safeDropName === "..") continue;
@@ -1488,8 +1484,8 @@ export function setupInstances(): void {
                               ? "shaderpacks"
                               : "resourcepacks";
                     const relSubDir = path.join("instances", window.safeDir(inst.name), subFolder);
-                    const cpRes = await window.api.copyFileToSandbox(filePath, safeDropName, relSubDir);
-                    if (cpRes && cpRes.success) {
+                    const cpRes = await copyFileToSandbox(filePath, safeDropName, relSubDir);
+                    if (cpRes?.success) {
                         added++;
                     }
                 }
@@ -1510,8 +1506,6 @@ export function setupInstances(): void {
             window.showToast(t("msg_err_format_drag", "Format non supporté (.jar ou .zip uniquement)."), "error");
         }
     });
-
-    if (window.api) {
         window.processAutoLaunch = (instName: string) => {
             const idx = store.allInstances.findIndex((i) => i.name === instName);
             if (idx !== -1) {
@@ -1550,7 +1544,7 @@ export function setupInstances(): void {
                     accNameEl.textContent = acc ? acc.name : "";
                 }
                 requestAnimationFrame(() => {
-                    window.api.send("overlay-ready");
+                    ipcSend("overlay-ready");
                 });
                 window.selectInstance(idx);
                 setTimeout(() => {
@@ -1559,7 +1553,7 @@ export function setupInstances(): void {
             }
         };
 
-        window.api.on("trigger-auto-launch", (instName: string) => {
+        ipcOn("trigger-auto-launch", (instName: string) => {
             if (!window._isStorageLoaded) {
                 window._pendingAutoLaunch = instName;
             } else {
@@ -1571,15 +1565,14 @@ export function setupInstances(): void {
             if (window._isAutoLaunch) {
                 window._isAutoLaunch = false;
                 const status = $("status-text");
-                if (status) status.innerText = t("status_error", "Erreur, redémarrage du launcher...");
+                if (status) status.textContent = t("status_error", "Erreur, redémarrage du launcher...");
                 const autoStatus = $("auto-status-text");
-                if (autoStatus) autoStatus.innerText = "Erreur ! Redémarrage...";
+                if (autoStatus) autoStatus.textContent = "Erreur ! Redémarrage...";
                 setTimeout(() => {
-                    if (window.api && window.api.send) window.api.send("relaunch-app");
+                    ipcSend("relaunch-app");
                 }, 3000);
             }
         };
-    }
 
     window.openContextMenu = (e: any, idx: number) => {
         e.preventDefault();
@@ -1608,11 +1601,11 @@ export function setupInstances(): void {
             if (ctxLaunch) {
                 if (isRunning) {
                     ctxLaunch.setAttribute("data-i18n", "btn_stop");
-                    ctxLaunch.innerText = window.t("btn_stop", "Arrêter");
+                    ctxLaunch.textContent = window.t("btn_stop", "Arrêter");
                     ctxLaunch.style.color = "#f87171";
                 } else {
                     ctxLaunch.setAttribute("data-i18n", "ctx_launch");
-                    ctxLaunch.innerText = window.t("ctx_launch", "Lancer");
+                    ctxLaunch.textContent = window.t("ctx_launch", "Lancer");
                     ctxLaunch.style.color = "";
                 }
             }
@@ -1633,8 +1626,8 @@ export function setupInstances(): void {
             if (deleteShortcutItem) deleteShortcutItem.style.display = hasShortcut ? "flex" : "none";
             if (hasShortcut) {
                 const safeShortcutName = inst.name.replace(/[<>:"/\\|?*\r\n\0'"`;$]/g, "").trim().substring(0, 100);
-                window.api.invoke("check-shortcut-exists", { safeName: safeShortcutName }).then((exists: boolean) => {
-                    if (exists === false && !!inst._hasDesktopShortcut) {
+                ipcInvoke("check-shortcut-exists", { safeName: safeShortcutName }).then((exists: boolean) => {
+                    if (exists === false && inst._hasDesktopShortcut) {
                         inst._hasDesktopShortcut = false;
                         window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
                         if (createShortcutItem) createShortcutItem.style.display = "flex";
@@ -1679,9 +1672,9 @@ export function setupInstances(): void {
     };
 
     async function getOrGenerateIconPath(inst: any): Promise<string | null> {
-        const instFolder = window.api.path.join(store.instancesRoot, window.safeDir(inst.name));
-        const pngPath = window.api.path.join(instFolder, "icon.png");
-        if (await window.api.fs.promises.exists(pngPath)) {
+        const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+        const pngPath = pathUtils.join(instFolder, "icon.png");
+        if (await fsUtils.exists(pngPath)) {
             return "file:///" + encodeURI(pngPath.replace(/\\/g, "/"));
         }
         const rawIcon = typeof inst.icon === "string" ? inst.icon : "";
@@ -1720,7 +1713,7 @@ export function setupInstances(): void {
                 const base64Png = canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
                 try {
                     const buffer = Uint8Array.from(atob(base64Png), (c) => c.charCodeAt(0));
-                    await window.api.fs.promises.writeFile(pngPath, buffer);
+                    await fsUtils.writeFile(pngPath, buffer);
                     resolve("file:///" + encodeURI(pngPath.replace(/\\/g, "/")));
                 } catch (_) {
                     resolve(null);
@@ -1736,7 +1729,7 @@ export function setupInstances(): void {
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
         const iconPath = await getOrGenerateIconPath(inst);
-        const res = await window.api.invoke("create-desktop-shortcut", {
+        const res = await ipcInvoke("create-desktop-shortcut", {
             instanceName: inst.name,
             iconPath,
         });
@@ -1754,7 +1747,7 @@ export function setupInstances(): void {
         const inst: any = store.allInstances[window.ctxTargetIdx];
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
-        const res = await window.api.invoke("delete-desktop-shortcut", { instanceName: inst.name });
+        const res = await ipcInvoke("delete-desktop-shortcut", { instanceName: inst.name });
         if (res?.success) {
             inst._hasDesktopShortcut = false;
             window.safeWriteJSONAsync(store.instanceFile, store.allInstances);

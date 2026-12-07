@@ -1,7 +1,8 @@
 import { store } from "../store.js";
+import { fsUtils, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 export function setup(): void {
     let _gallerySeq = 0;

@@ -1,14 +1,15 @@
 import type { MinecraftInstance } from "../types/models";
 import { store } from "../store.js";
 import { sysLog } from "../utils.js";
+import { ipcInvoke, pathUtils } from "../tauri/client";
 
-const path = window.api.path;
+const path = pathUtils;
 
 export function setup(): void {
     async function syncServersDat(inst: MinecraftInstance): Promise<void> {
         try {
             const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-            await window.api.invoke("sync-servers-dat", {
+            await ipcInvoke("sync-servers-dat", {
                 instanceDir: instDir,
                 servers: Array.isArray(inst.servers) ? inst.servers : [],
                 replace: true,
@@ -22,7 +23,7 @@ export function setup(): void {
         const input = document.getElementById("new-server-ip") as HTMLInputElement | null;
         const ip = input ? input.value.trim() : "";
         if (!ip) return;
-        const serverValid = /^[a-zA-Z0-9.\-]+(:\d{1,5})?$/.test(ip);
+        const serverValid = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(ip);
         if (!serverValid) {
             window.showToast(t("msg_err_server_invalid", "Adresse de serveur invalide."), "error");
             return;
@@ -51,7 +52,7 @@ export function setup(): void {
     window.removeServer = async (index: number) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
-        if (!inst || !inst.servers) return;
+        if (!inst?.servers) return;
         inst.servers.splice(index, 1);
         window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
         await syncServersDat(inst);
@@ -70,7 +71,7 @@ export function setup(): void {
     async function syncServersDatToStore(inst: MinecraftInstance): Promise<boolean> {
         try {
             const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-            const ips = await window.api.invoke("read-servers-dat-ips", { instanceDir: instDir });
+            const ips = await ipcInvoke("read-servers-dat-ips", { instanceDir: instDir });
             if (!Array.isArray(ips) || ips.length === 0) return false;
             if (!inst.servers) inst.servers = [];
             let changed = false;
@@ -145,7 +146,7 @@ export function setup(): void {
     window.pingServers = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
-        if (!inst || !inst.servers || inst.servers.length === 0) return;
+        if (!inst?.servers || inst.servers.length === 0) return;
         if (_pingAbortController) _pingAbortController.abort();
         const controller = new AbortController();
         _pingAbortController = controller;
@@ -168,7 +169,7 @@ export function setup(): void {
             const statusDiv = document.getElementById(`srv-ping-${i}`);
             if (!statusDiv || signal.aborted) return;
             try {
-                const res = await window.api.invoke("ping-server", ip);
+                const res = await ipcInvoke("ping-server", ip);
                 if (signal.aborted) return;
                 if (store.selectedInstanceIdx === null) return;
                 const currentInst = store.allInstances[store.selectedInstanceIdx];

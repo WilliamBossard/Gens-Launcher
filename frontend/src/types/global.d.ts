@@ -1,5 +1,5 @@
-import type { GensLauncherApi, ToastType } from "./ipc";
-import type { MinecraftInstance, MinecraftAccount } from "./models";
+import type { GensLauncherApi, } from "./ipc";
+import type { MinecraftInstance, } from "./models";
 
 declare global {
   // Global functions accessible directly or via window
@@ -63,7 +63,7 @@ declare global {
     checkAchievement: (id: string) => void;
     checkOffline: (e?: any) => boolean;
     openDir: (subDir: string) => Promise<void>;
-    openSystemPath: (p: string) => void | Promise<any>;
+    openSystemPath: (p: string) => undefined | Promise<any>;
     getHorizonDir: () => string;
     getHorizonLegacyBinDir: () => string;
     resolveHorizonFilePath: (category: 'root' | 'auth' | 'metadata' | 'manifests' | 'cache', fileName: string) => Promise<string>;
@@ -284,5 +284,3 @@ declare global {
     fetchLoaderVersions: (loader: string, mcVer: string) => Promise<string[]>;
   }
 }
-
-export {};

@@ -3,9 +3,10 @@ import { store } from "../store.js";
 import { sysLog, yieldUI } from "../utils.js";
 import { showJavaTypeModal } from "./ModalManager";
 import { hasSystemJavaForVersion } from "./settings/JavaScanner";
+import { clipboardUtils, copyImageToSandbox, fsUtils, getBootInfo, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils, writeSecureJson } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 const $ = (id: string): any => document.getElementById(id);
 const translate = (k: string, fallback = ""): string => (window.t ? window.t(k, fallback) : fallback || k);
 
@@ -18,8 +19,7 @@ export function setupSettings(): void {
     window.updateJavaButtonsDisplay = async () => {
         let cachedScanRes: any = null;
         const javaVersions = [25, 21, 17, 8];
-        const managedStatus: Record<string, boolean> = await window.api
-            .invoke("get-managed-java-status", { versions: javaVersions })
+        const managedStatus: Record<string, boolean> = await ipcInvoke("get-managed-java-status", { versions: javaVersions })
             .catch(() => ({}));
         for (const v of javaVersions) {
             const btn = $("btn-dl-java-" + v);
@@ -28,9 +28,9 @@ export function setupSettings(): void {
             let isSystemInstalled = false;
             if (!isLauncherInstalled) {
                 try {
-                    if (!cachedScanRes) cachedScanRes = await window.api.invoke("scan-java-versions");
+                    if (!cachedScanRes) cachedScanRes = await ipcInvoke("scan-java-versions");
                     const res = cachedScanRes;
-                    if (res && res.success) {
+                    if (res?.success) {
                         isSystemInstalled = hasSystemJavaForVersion(res.paths, v);
                     }
                 } catch (err: any) {
@@ -42,7 +42,7 @@ export function setupSettings(): void {
 
             if (isLauncherInstalled) {
                 btn.setAttribute("data-i18n", "btn_java_delete");
-                btn.innerText = translate("btn_java_delete", "Supprimer");
+                btn.textContent = translate("btn_java_delete", "Supprimer");
                 btn.style.color = "#f87171";
                 btn.style.borderColor = "#f87171";
                 btn.disabled = false;
@@ -51,7 +51,7 @@ export function setupSettings(): void {
                 btn.onclick = () => window.deleteJava(v);
             } else if (isSystemInstalled) {
                 btn.setAttribute("data-i18n", "btn_java_installed");
-                btn.innerText = translate("btn_java_installed", "Installé (Système)");
+                btn.textContent = translate("btn_java_installed", "Installé (Système)");
                 btn.style.color = "#17B139";
                 btn.style.borderColor = "#17B139";
                 btn.disabled = true;
@@ -59,7 +59,7 @@ export function setupSettings(): void {
                 btn.classList.remove("offline-disabled");
             } else {
                 btn.setAttribute("data-i18n", "btn_java_dl");
-                btn.innerText = translate("btn_java_dl", "Télécharger");
+                btn.textContent = translate("btn_java_dl", "Télécharger");
                 btn.style.color = "";
                 btn.style.borderColor = "";
                 btn.disabled = false;
@@ -79,7 +79,7 @@ export function setupSettings(): void {
 
     window.openGlobalSettings = () => {
         $("modal-settings").style.display = "flex";
-        $("current-app-version").innerText = window.api.version || "1.0.0";
+        $("current-app-version").textContent = getBootInfo().version || "1.0.0";
         window.renderUpdateTab();
         if (window.populateLangDropdown) window.populateLangDropdown();
         $("global-ram-input").value = store.globalSettings.defaultRam;
@@ -145,10 +145,10 @@ export function setupSettings(): void {
     };
 
     const persistSettingsAndCfKey = async (): Promise<void> => {
-        if (store.cfApiKeyFile && window.api?.security?.writeJSON) {
+        if (store.cfApiKeyFile && writeSecureJson) {
             try {
                 if (store.globalSettings.cfApiKey) {
-                    await window.api.security.writeJSON(store.cfApiKeyFile, { cfApiKey: store.globalSettings.cfApiKey });
+                    await writeSecureJson(store.cfApiKeyFile, { cfApiKey: store.globalSettings.cfApiKey });
                 } else if (await window.existsSafe(store.cfApiKeyFile)) {
                     await fs.promises.rm(store.cfApiKeyFile, { force: true });
                 }
@@ -175,8 +175,8 @@ export function setupSettings(): void {
         store.globalSettings.disableTransparency = $("global-disable-transparency").value === "true";
         store.globalSettings.offlineMode = $("global-offline-mode").value === "true";
         if ($("global-fast-verify")) store.globalSettings.fastSizeOnly = $("global-fast-verify").value === "true";
-        window.api.send("set-auto-download", store.globalSettings.autoDownloadUpdates);
-        window.api.send("set-offline-mode", store.globalSettings.offlineMode);
+        ipcSend("set-auto-download", store.globalSettings.autoDownloadUpdates);
+        ipcSend("set-offline-mode", store.globalSettings.offlineMode);
         if (window.updateOfflineUIState) window.updateOfflineUIState();
         if (!store.globalSettings.offlineMode && window.checkRealInternet) window.checkRealInternet();
         if (window.checkServerStatus) window.checkServerStatus();
@@ -195,7 +195,7 @@ export function setupSettings(): void {
             const resolvedCand = path.resolve(candidatePath);
             const resolvedRoot = path.resolve(store.dataDir);
             const sameDir =
-                window.api.platform === "win32"
+                getBootInfo().platform === "win32"
                     ? path.dirname(resolvedCand).toLowerCase() === resolvedRoot.toLowerCase()
                     : path.dirname(resolvedCand) === resolvedRoot;
             return sameDir && /^background_copy\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(path.basename(resolvedCand));
@@ -205,7 +205,7 @@ export function setupSettings(): void {
         const prevBg = store.globalSettings.theme?.bg || "";
         if (bgPath) {
             if (!window.isPathInsideDir(bgPath, store.dataDir)) {
-                const result = await window.api.copyImageToSandbox(bgPath, "background_copy");
+                const result = await copyImageToSandbox(bgPath, "background_copy");
                 if (result.success) {
                     if (prevBg && isManagedBgFile(prevBg) && prevBg !== result.destPath) {
                         try {
@@ -235,9 +235,9 @@ export function setupSettings(): void {
         store.globalSettings.theme = {
             accent,
             bg: bgPath,
-            dim: Math.max(0, Math.min(0.95, isNaN(rawDim) ? 0.5 : rawDim)),
-            blur: Math.max(0, Math.min(50, isNaN(rawBlur) ? 5 : rawBlur)),
-            panelOpacity: Math.max(0.1, Math.min(1, isNaN(rawOp) ? 0.6 : rawOp)),
+            dim: Math.max(0, Math.min(0.95, Number.isNaN(rawDim) ? 0.5 : rawDim)),
+            blur: Math.max(0, Math.min(50, Number.isNaN(rawBlur) ? 5 : rawBlur)),
+            panelOpacity: Math.max(0.1, Math.min(1, Number.isNaN(rawOp) ? 0.6 : rawOp)),
         };
         await persistSettingsAndCfKey();
         if (window.updateNetworkUI) window.updateNetworkUI();
@@ -249,7 +249,7 @@ export function setupSettings(): void {
     window.saveDefaultOptions = async () => {
         const idx = $("global-options-source").value;
         if (idx === "none") {
-            await window.api.invoke("set-default-instance-profile", { kind: "options", instanceDir: null });
+            await ipcInvoke("set-default-instance-profile", { kind: "options", instanceDir: null });
             store.globalSettings.defaultOptionsInstance = null;
             await persistSettingsAndCfKey();
             window.showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
@@ -258,7 +258,7 @@ export function setupSettings(): void {
         if (idx === "") return;
         const inst = store.allInstances[idx];
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        const ok = await window.api.invoke("set-default-instance-profile", { kind: "options", instanceDir: instDir });
+        const ok = await ipcInvoke("set-default-instance-profile", { kind: "options", instanceDir: instDir });
         if (ok) {
             store.globalSettings.defaultOptionsInstance = inst.name;
             await persistSettingsAndCfKey();
@@ -271,7 +271,7 @@ export function setupSettings(): void {
     window.saveDefaultServers = async () => {
         const idx = $("global-servers-source").value;
         if (idx === "none") {
-            await window.api.invoke("set-default-instance-profile", { kind: "servers", instanceDir: null });
+            await ipcInvoke("set-default-instance-profile", { kind: "servers", instanceDir: null });
             store.globalSettings.defaultServersInstance = null;
             await persistSettingsAndCfKey();
             window.showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
@@ -281,7 +281,7 @@ export function setupSettings(): void {
         const inst = store.allInstances[parseInt(idx, 10)];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
-        const ok = await window.api.invoke("set-default-instance-profile", { kind: "servers", instanceDir: instDir });
+        const ok = await ipcInvoke("set-default-instance-profile", { kind: "servers", instanceDir: instDir });
         if (ok) {
             store.globalSettings.defaultServersInstance = inst.name;
             await persistSettingsAndCfKey();
@@ -294,9 +294,9 @@ export function setupSettings(): void {
     window.addCustomJava = (input: HTMLInputElement, selectId: string) => {
         const file = input.files?.[0];
         if (!file) return;
-        const filePath = typeof file === "string" ? file : window.api.getFilePath(file);
+        const filePath = typeof file === "string" ? file : getFilePath(file);
         input.value = "";
-        const baseName = window.api.path.basename(filePath).toLowerCase();
+        const baseName = pathUtils.basename(filePath).toLowerCase();
         const validNames = ["java", "javaw", "java.exe", "javaw.exe"];
         if (!validNames.includes(baseName)) {
             window.showToast(translate("msg_err_java", "Erreur Java") + ` : "${baseName}" n'est pas un exécutable Java valide.`, "error");
@@ -308,7 +308,7 @@ export function setupSettings(): void {
         if (!exists) {
             const opt = document.createElement("option");
             opt.value = filePath;
-            opt.innerText = window.getFriendlyJavaName(filePath) + translate("lbl_manual", " (Manuel)");
+            opt.textContent = window.getFriendlyJavaName(filePath) + translate("lbl_manual", " (Manuel)");
             selectEl.appendChild(opt);
         }
         selectEl.value = filePath;
@@ -341,7 +341,7 @@ export function setupSettings(): void {
         if (_javaScanInProgress) return;
         _javaScanInProgress = true;
         try {
-            if (!silent) $("status-text").innerText = translate("msg_search_java");
+            if (!silent) $("status-text").textContent = translate("msg_search_java");
             const selectId = targetSelectId || ($("modal-settings").style.display === "flex" ? "global-java" : "edit-javapath");
             const selectEl = $(selectId) as HTMLSelectElement | null;
             if (!selectEl) return;
@@ -357,12 +357,12 @@ export function setupSettings(): void {
 
             let found = 0;
             try {
-                const result = await window.api.invoke("scan-java-versions", { forceRefresh: Boolean(forceRescan) });
-                if (result && result.success && result.paths) {
+                const result = await ipcInvoke("scan-java-versions", { forceRefresh: Boolean(forceRescan) });
+                if (result?.success && result.paths) {
                     for (const full of result.paths) {
                         const opt = document.createElement("option");
                         opt.value = full;
-                        opt.innerText = window.getFriendlyJavaName(full);
+                        opt.textContent = window.getFriendlyJavaName(full);
                         selectEl.appendChild(opt);
                         found++;
                     }
@@ -376,7 +376,7 @@ export function setupSettings(): void {
                 if (!exists) {
                     const opt = document.createElement("option");
                     opt.value = savedValue;
-                    opt.innerText = window.getFriendlyJavaName(savedValue) + window.t("lbl_manual", " (Manuel)");
+                    opt.textContent = window.getFriendlyJavaName(savedValue) + window.t("lbl_manual", " (Manuel)");
                     selectEl.appendChild(opt);
                 }
             }
@@ -384,7 +384,7 @@ export function setupSettings(): void {
             selectEl.value = savedValue || selectEl.value;
             _javaScanDone = true;
             if (!silent) window.showToast(`${found} ${translate("msg_java_found")}`, "info");
-            $("status-text").innerText = translate("status_ready", "Prêt");
+            $("status-text").textContent = translate("status_ready", "Prêt");
         } finally {
             _javaScanInProgress = false;
         }
@@ -401,8 +401,8 @@ export function setupSettings(): void {
             window.showLoading(translate("msg_deleting", "Suppression en cours..."));
             await yieldUI();
             try {
-                const delRes = await window.api.invoke("java:delete", { version: Number(version) });
-                if (!delRes || !delRes.success) {
+                const delRes = await ipcInvoke("java:delete", { version: Number(version) });
+                if (!delRes?.success) {
                     throw new Error(delRes?.error || "Impossible de supprimer Java.");
                 }
                 if (
@@ -435,20 +435,20 @@ export function setupSettings(): void {
         window.showLoading(translate("msg_dl_java", "Téléchargement de Java") + ` ${version} (${type.toUpperCase()})...`);
         await yieldUI();
         const progressId = `java-${type}-${version}-${Date.now()}`;
-        const unsubscribeDl = window.api.on("download-progress", (p: any) => {
+        const unsubscribeDl = ipcOn("download-progress", (p: any) => {
             if (p?.progressId !== progressId) return;
             const percentElement = $("loading-percent");
             if (percentElement && p.totalBytes > 0) {
-                percentElement.innerText = p.percent + "%";
+                percentElement.textContent = p.percent + "%";
             }
         });
         try {
-            const installRes = await window.api.invoke("java:install-adoptium", {
+            const installRes = await ipcInvoke("java:install-adoptium", {
                 version: Number(version),
                 type,
                 progressId,
             });
-            if (!installRes || !installRes.success || !installRes.exePath) {
+            if (!installRes?.success || !installRes.exePath) {
                 throw new Error(installRes?.error || translate("msg_err_java_not_found", "Exécutable Java introuvable."));
             }
             const exePath = installRes.exePath;
@@ -467,7 +467,7 @@ export function setupSettings(): void {
         } finally {
             if (unsubscribeDl) unsubscribeDl();
             const percentElement = $("loading-percent");
-            if (percentElement) percentElement.innerText = "";
+            if (percentElement) percentElement.textContent = "";
             _downloadJavaInProgress = false;
             window.hideLoading();
         }
@@ -475,12 +475,12 @@ export function setupSettings(): void {
 
     window.checkLauncherUpdates = async () => {
         const statusDiv = $("update-status");
-        if (statusDiv) statusDiv.innerText = translate("msg_check_updates");
+        if (statusDiv) statusDiv.textContent = translate("msg_check_updates");
         try {
-            const res = await window.api.invoke("check-for-updates");
-            if (!res.success && statusDiv) statusDiv.innerText = translate("msg_update_check_error");
+            const res = await ipcInvoke("check-for-updates");
+            if (!res.success && statusDiv) statusDiv.textContent = translate("msg_update_check_error");
         } catch (_) {
-            if (statusDiv) statusDiv.innerText = translate("msg_update_unreachable");
+            if (statusDiv) statusDiv.textContent = translate("msg_update_unreachable");
         }
     };
 
@@ -488,7 +488,7 @@ export function setupSettings(): void {
         const btn = $("btn-export-diagnostic");
         if (btn) btn.disabled = true;
         try {
-            const res = await window.api.invoke("system:export-diagnostic");
+            const res = await ipcInvoke("system:export-diagnostic");
             if (res?.canceled) return;
             if (res?.success) {
                 window.showToast(translate("msg_diagnostic_exported", "Rapport de diagnostic exporté avec succès."), "success");
@@ -511,8 +511,8 @@ export function setupSettings(): void {
         if (store.pendingLauncherUpdate) {
             if (container) container.style.display = "block";
             if (checkBtn) checkBtn.style.display = "none";
-            if (verBadge) verBadge.innerText = "v" + store.pendingLauncherUpdate.version;
-            if (changelog) changelog.innerText = (store.pendingLauncherUpdate.releaseNotes || "").replace(/<\/?[^>]+(>|$)/g, "");
+            if (verBadge) verBadge.textContent = "v" + store.pendingLauncherUpdate.version;
+            if (changelog) changelog.textContent = (store.pendingLauncherUpdate.releaseNotes || "").replace(/<\/?[^>]+(>|$)/g, "");
             if (tabBadge) tabBadge.style.display = "block";
         } else {
             if (container) container.style.display = "none";
@@ -524,39 +524,39 @@ export function setupSettings(): void {
         const btn = $("btn-start-update");
         const statusDiv = $("update-status");
         if (btn) btn.disabled = true;
-        if (window.api.platform === "darwin") {
-            window.api.shell.openExternal("https://github.com/WilliamBossard/Gens-Launcher/releases/latest");
+        if (getBootInfo().platform === "darwin") {
+            shellUtils.openExternal("https://github.com/WilliamBossard/Gens-Launcher/releases/latest");
             return;
         }
 
-        const isLinuxDeb = window.api.platform === "linux" && !window._isAppImage;
+        const isLinuxDeb = getBootInfo().platform === "linux" && !window._isAppImage;
         if (isLinuxDeb) {
-            if (statusDiv) statusDiv.innerText = translate("msg_update_apt_starting", "Installation APT en cours...");
+            if (statusDiv) statusDiv.textContent = translate("msg_update_apt_starting", "Installation APT en cours...");
             try {
-                const result = await window.api.invoke("do-deb-update");
-                if (result && result.success) {
-                    if (statusDiv) statusDiv.innerText = translate("msg_update_apt_done", "Mise à jour installée ! Relancement...");
+                const result = await ipcInvoke("do-deb-update");
+                if (result?.success) {
+                    if (statusDiv) statusDiv.textContent = translate("msg_update_apt_done", "Mise à jour installée ! Relancement...");
                     setTimeout(() => {
-                        window.api.send("relaunch-app");
+                        ipcSend("relaunch-app");
                     }, 1000);
                 } else if (result && result.errorCode === "NOT_DEB") {
                     if (btn) btn.disabled = false;
-                    if (statusDiv) statusDiv.innerText = translate("msg_update_manual_linux", "Téléchargement manuel requis sur cette distribution Linux.");
-                    window.api.shell.openExternal("https://github.com/WilliamBossard/Gens-Launcher/releases/latest");
+                    if (statusDiv) statusDiv.textContent = translate("msg_update_manual_linux", "Téléchargement manuel requis sur cette distribution Linux.");
+                    shellUtils.openExternal("https://github.com/WilliamBossard/Gens-Launcher/releases/latest");
                 } else {
-                    const errMsg = result && result.error ? result.error : "Erreur inconnue";
-                    if (statusDiv) statusDiv.innerText = translate("msg_update_apt_error", "Erreur APT : ") + errMsg;
+                    const errMsg = result?.error ? result.error : "Erreur inconnue";
+                    if (statusDiv) statusDiv.textContent = translate("msg_update_apt_error", "Erreur APT : ") + errMsg;
                     if (btn) btn.disabled = false;
                     window.showToast(translate("msg_update_apt_error", "Erreur lors de la mise à jour APT"), "error");
                 }
             } catch (e: any) {
-                if (statusDiv) statusDiv.innerText = "Erreur : " + e.message;
+                if (statusDiv) statusDiv.textContent = "Erreur : " + e.message;
                 if (btn) btn.disabled = false;
             }
             return;
         }
 
-        window.api.send("download-update");
+        ipcSend("download-update");
     };
 }
 
@@ -617,7 +617,7 @@ export function setupHorizonSettings(): void {
         const container = $("horizon-container");
         if (!container) return;
         const seq = ++_horizonUiSeq;
-        const status = await window.api.invoke("check-horizon-status");
+        const status = await ipcInvoke("check-horizon-status");
         if (seq !== _horizonUiSeq) return;
         if (!status.installed) {
             container.innerHTML = `
@@ -629,7 +629,7 @@ export function setupHorizonSettings(): void {
             container.querySelector("#btn-horizon-install-cta")?.addEventListener("click", () => window.handleHorizonInstall());
             return;
         }
-        const hSettings = await window.api.invoke("get-horizon-settings");
+        const hSettings = await ipcInvoke("get-horizon-settings");
         if (seq !== _horizonUiSeq) return;
 
         window.saveHorizonConfig = async (key: string, value: any) => {
@@ -637,7 +637,7 @@ export function setupHorizonSettings(): void {
             if (value === "true") val = true;
             if (value === "false") val = false;
             hSettings[key] = val;
-            const res = await window.api.invoke("save-horizon-settings", hSettings);
+            const res = await ipcInvoke("save-horizon-settings", hSettings);
             if (res.success) {
                 window.invalidateCloudCache?.();
                 if (key === "systemEnabled") {
@@ -695,8 +695,8 @@ export function setupHorizonSettings(): void {
             if (await window.showCustomConfirm(confirmMsg, true)) {
                 try {
                     const provider = currentProvider || "google";
-                    const res = await window.api.invoke("horizon:disconnect", { provider });
-                    if (!res || !res.success) {
+                    const res = await ipcInvoke("horizon:disconnect", { provider });
+                    if (!res?.success) {
                         throw new Error(res?.error || "Échec de la déconnexion Horizon.");
                     }
                     window._lastQuotaHtml = "";
@@ -898,7 +898,7 @@ export function setupHorizonSettings(): void {
         container.querySelector("#btn-horizon-disconnect")?.addEventListener("click", () => window.disconnectHorizon());
         container.querySelector("#btn-horizon-link")?.addEventListener("click", () => window.runHorizonLogin($("horizon-provider-select")?.value));
         container.querySelector("#btn-horizon-update")?.addEventListener("click", (e: Event) => {
-            if (window.checkOffline && window.checkOffline(e)) return;
+            if (window.checkOffline?.(e)) return;
             window.handleHorizonInstall();
         });
         container
@@ -944,8 +944,8 @@ export function setupHorizonSettings(): void {
         container.querySelector("#btn-horizon-set-e2e")?.addEventListener("click", async () => {
             const inp = $("horizon-e2e-passphrase-input") as HTMLInputElement | null;
             const pass = inp ? inp.value.trim() : "";
-            const res = await window.api.invoke("horizon:set-e2e-key", { passphrase: pass });
-            if (res && res.success) {
+            const res = await ipcInvoke("horizon:set-e2e-key", { passphrase: pass });
+            if (res?.success) {
                 if (inp) inp.value = "";
                 window.showToast(`${translate("horizon_e2e_saved", "Clé E2E enregistrée et protégée localement.")}`, "success");
             } else {
@@ -953,7 +953,7 @@ export function setupHorizonSettings(): void {
             }
         });
         container.querySelector("#btn-horizon-show-e2e")?.addEventListener("click", async () => {
-            const res = await window.api.invoke("horizon:get-e2e-key");
+            const res = await ipcInvoke("horizon:get-e2e-key");
             const pass = res?.passphrase;
             if (!res?.success) {
                 if (res?.error) window.showToast(res.error, "error");
@@ -963,8 +963,8 @@ export function setupHorizonSettings(): void {
                 window.showToast(translate("horizon_e2e_none", "Aucune clé E2E configurée pour le moment."), "info");
                 return;
             }
-            if (window.api.clipboard?.writeText) {
-                await window.api.clipboard.writeText(pass);
+            if (clipboardUtils.writeText) {
+                await clipboardUtils.writeText(pass);
             }
             window.showToast(`${translate("horizon_e2e_copied", "Clé de récupération copiée dans le presse-papier :")} ${pass}`, "success");
         });
@@ -973,7 +973,7 @@ export function setupHorizonSettings(): void {
             if (window.horizonScheduleCloudRefresh) {
                 window.horizonScheduleCloudRefresh({ refreshQuota: true });
             } else {
-                window.api.invoke("call-horizon", ["--sync", "--list"]).catch((e: any) => {
+                ipcInvoke("call-horizon", ["--sync", "--list"]).catch((e: any) => {
                     if (typeof sysLog !== "undefined") sysLog("Erreur Horizon sync list: " + e.message, true);
                 });
             }
@@ -1002,13 +1002,13 @@ export function setupHorizonSettings(): void {
         for (const f of cacheFiles) {
             const candidates = [
                 window.getHorizonWritePath("cache", f),
-                window.api.path.join(store.dataDir, "Horizon", f),
-                window.api.path.join(store.dataDir, "bin", f),
+                pathUtils.join(store.dataDir, "Horizon", f),
+                pathUtils.join(store.dataDir, "bin", f),
             ];
             for (const cp of candidates) {
                 if (await window.existsSafe(cp)) {
                     try {
-                        await window.api.fs.promises.unlink(cp);
+                        await fsUtils.unlink(cp);
                     } catch (_: any) {
                         if (_ && _.code !== "ENOENT") console.warn("Ignored error in SettingsUI.ts:", _);
                     }
@@ -1026,7 +1026,7 @@ export function setupHorizonSettings(): void {
             return;
         }
         window.showToast(translate("msg_opening_browser_login", "Ouverture du navigateur pour connexion..."), "info");
-        await window.api.invoke("call-horizon", ["--login", `--provider=${provider}`]);
+        await ipcInvoke("call-horizon", ["--login", `--provider=${provider}`]);
         await window.refreshHorizonUI();
     };
 
@@ -1042,14 +1042,14 @@ export function setupHorizonSettings(): void {
         if (action === "sync") {
             try {
                 const [hSettings, hStatus] = await Promise.all([
-                    window.api.invoke("get-horizon-settings"),
-                    window.api.invoke("check-horizon-status"),
+                    ipcInvoke("get-horizon-settings"),
+                    ipcInvoke("check-horizon-status"),
                 ]);
                 const hv = String(hStatus?.localVersion || "").replace(/^v/i, "").split(/[-+]/)[0].trim();
                 const [maj = 0, min = 0, pat = 0] = hv ? hv.split(".").map((n: string) => parseInt(n, 10) || 0) : [0, 0, 0];
                 const is143 = maj > 1 || (maj === 1 && (min > 4 || (min === 4 && pat >= 3)));
                 if (is143 && hSettings && hSettings.dryRunPreview === true) {
-                    const prevRes = await window.api.invoke("call-horizon", ["--sync", "--dry-run"]);
+                    const prevRes = await ipcInvoke("call-horizon", ["--sync", "--dry-run"]);
                     const prevJson = prevRes?.lastJson as any;
                     const items = prevJson?.items;
                     if (Array.isArray(items) && items.length === 0) {
@@ -1080,7 +1080,7 @@ export function setupHorizonSettings(): void {
             }
         }
 
-        await window.api.invoke("call-horizon", `--${action}`);
+        await ipcInvoke("call-horizon", `--${action}`);
         if (action === "sync" || action === "upload") {
             if (action === "sync") {
                 await mergeInstanceConfigFromDisk(null);
@@ -1105,8 +1105,8 @@ export function setupHorizonSettings(): void {
         if (_isHorizonCleaning) return;
         _isHorizonCleaning = true;
         try {
-            const status = await window.api.invoke("check-horizon-status");
-            if (!status || !status.installed) {
+            const status = await ipcInvoke("check-horizon-status");
+            if (!status?.installed) {
                 if (window.showToast) window.showToast(translate("horizon_not_installed", "Module Cloud non détecté"), "error");
                 return;
             }
@@ -1116,11 +1116,11 @@ export function setupHorizonSettings(): void {
             }
 
             if (window.showLoading) window.showLoading(translate("horizon_cleaning_preview", "Analyse du stockage Cloud en cours..."));
-            const previewRes = await window.api.invoke("call-horizon", ["--clean"]);
+            const previewRes = await ipcInvoke("call-horizon", ["--clean"]);
             if (window.hideLoading) window.hideLoading();
 
             const previewLast = previewRes?.lastJson as any;
-            if (!previewRes || previewRes.exitCode !== 0 || !previewLast || previewLast.type === "ERROR") {
+            if (previewRes?.exitCode !== 0 || !previewLast || previewLast.type === "ERROR") {
                 const errMsg = previewLast?.message || translate("horizon_cleaning_error", "Erreur lors du nettoyage du Cloud.");
                 if (window.showToast) window.showToast(errMsg, "error");
                 return;
@@ -1148,11 +1148,11 @@ export function setupHorizonSettings(): void {
 
             if (await window.showCustomConfirm(confirmMsg, true)) {
                 if (window.showLoading) window.showLoading(translate("horizon_cleaning_exec", "Nettoyage du Cloud en cours..."));
-                const applyRes = await window.api.invoke("call-horizon", ["--clean", "--apply"]);
+                const applyRes = await ipcInvoke("call-horizon", ["--clean", "--apply"]);
                 if (window.hideLoading) window.hideLoading();
 
                 const applyLast = applyRes?.lastJson as any;
-                if (!applyRes || applyRes.exitCode !== 0 || !applyLast || applyLast.type === "ERROR") {
+                if (applyRes?.exitCode !== 0 || !applyLast || applyLast.type === "ERROR") {
                     const errMsg = applyLast?.message || translate("horizon_cleaning_error", "Erreur lors du nettoyage du Cloud.");
                     if (window.showToast) window.showToast(errMsg, "error");
                     return;
@@ -1183,10 +1183,10 @@ export function setupHorizonSettings(): void {
         const horizonProgressHandler = (pct: number) => {
             window.updateLoadingPercent(pct, translate("btn_install_horizon", "Installation de Horizon...") + ` (${pct}%)`);
         };
-        const unsubscribeProgress = window.api.on("horizon-install-progress", horizonProgressHandler);
+        const unsubscribeProgress = ipcOn("horizon-install-progress", horizonProgressHandler);
 
         try {
-            const res = await window.api.invoke("install-horizon");
+            const res = await ipcInvoke("install-horizon");
             if (unsubscribeProgress) unsubscribeProgress();
             window.hideLoading();
             if (res.success) {

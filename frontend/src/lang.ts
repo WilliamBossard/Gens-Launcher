@@ -12,7 +12,7 @@ export async function setupLang(): Promise<void> {
                 if (el instanceof HTMLInputElement && el.type === "text") {
                     el.placeholder = store.currentLangObj[key];
                 } else {
-                    el.innerText = store.currentLangObj[key];
+                    el.textContent = store.currentLangObj[key];
                 }
             }
         });
@@ -30,7 +30,7 @@ export async function setupLang(): Promise<void> {
         });
 
         const cv = document.getElementById("current-app-version");
-        if (cv) cv.innerText = `v${getBootInfo().version}`;
+        if (cv) cv.textContent = `v${getBootInfo().version}`;
         if (window.updateLaunchButton) window.updateLaunchButton();
         if (window.updateRPC) window.updateRPC();
     };
@@ -119,7 +119,7 @@ export async function setupLang(): Promise<void> {
                 const code = f.replace(".json", "");
                 const opt = document.createElement("option");
                 opt.value = code;
-                opt.innerText = code.toUpperCase();
+                opt.textContent = code.toUpperCase();
                 if (code === store.globalSettings.language) opt.selected = true;
                 select.appendChild(opt);
             });

@@ -1,4 +1,5 @@
 import { store } from "./store";
+import { dialogUtils, getBootInfo, getFilePath } from "./tauri/client";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
 
@@ -37,10 +38,9 @@ document.addEventListener("DOMContentLoaded", () => {
         window.openBuilderModal();
     });
     $("btn-import-upload")?.addEventListener("click", async () => {
-        const dialogApi = (window.api as any)?.dialog;
-        if (dialogApi && typeof dialogApi.openFile === "function") {
+        if (typeof dialogUtils.openFile === "function") {
             try {
-                const selectedPath = await dialogApi.openFile({
+                const selectedPath = await dialogUtils.openFile({
                     title: window.t ? window.t("toolbar_import", "Importer un Modpack") : "Importer un Modpack",
                     filters: [{ name: "Modpacks (.zip, .mrpack)", extensions: ["zip", "mrpack"] }],
                 });
@@ -112,10 +112,9 @@ document.addEventListener("DOMContentLoaded", () => {
         fallbackClick: () => void,
         onPicked: (p: string) => void | Promise<void>,
     ): Promise<void> => {
-        const dialogApi = (window.api as any)?.dialog;
-        if (dialogApi && typeof dialogApi.openFile === "function") {
+        if (typeof dialogUtils.openFile === "function") {
             try {
-                const selectedPath = await dialogApi.openFile(opts);
+                const selectedPath = await dialogUtils.openFile(opts);
                 if (selectedPath) await onPicked(selectedPath);
                 return;
             } catch (_) {
@@ -126,7 +125,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     const javaDialogOpts = () => ({
         title: window.t ? window.t("lbl_select_java", "Sélectionner l'exécutable Java") : "Sélectionner Java",
-        filters: window.api?.platform === "win32" ? [{ name: "Java (java.exe, javaw.exe)", extensions: ["exe"] }] : undefined,
+        filters: getBootInfo().platform === "win32" ? [{ name: "Java (java.exe, javaw.exe)", extensions: ["exe"] }] : undefined,
     });
     const imageDialogOpts = () => ({
         title: window.t ? window.t("lbl_select_image", "Sélectionner une image") : "Sélectionner une image",
@@ -264,7 +263,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("custom-java-file")?.addEventListener("change", (e: any) => window.addCustomJava(e.target, "global-java"));
     $("bg-upload")?.addEventListener("change", (e: any) => {
         const p = $("global-bg-path") as HTMLInputElement | null;
-        if (p && e.target.files[0]) p.value = window.api.getFilePath(e.target.files[0]);
+        if (p && e.target.files[0]) p.value = getFilePath(e.target.files[0]);
     });
     $("edit-mc-version")?.addEventListener("change", () => window.updateEditLoaderVersions());
     $("edit-show-snapshots")?.addEventListener("change", () => window.toggleEditSnapshots());

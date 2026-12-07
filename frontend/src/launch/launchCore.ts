@@ -1,8 +1,9 @@
 import { store } from "../store.js";
 import { sysLog, yieldUI } from "../utils.js";
+import { fsUtils, getBootInfo, ipcInvoke, ipcOn, osUtils, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 const INSTANCE_CONFIG_KEYS = [
     "version",
@@ -152,10 +153,10 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
                         if (key === "javaPath" && cloudConfig.javaPath) {
                             const normPath = (s: string): string => {
                                 const resolved = path.resolve(s);
-                                return window.api.platform === "win32" ? resolved.toLowerCase() : resolved;
+                                return getBootInfo().platform === "win32" ? resolved.toLowerCase() : resolved;
                             };
                             const cand = normPath(cloudConfig.javaPath);
-                            const homedir = window.api?.os?.userInfo?.()?.homedir || "";
+                            const homedir = osUtils.userInfo?.()?.homedir || "";
                             const blockedBases = [
                                 store.instancesRoot,
                                 homedir ? path.join(homedir, "Downloads") : "",
@@ -163,7 +164,7 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
                             ]
                                 .filter(Boolean)
                                 .map(normPath);
-                            const sep = window.api.platform === "win32" ? "\\" : "/";
+                            const sep = getBootInfo().platform === "win32" ? "\\" : "/";
                             if (blockedBases.some((b) => cand === b || cand.startsWith(b + sep))) {
                                 sysLog(`[HORIZON] Bloqué javaPath du cloud dans un répertoire non fiable : "${cloudConfig.javaPath}"`, true);
                                 continue;
@@ -232,7 +233,7 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
 
 export async function getCloudSettings(): Promise<{ systemEnabled: boolean; autoSync: boolean; autoUpload: boolean }> {
     try {
-        const hSettings = await window.api.invoke("get-horizon-settings");
+        const hSettings = await ipcInvoke("get-horizon-settings");
         return {
             systemEnabled: hSettings.systemEnabled === true || hSettings.systemEnabled === "true",
             autoSync: hSettings.autoSync === true || hSettings.autoSync === "true",
@@ -263,9 +264,9 @@ export async function performAutoBackup(inst: any, mode: string, ui?: any): Prom
             ui.showLoading(window.t("msg_autobackup_running", "Auto-Backup en cours...") + ` ${data.percent}%`);
         }
     };
-    const cleanupProgress = window.api.on("zip-progress", onProg);
+    const cleanupProgress = ipcOn("zip-progress", onProg);
     try {
-        const res = await window.api.invoke("auto-backup-instance", { instDir, limit });
+        const res = await ipcInvoke("auto-backup-instance", { instDir, limit });
         if (res && Array.isArray(res.created)) {
             for (const zipPath of res.created) {
                 sysLog(`Auto-backup créé : ${zipPath}`);
@@ -311,7 +312,7 @@ export async function detectRequiredJavaVersion(inst: any, instancePath: string)
 
     const isOffline = store.globalSettings?.offlineMode || (typeof window !== "undefined" && window.isTrulyOnline === false);
     try {
-        const major = await window.api.invoke("detect-required-java-version", {
+        const major = await ipcInvoke("detect-required-java-version", {
             instanceDir: instancePath,
             mcVersion,
             offline: Boolean(isOffline),
@@ -344,7 +345,7 @@ export async function analyzeCrash(instanceName: string, exitCode: number | null
     };
     try {
         const uiLogs = document.getElementById("log-output")?.textContent || "";
-        const analyzed = await window.api.invoke("analyze-crash", {
+        const analyzed = await ipcInvoke("analyze-crash", {
             instDir,
             uiLogs: uiLogs.slice(-60000),
             exitCode: typeof exitCode === "number" ? exitCode : null,

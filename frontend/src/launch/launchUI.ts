@@ -12,9 +12,10 @@ import {
     writeInstanceMetaForCloud,
 } from "./launchCore";
 import { launchInstance } from "./LaunchManager";
+import { fsUtils, ipcInvoke, ipcOn, ipcSend, nbtUtils, pathUtils } from "../tauri/client";
 
-const fs = window.api.fs;
-const path = window.api.path;
+const fs = ({ promises: fsUtils });
+const path = pathUtils;
 
 export let _logLineCount = 0;
 export function resetLogLineCount(): void {
@@ -49,19 +50,19 @@ export function setupLauncher(): void {
             if (el) el.disabled = lockUI;
         });
         if (isThisRunning || (!store.globalSettings.multiInstance && isAnyRunning)) {
-            btn.innerText = t("btn_stop", "Forcer l'arrêt");
+            btn.textContent = t("btn_stop", "Forcer l'arrêt");
             btn.style.background = "#f87171";
             btn.disabled = false;
             btn.style.opacity = "1";
             btn.style.cursor = "pointer";
         } else if (isThisBusy || (!store.globalSettings.multiInstance && isAnyBusy)) {
-            btn.innerText = t("msg_cloud_up", "Sauvegarde en cours...");
+            btn.textContent = t("msg_cloud_up", "Sauvegarde en cours...");
             btn.style.background = "var(--accent)";
             btn.disabled = true;
             btn.style.opacity = "0.5";
             btn.style.cursor = "not-allowed";
         } else {
-            btn.innerText = t("btn_launch", "Lancer");
+            btn.textContent = t("btn_launch", "Lancer");
             btn.style.background = "var(--accent)";
             btn.disabled = false;
             if (store.selectedAccountIdx === null) {
@@ -90,10 +91,10 @@ export function setupLauncher(): void {
     const menuTimers: Record<string, ReturnType<typeof setTimeout> | null> = {};
     const currentServerIPs: Record<string, string> = {};
 
-    window.api.on("launch-game-rejected", async (payload: any) => {
+    ipcOn("launch-game-rejected", async (payload: any) => {
         const { instanceId } = payload;
         try {
-            const running = await window.api.invoke("get-still-running");
+            const running = await ipcInvoke("get-still-running");
             if (Array.isArray(running) && running.includes(instanceId)) {
                 store.activeInstances.add(instanceId);
             } else {
@@ -108,7 +109,7 @@ export function setupLauncher(): void {
         if (window.renderUI) window.renderUI();
         const statusText = document.getElementById("status-text");
         if (statusText) {
-            statusText.innerText = store.activeInstances.has(instanceId)
+            statusText.textContent = store.activeInstances.has(instanceId)
                 ? t("msg_game_running", "Jeu en cours d'exécution...")
                 : t("status_ready", "Prêt");
         }
@@ -116,7 +117,7 @@ export function setupLauncher(): void {
         window.showToast(t("msg_already_running", "Cette instance est déjà en cours d'exécution."), "info");
     });
 
-    window.api.on("mc-progress", (payload: any) => {
+    ipcOn("mc-progress", (payload: any) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (inst && payload.instanceId === inst.name) {
@@ -128,12 +129,12 @@ export function setupLauncher(): void {
             const pBar = document.getElementById("progress-bar") as HTMLProgressElement | null;
             if (pBar) pBar.value = perc;
             const sText = document.getElementById("status-text");
-            if (sText) sText.innerText = displayTxt;
+            if (sText) sText.textContent = displayTxt;
             const autoStatus = document.getElementById("auto-status-text");
-            if (autoStatus) autoStatus.innerText = displayTxt;
+            if (autoStatus) autoStatus.textContent = displayTxt;
             const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
             if (autoBar) autoBar.value = perc;
-            window.api.send("set-taskbar-progress", perc);
+            ipcSend("set-taskbar-progress", perc);
             if (perc % 10 === 0 && perc !== lastLogPerc) {
                 lastLogPerc = perc;
                 if (document.getElementById("log-output")) {
@@ -143,7 +144,7 @@ export function setupLauncher(): void {
         }
     });
 
-    window.api.on("mc-started", (payload: any) => {
+    ipcOn("mc-started", (payload: any) => {
         lastProgressPerc = -1;
         const instanceId = payload.instanceId;
         const startedInst = store.allInstances.find((i: any) => i.name === instanceId);
@@ -163,11 +164,11 @@ export function setupLauncher(): void {
             }
         }
         if (window._isAutoLaunch) {
-            window.api.send("hide-window");
+            ipcSend("hide-window");
         } else if (store.globalSettings.launcherVisibility === "hide") {
-            window.api.send("hide-window");
+            ipcSend("hide-window");
         } else if (store.globalSettings.launcherVisibility === "minimize") {
-            window.api.send("minimize-window");
+            ipcSend("minimize-window");
         }
         if (store.selectedInstanceIdx === null) return;
         const selectedInst = store.allInstances[store.selectedInstanceIdx];
@@ -176,19 +177,19 @@ export function setupLauncher(): void {
             if (pBar) pBar.value = 0;
             const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
             if (autoBar) autoBar.value = 0;
-            window.api.send("set-taskbar-progress", -1);
+            ipcSend("set-taskbar-progress", -1);
             const statusText = document.getElementById("status-text");
-            if (statusText) statusText.innerText = t("msg_game_running", "Jeu en cours d'exécution...");
+            if (statusText) statusText.textContent = t("msg_game_running", "Jeu en cours d'exécution...");
             const autoStatus = document.getElementById("auto-status-text");
-            if (autoStatus) autoStatus.innerText = t("msg_game_running", "Jeu en cours d'exécution...");
+            if (autoStatus) autoStatus.textContent = t("msg_game_running", "Jeu en cours d'exécution...");
         }
     });
 
-    window.api.on("mc-data", (payload: any) => {
+    ipcOn("mc-data", (payload: any) => {
         const instanceId = payload.instanceId;
         const dStr = payload.data.toString().trim();
         if (!dStr) return;
-        if (!(window._gameLogFiles && window._gameLogFiles[instanceId])) {
+        if (!(window._gameLogFiles?.[instanceId])) {
             sysLog(`GAME [${instanceId}]: ` + dStr);
         }
 
@@ -226,9 +227,9 @@ export function setupLauncher(): void {
                 }
                 if (dStr.includes("Launching with arguments")) {
                     const statusText = document.getElementById("status-text");
-                    if (statusText) statusText.innerText = t("msg_launching_java", "Lancement de Java...");
+                    if (statusText) statusText.textContent = t("msg_launching_java", "Lancement de Java...");
                     const autoStatus = document.getElementById("auto-status-text");
-                    if (autoStatus) autoStatus.innerText = t("msg_launching_java", "Lancement de Java...");
+                    if (autoStatus) autoStatus.textContent = t("msg_launching_java", "Lancement de Java...");
                 }
             }
         }
@@ -238,8 +239,9 @@ export function setupLauncher(): void {
             if (!targetInstData) return;
             for (const rpcLine of dStr.split(/\r?\n/)) {
                 if (rpcLine.includes("Started") && rpcLine.includes("worker threads")) {
-                    if (menuTimers[instanceId]) {
-                        clearTimeout(menuTimers[instanceId]!);
+                    const timer = menuTimers[instanceId];
+                    if (timer) {
+                        clearTimeout(timer);
                         menuTimers[instanceId] = null;
                     }
                 }
@@ -264,7 +266,8 @@ export function setupLauncher(): void {
                     currentServerIPs[instanceId] = "";
                     updateRPC(targetInstData, t("discord_in_menu", "Dans les menus"));
                 } else if (rpcLine.includes("Stopping worker threads")) {
-                    if (menuTimers[instanceId]) clearTimeout(menuTimers[instanceId]!);
+                    const timer = menuTimers[instanceId];
+                    if (timer) clearTimeout(timer);
                     menuTimers[instanceId] = setTimeout(() => {
                         currentServerIPs[instanceId] = "";
                         updateRPC(targetInstData, t("discord_in_menu", "Dans les menus"));
@@ -282,13 +285,14 @@ export function setupLauncher(): void {
         }
     });
 
-    window.api.on("mc-close", async (payload: any) => {
+    ipcOn("mc-close", async (payload: any) => {
         const instanceId = payload.instanceId;
         const code = payload.code;
         store.activeInstances.delete(instanceId);
         if (store.busyInstances) store.busyInstances.add(instanceId);
-        if (menuTimers[instanceId]) {
-            clearTimeout(menuTimers[instanceId]!);
+        const closeTimer = menuTimers[instanceId];
+        if (closeTimer) {
+            clearTimeout(closeTimer);
             delete menuTimers[instanceId];
         }
         delete currentServerIPs[instanceId];
@@ -344,7 +348,7 @@ export function setupLauncher(): void {
                     const instDir = path.join(store.instancesRoot, window.safeDir(closedInst.name));
                     const datPath = path.join(instDir, "servers.dat");
                     if (await fs.promises.access(datPath).then(() => true).catch(() => false)) {
-                        const { parsed } = await window.api.nbt.parse(await fs.promises.readFile(datPath));
+                        const { parsed } = await nbtUtils.parse(await fs.promises.readFile(datPath));
                         const serverList = parsed?.value?.servers?.value?.value || [];
                         const ips = serverList
                             .map((s: any) => s?.ip?.value)
@@ -362,7 +366,7 @@ export function setupLauncher(): void {
                     window.appendLog(`<br><div class="log-line ${exitClass}">[SYSTEM] ${t("msg_game_stop", "Le jeu s'est arrêté")} (Code: ${code})</div><br>`);
                 }
                 const statusEl = document.getElementById("status-text");
-                if (statusEl) statusEl.innerText = t("status_ready", "Prêt");
+                if (statusEl) statusEl.textContent = t("status_ready", "Prêt");
                 const pBar = document.getElementById("progress-bar") as HTMLProgressElement | null;
                 if (pBar) pBar.value = 0;
                 window.selectInstance(store.selectedInstanceIdx);
@@ -373,7 +377,7 @@ export function setupLauncher(): void {
             isLastInstance &&
             (store.globalSettings.launcherVisibility === "hide" || store.globalSettings.launcherVisibility === "minimize")
         ) {
-            window.api.send("restore-main-window");
+            ipcSend("restore-main-window");
         }
         if (isAutoClose && (code === 0 || code === -1)) {
             if (!shouldAutoClose) {
@@ -382,9 +386,9 @@ export function setupLauncher(): void {
                 document.body.classList.remove("is-auto-launch");
                 const overlay = document.getElementById("auto-launch-overlay");
                 if (overlay) overlay.style.display = "none";
-                window.api.send("restore-main-window");
+                ipcSend("restore-main-window");
             } else {
-                window.api.send("show-window");
+                ipcSend("show-window");
             }
         }
         if (code !== 0 && code !== -1 && closedInstIndex !== -1) {
@@ -395,7 +399,7 @@ export function setupLauncher(): void {
                 document.body.classList.remove("is-auto-launch");
                 const overlay = document.getElementById("auto-launch-overlay");
                 if (overlay) overlay.style.display = "none";
-                window.api.send("restore-main-window");
+                ipcSend("restore-main-window");
                 window.selectInstance(closedInstIndex);
             }
             if (store.selectedInstanceIdx === closedInstIndex) {
@@ -429,13 +433,13 @@ export function setupLauncher(): void {
                     const analysis = await window.analyzeCrash(instanceId, code);
                     const crashSummary = document.getElementById("crash-summary");
                     if (crashSummary) {
-                        crashSummary.innerText = t("msg_game_closed_error", "Le jeu s'est arrêté avec une erreur (code {code}).").replace(
+                        crashSummary.textContent = t("msg_game_closed_error", "Le jeu s'est arrêté avec une erreur (code {code}).").replace(
                             "{code}",
                             String(code),
                         );
                     }
                     const crashCause = document.getElementById("crash-cause");
-                    if (crashCause) crashCause.innerText = analysis.cause || t("cause_unknown", "Raison inconnue");
+                    if (crashCause) crashCause.textContent = analysis.cause || t("cause_unknown", "Raison inconnue");
                     let actionHtml = window.escapeHTML(analysis.action || "Aucune action spécifique recommandée.");
                     if (analysis.mod) {
                         const safeModLabel = window.escapeHTML(analysis.mod);
@@ -456,7 +460,7 @@ export function setupLauncher(): void {
                         const javaSelect = document.getElementById("global-java") as HTMLSelectElement | null;
                         if (javaSelect) {
                             for (const opt of Array.from(javaSelect.options)) {
-                                if (opt.innerText.includes("Java " + targetVerStr)) {
+                                if (opt.textContent.includes("Java " + targetVerStr)) {
                                     existingJavaPath = opt.value;
                                     break;
                                 }
@@ -539,7 +543,7 @@ export function setupLauncher(): void {
                             const crashModal = document.getElementById("modal-crash");
                             if (crashModal) crashModal.style.display = "none";
                             let targetVer = parseInt(String(analysis.javaNeeded), 10);
-                            if (isNaN(targetVer)) targetVer = Number(closedInst?.javaVersion) || 17;
+                            if (Number.isNaN(targetVer)) targetVer = Number(closedInst?.javaVersion) || 17;
                             const newJava = await window.downloadJavaAuto(targetVer);
                             if (newJava && closedInst) {
                                 closedInst.javaPath = newJava;
@@ -551,7 +555,7 @@ export function setupLauncher(): void {
                         });
                     }
                     const excerptEl = document.getElementById("crash-log-excerpt");
-                    if (excerptEl) excerptEl.innerText = analysis.logExcerpt || "Aucun log disponible.";
+                    if (excerptEl) excerptEl.textContent = analysis.logExcerpt || "Aucun log disponible.";
                     window._currentCrashLog = analysis.logExcerpt;
                     const crashModal = document.getElementById("modal-crash");
                     if (crashModal) crashModal.style.display = "flex";
@@ -568,7 +572,7 @@ export function setupLauncher(): void {
         try {
             if (closedInst && hadStartedSession) {
                 await performAutoBackup(closedInst, "on_close", { showLoading: window.showLoading, hideLoading: window.hideLoading });
-                const horizonStatus = await window.api.invoke("check-horizon-status");
+                const horizonStatus = await ipcInvoke("check-horizon-status");
                 const cloudPrefs = await getCloudSettings();
                 if (horizonStatus.installed && horizonStatus.linked && cloudPrefs.systemEnabled) {
                     if (closedInst.disableHorizon) {
@@ -578,21 +582,21 @@ export function setupLauncher(): void {
                         if (isAutoClose) {
                             const overlay = document.getElementById("auto-launch-overlay");
                             if (overlay) overlay.style.display = "flex";
-                            window.api.send("show-window");
+                            ipcSend("show-window");
                             setAutoStatus(t("msg_cloud_up", "Sauvegarde sur le Cloud..."));
                             const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
                             if (autoBar) autoBar.value = 0;
                         } else {
                             const statusEl = document.getElementById("status-text");
-                            if (statusEl) statusEl.innerText = t("msg_cloud_up", "Sauvegarde sur le Cloud en cours...");
+                            if (statusEl) statusEl.textContent = t("msg_cloud_up", "Sauvegarde sur le Cloud en cours...");
                         }
                         const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
                         if (!isOffline) {
                             window._isManualHorizon = false;
                             await writeInstanceMetaForCloud(closedInst);
                             await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                            const hRes = await window.api.invoke("call-horizon", ["--upload", window.safeDir(instanceId)]);
-                            if (hRes && hRes.lastJson && hRes.lastJson.type === "ERROR") {
+                            const hRes = await ipcInvoke("call-horizon", ["--upload", window.safeDir(instanceId)]);
+                            if (hRes?.lastJson && hRes.lastJson.type === "ERROR") {
                                 let msg = hRes.lastJson.message;
                                 if (msg === "fetch failed") msg = t("err_fetch_failed", "Impossible de se connecter au serveur Horizon.");
                                 sysLog(`[HORIZON] Erreur d'upload pour "${instanceId}" : ${msg}`, true);
@@ -604,7 +608,7 @@ export function setupLauncher(): void {
                         }
                         if (!isAutoClose) {
                             const statusEl = document.getElementById("status-text");
-                            if (statusEl) statusEl.innerText = t("status_ready", "Prêt");
+                            if (statusEl) statusEl.textContent = t("status_ready", "Prêt");
                             const pBar = document.getElementById("progress-bar") as HTMLProgressElement | null;
                             if (pBar) pBar.value = 0;
                         }
@@ -617,9 +621,9 @@ export function setupLauncher(): void {
         }
         if (shouldAutoClose) {
             setAutoStatus(t("msg_auto_closing", "Fermeture..."));
-            window.api.send("show-window");
+            ipcSend("show-window");
             setTimeout(() => {
-                window.api.send("quit-app");
+                ipcSend("quit-app");
             }, 800);
         }
     });
@@ -634,7 +638,7 @@ export function setupLauncher(): void {
             return;
         }
         if (!inst) return;
-        if (store.busyInstances && store.busyInstances.has(inst.name)) {
+        if (store.busyInstances?.has(inst.name)) {
             window.showToast(t("msg_cloud_up", "Sauvegarde en cours pour cette instance, patientez..."), "info");
             return;
         }
@@ -644,11 +648,11 @@ export function setupLauncher(): void {
         const uiCallbacks = {
             setStatusText: (text: string) => {
                 const el = document.getElementById("status-text");
-                if (el) el.innerText = text;
+                if (el) el.textContent = text;
             },
             setAutoStatusText: (text: string) => {
                 const el = document.getElementById("auto-status-text");
-                if (el) el.innerText = text;
+                if (el) el.textContent = text;
             },
             setProgressBar: (perc: number) => {
                 const clamped = perc < 0 ? 0 : Math.min(100, perc);
@@ -656,7 +660,7 @@ export function setupLauncher(): void {
                 if (el) el.value = clamped;
                 const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
                 if (autoBar) autoBar.value = clamped;
-                window.api.send("set-taskbar-progress", perc);
+                ipcSend("set-taskbar-progress", perc);
             },
             showToast: (msg: string, type: any) => window.showToast(msg, type),
             showCustomConfirm: async (msg: string) => await window.showCustomConfirm(msg),
@@ -667,7 +671,7 @@ export function setupLauncher(): void {
                     const disp = document.getElementById("ms-device-code-display");
                     if (disp) disp.innerHTML = `<span class="u-s214">${t("msg_ms_generating_code", "Génération du code...")}</span>`;
                     const stat = document.getElementById("ms-device-status");
-                    if (stat) stat.innerText = t("msg_conn_ms", "Connexion...");
+                    if (stat) stat.textContent = t("msg_conn_ms", "Connexion...");
                     msModal.style.display = "flex";
                 }
             },
@@ -701,7 +705,7 @@ export function setupLauncher(): void {
         window._isAutoLaunch = false;
         const overlay = document.getElementById("auto-launch-overlay");
         if (overlay) overlay.style.display = "none";
-        window.api.send("restore-main-window");
+        ipcSend("restore-main-window");
     };
 
     window.openLastCrashReport = () => {

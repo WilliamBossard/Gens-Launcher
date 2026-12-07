@@ -195,7 +195,7 @@ strong.quota-lvl-crit { color: #f87171; }
 .u-s056.u-s056 { width: 800px; height: 600px; }
 .u-s057.u-s057 { flex-grow: 1; overflow: hidden; padding: 15px; display: flex; flex-direction: column; }
 .u-s058.u-s058 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px; }
-.catalog-select.catalog-select { width: auto; min-width: 0; max-width: 130px; padding: 5px 22px 5px 7px !important; background-position: right 5px center; font-size: 0.78rem; flex-shrink: 0; }
+.catalog-select.catalog-select { width: auto; min-width: 0; max-width: 130px; padding: 5px 22px 5px 7px; background-position: right 5px center; font-size: 0.78rem; flex-shrink: 0; }
 .catalog-search-btn.catalog-search-btn { flex-shrink: 0; padding: 6px 10px; font-size: 0.8rem; }
 .u-s059.u-s059 { width: 120px; }
 .u-s060.u-s060 { width: 100px; }

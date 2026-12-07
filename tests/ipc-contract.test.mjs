@@ -10,20 +10,21 @@ import { stripTypeScriptTypes } from "node:module";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
-const bridgeSrc = fs.readFileSync(path.join(rootDir, "frontend/src/tauri/bridge.ts"), "utf8");
-const bridgeJs = stripTypeScriptTypes(bridgeSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, ""));
+const clientSrc = fs.readFileSync(path.join(rootDir, "frontend/src/tauri/client.ts"), "utf8");
+const clientJs = stripTypeScriptTypes(clientSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, "")).replace(/^export\s+/gm, "")
+    + "\n;Object.assign(globalThis, { ipcSend, ipcInvoke, ipcOn, writeSecureJson });";
 const mainRsSrc = fs.readFileSync(path.join(rootDir, "src-tauri/src/main.rs"), "utf8");
 const commandsRsSrc = fs.readFileSync(path.join(rootDir, "src-tauri/src/commands.rs"), "utf8");
 
 function extractSetStrings(source, constName) {
-    const re = new RegExp(`const\\s+${constName}\\s*=\\s*new\\s+Set\\(\\[([\\s\\S]*?)\\]\\)`);
+    const re = new RegExp(`const\\s+${constName}\\s*=\\s*new\\s+Set(?:<[^>]+>)?\\(\\[([\\s\\S]*?)\\]\\)`);
     const match = source.match(re);
-    assert.ok(match, `Could not find ${constName} in tauri-bridge.js`);
+    assert.ok(match, `Could not find ${constName} in tauri/client.ts`);
     return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
 test("Contract: every VALID_SEND_CHANNELS is handled in main.rs ipc_send", () => {
-    const sendChannels = extractSetStrings(bridgeSrc, "VALID_SEND_CHANNELS");
+    const sendChannels = extractSetStrings(clientSrc, "VALID_SEND_CHANNELS");
     assert.ok(sendChannels.length > 0);
     for (const ch of sendChannels) {
         assert.ok(
@@ -34,16 +35,16 @@ test("Contract: every VALID_SEND_CHANNELS is handled in main.rs ipc_send", () =>
 });
 
 test("Contract: every non-fs VALID_INVOKE_CHANNELS maps to a registered Rust command", () => {
-    const invokeChannels = extractSetStrings(bridgeSrc, "VALID_INVOKE_CHANNELS");
+    const invokeChannels = extractSetStrings(clientSrc, "VALID_INVOKE_CHANNELS");
     const nonFs = invokeChannels.filter((c) => !c.startsWith("fs:"));
     for (const ch of nonFs) {
         assert.ok(
-            bridgeSrc.includes(`"${ch}":`),
+            clientSrc.includes(`"${ch}":`),
             `Invoke channel "${ch}" in VALID_INVOKE_CHANNELS is missing from TYPED_COMMANDS`
         );
     }
 
-    const invokedCmds = [...new Set([...bridgeSrc.matchAll(/tauriInvoke\("([a-zA-Z0-9_]+)"/g)].map((m) => m[1]))];
+    const invokedCmds = [...new Set([...clientSrc.matchAll(/tauriInvoke\("([a-zA-Z0-9_]+)"/g)].map((m) => m[1]))];
     assert.ok(invokedCmds.length > 0);
     for (const cmd of invokedCmds) {
         if (cmd === "ipc_send") {
@@ -62,7 +63,7 @@ test("Contract: every non-fs VALID_INVOKE_CHANNELS maps to a registered Rust com
 });
 
 test("Contract: every VALID_RECEIVE_CHANNELS is emitted by Rust backend", () => {
-    const receiveChannels = extractSetStrings(bridgeSrc, "VALID_RECEIVE_CHANNELS");
+    const receiveChannels = extractSetStrings(clientSrc, "VALID_RECEIVE_CHANNELS");
     const rustFiles = [];
     const walk = (dir) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -141,27 +142,26 @@ test("Bridge sandbox & allowlist enforcement in mocked Tauri WebView", async () 
     };
 
     sandbox.exports = {};
-    vm.runInNewContext(bridgeJs, sandbox);
-    assert.ok(sandbox.api, "window.api must be initialized by tauri-bridge.js");
+    vm.runInNewContext(clientJs, sandbox);
 
     // 1. Disallowed send/invoke/on channels must be blocked (silently ignored for send/on, rejected for invoke)
-    sandbox.api.send("evil-channel", {});
+    sandbox.ipcSend("evil-channel", {});
     assert.equal(calls.length, 0, "Disallowed send channel must not invoke Tauri");
-    await assert.rejects(() => sandbox.api.invoke("evil-invoke", {}), /non autorisé|Canal/i);
-    sandbox.api.on("evil-event", () => {});
+    await assert.rejects(() => sandbox.ipcInvoke("evil-invoke", {}), /non autorisé|Canal/i);
+    sandbox.ipcOn("evil-event", () => {});
     assert.equal(listeners.size, 0, "Disallowed receive channel must not register listener");
 
-    // 2. security.writeJSON must reject arbitrary files outside allowlist
+    // 2. writeSecureJson must reject arbitrary files outside allowlist
     await assert.rejects(
-        () => sandbox.api.security.writeJSON("C:\\Users\\Test\\AppData\\Roaming\\GensLauncher\\settings.json", {}),
+        () => sandbox.writeSecureJson("C:\\Users\\Test\\AppData\\Roaming\\GensLauncher\\settings.json", {}),
         /Accès refusé/
     );
 
     // 3. Valid send & invoke forward cleanly to Tauri
-    sandbox.api.send("hide-window");
+    sandbox.ipcSend("hide-window");
     assert.equal(calls[0].cmd, "ipc_send");
     assert.equal(calls[0].args.channel, "hide-window");
 
-    await sandbox.api.invoke("check-internet");
+    await sandbox.ipcInvoke("check-internet");
     assert.equal(calls[1].cmd, "cmd_check_internet");
 });
