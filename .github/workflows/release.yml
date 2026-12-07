@@ -52,6 +52,17 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: npm ci
+
       - name: Build and Release with Tauri Action
         id: tauri_build
         uses: tauri-apps/tauri-action@v0

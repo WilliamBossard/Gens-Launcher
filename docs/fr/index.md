@@ -36,7 +36,7 @@ features:
   - title: Dépôt APT Linux Officiel
     details: Mises à jour automatisées sur Debian et Ubuntu via un dépôt APT officiel signé par clé GPG, avec paquets AppImage, Windows et macOS.
   - title: Cœur Rust & Interface TypeScript Stricte
-    details: Backend Rust zéro-warning (~11 Mo, I/O asynchrone Tokio) couplé à un frontend vérifié statiquement à 100 % par TypeScript sans étape de transpilation.
+    details: Backend Rust zéro-warning (~11 Mo, I/O asynchrone Tokio) couplé à un frontend bundlé par Vite, linté par Biome et vérifié à 100 % par TypeScript strict.
 ---
 
 <LauncherMockup lang="fr" />

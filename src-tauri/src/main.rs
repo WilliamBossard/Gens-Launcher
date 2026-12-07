@@ -533,6 +533,7 @@ fn main() {
                     || s.starts_with("tauri://")
                     || s.starts_with("http://tauri.localhost")
                     || s.starts_with("https://tauri.localhost")
+                    || (cfg!(debug_assertions) && s.starts_with("http://localhost:5173"))
             })
             .build()?;
 

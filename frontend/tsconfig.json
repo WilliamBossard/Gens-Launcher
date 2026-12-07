@@ -13,12 +13,15 @@
     "skipLibCheck": true
   },
   "include": [
-    "renderer.js",
+    "renderer.ts",
     "src/**/*.js",
     "src/**/*.ts",
     "src/**/*.d.ts"
   ],
   "exclude": [
+    "dist",
+    "node_modules",
+    "vite.config.mjs",
     "src/gens-core/components/skinview3d.bundle.min.js"
   ]
 }

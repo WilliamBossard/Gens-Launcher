@@ -781,6 +781,7 @@ async fn cf_modrinth_fallback(
 }
 
 /// Download all CurseForge modpack files concurrently in Rust with batch metadata, CDN fallbacks, and Modrinth fallback.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_curseforge_files(
     app: &tauri::AppHandle,
     client: &Client,

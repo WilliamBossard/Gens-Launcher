@@ -1,0 +1,55 @@
+import type { MinecraftInstance } from "../../types/models";
+
+const fs = window.api.fs;
+const path = window.api.path;
+
+const _screenshotCache = new Map<string, { dir: string; file: string | null; ts: number }>();
+const SCREENSHOT_CACHE_TTL = 86_400_000;
+
+export async function getCachedScreenshot(
+    inst: Pick<MinecraftInstance, "name">,
+    instancesRoot: string
+): Promise<string | null> {
+    const safeDir = path.join(instancesRoot, window.safeDir(inst.name), "screenshots");
+    const cached = _screenshotCache.get(inst.name);
+    if (cached && cached.dir === safeDir && Date.now() - cached.ts < SCREENSHOT_CACHE_TTL) {
+        return cached.file;
+    }
+    let file: string | null = null;
+    try {
+        if (await fs.promises.exists(safeDir)) {
+            const files = (await fs.promises.readdir(safeDir)).filter(
+                (f: string) => f.endsWith(".png") || f.endsWith(".jpg")
+            );
+            if (files.length > 0) {
+                file = path.join(safeDir, files[Math.floor(Math.random() * files.length)]);
+            }
+        }
+    } catch (e: any) {
+        if (e && e.code !== "ENOENT") console.warn("Ignored error in InstanceHelpers.ts:", e);
+    }
+    _screenshotCache.set(inst.name, { dir: safeDir, file, ts: Date.now() });
+    return file;
+}
+
+export function invalidateScreenshotCache(instName: string): void {
+    _screenshotCache.delete(instName);
+}
+
+export function sortSemverDesc(a: string, b: string): number {
+    const [mainA, ...restA] = a.split("-");
+    const [mainB, ...restB] = b.split("-");
+    const preA = restA.join("-");
+    const preB = restB.join("-");
+
+    const pa = mainA.split(".").map(Number);
+    const pb = mainB.split(".").map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const na = pa[i] || 0;
+        const nb = pb[i] || 0;
+        if (na !== nb) return nb - na;
+    }
+    if (!preA && preB) return -1;
+    if (preA && !preB) return 1;
+    return preB.localeCompare(preA);
+}

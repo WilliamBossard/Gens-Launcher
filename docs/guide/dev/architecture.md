@@ -74,7 +74,7 @@ Compiled natively (Rust edition 2024, LTO + strip, ~11 MB binary) with Tokio asy
 
 ### 3. WebView Frontend (`frontend/`)
 
-- **`frontend/renderer.js` / HTML / CSS**: Lightweight modular ES interface strictly type-checked with **TypeScript** (`checkJs: true`, `strict: true`), preserving zero-build-step startup performance.
+- **`frontend/renderer.js` / HTML / CSS**: Lightweight modular ES/TypeScript interface bundled & minified by **Vite** (`frontend/dist`), linted by **Biome**, and strictly type-checked with **TypeScript** (`checkJs: true`, `strict: true`).
 - Runs in the native OS WebView (WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS) with zero Node.js exposure.
 
 ---

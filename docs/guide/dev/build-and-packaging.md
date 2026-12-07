@@ -14,7 +14,7 @@ Gens-Launcher uses **Cargo + Tauri v2 (`tauri-action`)** to produce lightweight 
 
 - **Rust Toolchain:** Stable Rust (edition 2024) via `rustup`, with `clippy` and `rustfmt`.
 - **Tauri CLI v2:** `cargo install tauri-cli --version "^2"`.
-- **Node.js:** Version 22+ (only required for frontend TypeScript checks and building VitePress docs).
+- **Node.js:** Version 24+ (required for Vite frontend bundling, Biome/TypeScript checks, and building VitePress docs).
 - **OS-Specific Dependencies:**
   - **Windows:** Visual Studio C++ Build Tools + WebView2 (built into Windows 10/11).
   - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev`.
@@ -35,7 +35,7 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo test
 
 # Frontend TypeScript static analysis (0 errors allowed)
-cd frontend && npx -y typescript@latest -p tsconfig.json --noEmit
+cd frontend && npm ci && npm run lint && npm run typecheck && npm run build
 
 # Build production installers for the current OS
 cargo tauri build

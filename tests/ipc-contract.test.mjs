@@ -5,10 +5,13 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
+import { stripTypeScriptTypes } from "node:module";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
-const bridgeSrc = fs.readFileSync(path.join(rootDir, "frontend/src/tauri-bridge.js"), "utf8");
+const bridgeSrc = fs.readFileSync(path.join(rootDir, "frontend/src/tauri/bridge.ts"), "utf8");
+const bridgeJs = stripTypeScriptTypes(bridgeSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, ""));
 const mainRsSrc = fs.readFileSync(path.join(rootDir, "src-tauri/src/main.rs"), "utf8");
 const commandsRsSrc = fs.readFileSync(path.join(rootDir, "src-tauri/src/commands.rs"), "utf8");
 
@@ -137,7 +140,8 @@ test("Bridge sandbox & allowlist enforcement in mocked Tauri WebView", async () 
         }
     };
 
-    vm.runInNewContext(bridgeSrc, sandbox);
+    sandbox.exports = {};
+    vm.runInNewContext(bridgeJs, sandbox);
     assert.ok(sandbox.api, "window.api must be initialized by tauri-bridge.js");
 
     // 1. Disallowed send/invoke/on channels must be blocked (silently ignored for send/on, rejected for invoke)

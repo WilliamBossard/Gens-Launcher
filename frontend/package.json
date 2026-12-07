@@ -1,0 +1,19 @@
+{
+  "name": "gens-launcher-frontend",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "biome lint src renderer.ts",
+    "format": "biome format --write src renderer.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

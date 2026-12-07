@@ -97,7 +97,7 @@ sudo apt update && sudo apt upgrade gens-launcher
 
 - **Rust Toolchain** (`rustup` — edition 2024, `cargo`, `clippy`)
 - **Tauri CLI v2** (`cargo install tauri-cli --version "^2"`)
-- **Node.js** (version 22+ — only needed for frontend TypeScript checks and VitePress docs)
+- **Node.js** (version 24+ — needed for Vite frontend bundling, Biome/TypeScript checks, and VitePress docs)
 - **OS-specific Tauri v2 dependencies:**
   - **Windows:** MSVC Build Tools + WebView2 (pre-installed on Windows 10/11)
   - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev`
@@ -110,6 +110,12 @@ Clone the repository:
 ```bash
 git clone https://github.com/WilliamBossard/Gens-Launcher.git
 cd Gens-Launcher
+```
+
+Install frontend dependencies:
+
+```bash
+npm --prefix frontend install
 ```
 
 Run the launcher in development mode:
@@ -126,9 +132,11 @@ cd src-tauri
 cargo clippy --all-targets -- -D warnings
 cargo test
 
-# Frontend TypeScript strict check
+# Frontend Biome lint, TypeScript strict check & Vite build
 cd ../frontend
-npx -y typescript@latest -p tsconfig.json --noEmit
+npm run lint
+npm run typecheck
+npm run build
 ```
 
 ### Compiling the App (Windows, macOS & Linux)

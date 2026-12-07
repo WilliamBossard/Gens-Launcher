@@ -5,12 +5,15 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
+import { stripTypeScriptTypes } from "node:module";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const frontendDir = path.join(rootDir, "frontend");
 
 const indexHtml = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8");
-const bridgeSrc = fs.readFileSync(path.join(frontendDir, "src/tauri-bridge.js"), "utf8");
+const bridgeSrc = fs.readFileSync(path.join(frontendDir, "src/tauri/bridge.ts"), "utf8");
+const bridgeJs = stripTypeScriptTypes(bridgeSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, ""));
 const enLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/en.json"), "utf8"));
 const frLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/fr.json"), "utf8"));
 
@@ -59,6 +62,7 @@ test("E2E Frontend: zero Electron or Node.js runtime leftovers in frontend/", ()
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) {
+                if (entry.name === "node_modules" || entry.name === "dist") continue;
                 walk(full);
                 continue;
             }
@@ -110,7 +114,8 @@ test("E2E Frontend: window.api exposes 100% of expected namespaces and methods",
         }
     };
     sandbox.window = sandbox;
-    vm.runInNewContext(bridgeSrc, sandbox, { filename: "tauri-bridge.js" });
+    sandbox.exports = {};
+    vm.runInNewContext(bridgeJs, sandbox, { filename: "bridge.ts" });
 
     const api = sandbox.window.api;
     assert.ok(api, "window.api should be initialized");

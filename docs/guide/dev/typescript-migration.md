@@ -3,18 +3,18 @@
 <div style="display: flex; gap: 8px; margin: 1rem 0; flex-wrap: wrap;">
   <img src="https://img.shields.io/badge/Backend-Rust%202024%20(0%20Warnings)-orange.svg" alt="Rust" />
   <img src="https://img.shields.io/badge/Frontend-TypeScript%20Strict-blue.svg" alt="TypeScript Strict" />
-  <img src="https://img.shields.io/badge/UI%20Runtime-Zero%20Build%20Step-green.svg" alt="Zero Build Step" />
+  <img src="https://img.shields.io/badge/Bundler-Vite%20%2B%20Biome-green.svg" alt="Vite + Biome" />
 </div>
 
-Gens-Launcher combines a **statically compiled, zero-warning Rust backend** (`src-tauri/`) with a **Zero-Build-Step TypeScript-checked frontend** (`frontend/tsconfig.json` with `allowJs: true`, `checkJs: true`, `strict: true`, `noEmit: true`).
+Gens-Launcher combines a **statically compiled, zero-warning Rust backend** (`src-tauri/`) with a **Vite-bundled, Biome-linted & strict TypeScript-checked frontend** (`frontend/tsconfig.json` with `allowJs: true`, `checkJs: true`, `strict: true`, `noEmit: true`).
 
 ---
 
 ## 1. Architectural Philosophy
 
 1. **Memory & Type Safety in the Backend:** All filesystem, network, crypto, archive, and process-spawning logic is compiled by `rustc` and verified by `cargo clippy --all-targets -- -D warnings`.
-2. **Zero Transpilation Overhead in the Frontend:** The WebView loads ES `.js` modules directly from `frontend/`, keeping UI iteration instant and stack traces identical to source files.
-3. **100% Strict Frontend Coverage:** `frontend/tsconfig.json` enforces `"strict": true` and `"checkJs": true` across `renderer.js`, `src/tauri-bridge.js`, `src/ui/*`, `src/launch/*`, `src/archives/*`, and `src/local/*`.
+2. **Fast Vite Bundling & 100% Native `.ts` Frontend:** Vite bundles and minifies all TypeScript modules into `frontend/dist/` with instant HMR during development. All application frontend files have been migrated from `.js` to `.ts` (only `src/gens-core/components/skinview3d.bundle.min.js` remains as a third-party minified vendor bundle).
+3. **100% Strict Frontend Coverage:** `frontend/tsconfig.json` enforces `"strict": true` across `renderer.ts`, `src/tauri/client.ts`, `src/tauri/bridge.ts`, `src/ui/*`, `src/launch/*`, `src/archives/*`, and `src/local/*`.
 
 ---
 
@@ -42,7 +42,10 @@ cargo clippy --all-targets -- -D warnings
 # 2. Rust automated unit & security tests
 cargo test
 
-# 3. Frontend TypeScript static analysis (0 errors allowed)
+# 3. Frontend Biome lint, TypeScript check & Vite build
 cd ../frontend
-npx -y typescript@latest -p tsconfig.json --noEmit
+npm ci
+npm run lint
+npm run typecheck
+npm run build
 ```

@@ -74,7 +74,7 @@ Compilé nativement (Rust édition 2024, LTO + strip, binaire ~11 Mo) avec le ru
 
 ### 3. Frontend WebView (`frontend/`)
 
-- **`frontend/renderer.js` / HTML / CSS** : Interface modulaire légère vérifiée statiquement par **TypeScript** (`checkJs: true`, `strict: true`), sans étape de transpilation.
+- **`frontend/renderer.js` / HTML / CSS** : Interface modulaire légère bundlée et minifiée par **Vite** (`frontend/dist`), lintée par **Biome** et vérifiée statiquement par **TypeScript** (`checkJs: true`, `strict: true`).
 - S'exécute dans la WebView native du système (WebView2 sous Windows, WebKitGTK sous Linux, WKWebView sous macOS) sans aucun runtime Node.js exposé.
 
 ---

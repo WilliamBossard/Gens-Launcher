@@ -468,6 +468,10 @@ export interface GensLauncherApi {
     writeText: (text: string) => Promise<any>;
   };
 
+  dialog?: {
+    openFile: (opts?: { title?: string; filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
+  };
+
   appData: string;
   platform: string;
   arch: string;

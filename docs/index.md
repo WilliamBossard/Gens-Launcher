@@ -36,7 +36,7 @@ features:
   - title: Native Linux APT Repository
     details: Automatically updated on Debian and Ubuntu via our official signed GPG APT repository, alongside AppImage, Windows .exe, and macOS .dmg.
   - title: Rust Core & Strict TypeScript UI
-    details: Zero-warning Rust backend (~11 MB binary, Tokio async I/O) paired with a 100% static type-checked TypeScript frontend with zero build-step overhead.
+    details: Zero-warning Rust backend (~11 MB binary, Tokio async I/O) paired with a Vite-bundled, Biome-linted, and 100% strict TypeScript-checked frontend.
 ---
 
 <LauncherMockup />

@@ -14,7 +14,7 @@ Gens-Launcher s'appuie sur **Cargo + Tauri v2 (`tauri-action`)** pour produire d
 
 - **Chaîne Rust :** Rust stable (édition 2024) via `rustup`, avec `clippy` et `rustfmt`.
 - **Tauri CLI v2 :** `cargo install tauri-cli --version "^2"`.
-- **Node.js :** Version 22+ (uniquement requis pour la vérification TypeScript du frontend et la compilation de la documentation VitePress).
+- **Node.js :** Version 24+ (requis pour le bundling Vite du frontend, les vérifications Biome/TypeScript et la compilation VitePress).
 - **Dépendances spécifiques par OS :**
   - **Windows :** Visual Studio C++ Build Tools + WebView2 (pré-installé sur Windows 10/11).
   - **Linux (Debian/Ubuntu) :** `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev`.
@@ -35,7 +35,7 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo test
 
 # Vérification TypeScript stricte du frontend (0 erreur tolérée)
-cd frontend && npx -y typescript@latest -p tsconfig.json --noEmit
+cd frontend && npm ci && npm run lint && npm run typecheck && npm run build
 
 # Générer les installeurs de production pour l'OS courant
 cargo tauri build
