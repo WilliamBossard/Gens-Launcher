@@ -1,6 +1,24 @@
 import { store } from "../store.js";
-import { yieldUI } from "../utils.js";
+import { escapeHTML, existsSafe, safeDir, safeWriteJSONAsync, showCustomConfirm, showToast, t, yieldUI } from "../utils";
 import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+
+let _deleteMod: (...args: any[]) => any = () => {};
+export function deleteMod(...args: any[]): any {
+    return _deleteMod(...args);
+}
+let _filterLocalMods: (...args: any[]) => any = () => {};
+export function filterLocalMods(...args: any[]): any {
+    return _filterLocalMods(...args);
+}
+let _renderModsManager: (...args: any[]) => any = () => {};
+export function renderModsManager(...args: any[]): any {
+    return _renderModsManager(...args);
+}
+let _toggleMod: (...args: any[]) => any = () => {};
+export function toggleMod(...args: any[]): any {
+    return _toggleMod(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -19,7 +37,7 @@ export function setup(): void {
         if (modCacheObj) return;
         try {
             const cacheFile = path.join(store.dataDir, "mods_cache.json");
-            if (await window.existsSafe(cacheFile)) {
+            if (await existsSafe(cacheFile)) {
                 const txt = await fs.promises.readFile(cacheFile, "utf8");
                 modCacheObj = JSON.parse(txt);
             } else {
@@ -34,17 +52,17 @@ export function setup(): void {
         if (!cacheChanged || !modCacheObj) return;
         try {
             const cacheFile = path.join(store.dataDir, "mods_cache.json");
-            await window.safeWriteJSONAsync(cacheFile, modCacheObj);
+            await safeWriteJSONAsync(cacheFile, modCacheObj);
             cacheChanged = false;
         } catch (_) {}
     }
 
     async function getModWarnings(inst: any): Promise<Record<string, string[]>> {
         await loadModCache();
-        const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
+        const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
         const provided = new Set<string>(["minecraft", "java", "fabricloader", "forge", "quilt", "quilt_loader", "fabric"]);
         const reqs: Record<string, string[]> = {};
-        if (!(await window.existsSafe(modsPath))) return {};
+        if (!(await existsSafe(modsPath))) return {};
         const allFiles = await fs.promises.readdir(modsPath);
         const files = allFiles.filter((f: string) => f.endsWith(".jar") || f.endsWith(".jar.disabled"));
 
@@ -174,7 +192,7 @@ export function setup(): void {
         return warnings;
     }
 
-    window.renderModsManager = async () => {
+    _renderModsManager = async () => {
         const modsListDiv = document.getElementById("mods-list");
         if (!modsListDiv) return;
         const savedScroll = modsListDiv.scrollTop;
@@ -182,8 +200,8 @@ export function setup(): void {
         if (instIdx === null) return;
         const inst = store.allInstances[instIdx];
         if (!inst) return;
-        const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
-        if (!(await window.existsSafe(modsPath))) await fs.promises.mkdir(modsPath, { recursive: true });
+        const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
+        if (!(await existsSafe(modsPath))) await fs.promises.mkdir(modsPath, { recursive: true });
         const allFiles = await fs.promises.readdir(modsPath);
         const files = allFiles.filter((f: string) => f.endsWith(".jar") || f.endsWith(".jar.disabled"));
 
@@ -193,14 +211,14 @@ export function setup(): void {
             let htmlBuilder = "";
             files.forEach((f: string) => {
                 const isEnabled = !f.endsWith(".disabled");
-                const displayName = window.escapeHTML(f.replace(".disabled", ""));
+                const displayName = escapeHTML(f.replace(".disabled", ""));
                 const stateClass = isEnabled ? "item-enabled" : "item-disabled";
                 let warningHtml = "";
                 if (warnings[f] && isEnabled) {
-                    warningHtml = `<div class="mod-dep-warning">⚠ ${t("msg_warn_deps", "Dépendance manquante potentielle : ")} ${window.escapeHTML(warnings[f].join(", "))}</div>`;
+                    warningHtml = `<div class="mod-dep-warning">⚠ ${t("msg_warn_deps", "Dépendance manquante potentielle : ")} ${escapeHTML(warnings[f].join(", "))}</div>`;
                 }
                 htmlBuilder += `
-                <div class="mod-item mod-item-col" data-mod-file="${window.escapeHTML(f)}" data-search-text="${window.escapeHTML(f.toLowerCase())}">
+                <div class="mod-item mod-item-col" data-mod-file="${escapeHTML(f)}" data-search-text="${escapeHTML(f.toLowerCase())}">
                     <div class="mod-item-row">
                         <span class="item-name-col ${stateClass}">${displayName}</span>
                         <div class="mod-item-actions">
@@ -220,12 +238,12 @@ export function setup(): void {
                         if (!filename) return;
                         htmlItem.querySelector('input[type="checkbox"]')?.addEventListener("change", (e) => {
                             const target = e.target as HTMLInputElement;
-                            window.toggleMod(filename, target.checked);
+                            toggleMod(filename, target.checked);
                         });
-                        htmlItem.querySelector(".mod-delete-btn")?.addEventListener("click", () => window.deleteMod(filename));
+                        htmlItem.querySelector(".mod-delete-btn")?.addEventListener("click", () => deleteMod(filename));
                     });
                 }
-                if (window.filterLocalMods) window.filterLocalMods();
+                filterLocalMods();
             } else if (modsListDiv) {
                 modsListDiv.innerHTML = `<div class="u-s224">${t("msg_no_mods", "Aucun mod local installé.")}</div>`;
             }
@@ -244,7 +262,7 @@ export function setup(): void {
         }
     };
 
-    window.filterLocalMods = () => {
+    _filterLocalMods = () => {
         const input = document.getElementById("local-mod-search") as HTMLInputElement | null;
         const filter = input ? input.value.toLowerCase() : "";
         const items = document.querySelectorAll("#mods-list .mod-item");
@@ -255,11 +273,11 @@ export function setup(): void {
         });
     };
 
-    window.toggleMod = async (filename: string, isEnabled: boolean) => {
+    _toggleMod = async (filename: string, isEnabled: boolean) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
+        const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
         const resolvedModsRoot = path.resolve(modsPath);
         const safeName = path.basename(String(filename || ""));
         const srcPath = path.resolve(modsPath, safeName);
@@ -267,12 +285,12 @@ export function setup(): void {
         const destPath = path.resolve(modsPath, destName);
         if (path.dirname(srcPath) !== resolvedModsRoot || path.dirname(destPath) !== resolvedModsRoot) return;
         await fs.promises.rename(srcPath, destPath);
-        window.renderModsManager();
+        renderModsManager();
     };
 
-    window.deleteMod = async (filename: string) => {
+    _deleteMod = async (filename: string) => {
         if (
-            await window.showCustomConfirm(
+            await showCustomConfirm(
                 t("msg_delete_confirm", "Voulez-vous vraiment supprimer ce fichier ?") + "\n(" + filename + ")",
                 true,
             )
@@ -280,18 +298,18 @@ export function setup(): void {
             if (store.selectedInstanceIdx === null) return;
             const inst = store.allInstances[store.selectedInstanceIdx];
             if (!inst) return;
-            const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
+            const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
             const resolvedModsRoot = path.resolve(modsPath);
             try {
                 const filePath = path.resolve(modsPath, path.basename(String(filename || "")));
                 if (path.dirname(filePath) !== resolvedModsRoot) return;
-                if (await window.existsSafe(filePath)) {
+                if (await existsSafe(filePath)) {
                     await fs.promises.unlink(filePath);
-                    window.showToast(t("msg_mod_deleted", "Mod supprimé !"), "success");
-                    window.renderModsManager();
+                    showToast(t("msg_mod_deleted", "Mod supprimé !"), "success");
+                    renderModsManager();
                 }
             } catch (_) {
-                window.showToast(t("msg_err_delete", "Erreur lors de la suppression."), "error");
+                showToast(t("msg_err_delete", "Erreur lors de la suppression."), "error");
             }
         }
     };

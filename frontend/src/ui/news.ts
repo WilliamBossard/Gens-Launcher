@@ -1,12 +1,23 @@
 import { store } from "../store";
 import { openExternalUrl } from "../tauri/client";
+import { escapeHTML, safeWriteJSONAsync, t } from "../utils";
+
+let _loadNews: (...args: any[]) => any = () => {};
+export function loadNews(...args: any[]): any {
+    return _loadNews(...args);
+}
+let _toggleNews: (...args: any[]) => any = () => {};
+export function toggleNews(...args: any[]): any {
+    return _toggleNews(...args);
+}
+
 
 export let _newsLoaded = false;
 
 export function setupNews(): void {
-    window.loadNews = async (forceFetch = false) => {
+    _loadNews = async (forceFetch = false) => {
         if (_newsLoaded && !forceFetch) return;
-        if (store.globalSettings.offlineMode || !window.isTrulyOnline) return;
+        if (store.globalSettings.offlineMode || !store.isTrulyOnline) return;
 
         const container = document.getElementById("news-container");
         if (!container) return;
@@ -19,16 +30,16 @@ export function setupNews(): void {
 
         if (isCollapsed && !forceFetch) {
             container.style.display = "block";
-            const toggleText = window.escapeHTML(store.currentLangObj?.btn_show || "Afficher");
+            const toggleText = escapeHTML(store.currentLangObj?.btn_show || "Afficher");
             container.innerHTML = `
             <div class="u-s289">
-                <div class="u-s090">${window.escapeHTML(window.t("lbl_news", "Actualités Minecraft"))}</div>
+                <div class="u-s090">${escapeHTML(t("lbl_news", "Actualités Minecraft"))}</div>
                 <button class="btn-secondary u-s050" id="btn-toggle-news">${toggleText}</button>
             </div>
             <div id="news-content-wrapper" class="is-hidden"></div>`;
             container
                 .querySelector("#btn-toggle-news")
-                ?.addEventListener("click", () => window.toggleNews());
+                ?.addEventListener("click", () => toggleNews());
             return;
         }
 
@@ -48,14 +59,14 @@ export function setupNews(): void {
             if (!data || !Array.isArray(data.entries)) return;
             container.style.display = "block";
 
-            const toggleText = window.escapeHTML(
+            const toggleText = escapeHTML(
                 store.globalSettings.newsCollapsed
                     ? store.currentLangObj?.btn_show || "Afficher"
                     : store.currentLangObj?.btn_hide || "Masquer"
             );
             let html = `
             <div class="u-s289">
-                <div class="u-s090">${window.escapeHTML(window.t("lbl_news", "Actualités Minecraft"))}</div>
+                <div class="u-s090">${escapeHTML(t("lbl_news", "Actualités Minecraft"))}</div>
                 <button class="btn-secondary u-s050" id="btn-toggle-news">${toggleText}</button>
             </div>
             <div id="news-content-wrapper" class="${store.globalSettings.newsCollapsed ? "is-hidden" : ""}">`;
@@ -81,10 +92,10 @@ export function setupNews(): void {
                 } else if (rawLink.startsWith("/")) {
                     link = `https://minecraft.net${rawLink}`;
                 }
-                const safeTitle = window.escapeHTML(news.title || "");
-                const safeCategory = window.escapeHTML(news.category || "");
-                const safeLink = window.escapeHTML(link);
-                const safeImgUrl = window.escapeHTML(imgUrl);
+                const safeTitle = escapeHTML(news.title || "");
+                const safeCategory = escapeHTML(news.category || "");
+                const safeLink = escapeHTML(link);
+                const safeImgUrl = escapeHTML(imgUrl);
                 html += `
                 <div class="news-card" data-link="${safeLink}">
                     ${safeImgUrl ? `<img src="${safeImgUrl}" class="news-img">` : ""}
@@ -99,7 +110,7 @@ export function setupNews(): void {
 
             container
                 .querySelector("#btn-toggle-news")
-                ?.addEventListener("click", () => window.toggleNews());
+                ?.addEventListener("click", () => toggleNews());
             container.querySelectorAll(".news-card[data-link]").forEach((card) => {
                 const htmlCard = card as HTMLElement;
                 htmlCard.addEventListener("click", () => {
@@ -122,12 +133,12 @@ export function setupNews(): void {
         }
     };
 
-    window.toggleNews = () => {
+    _toggleNews = () => {
         store.globalSettings.newsCollapsed = !store.globalSettings.newsCollapsed;
-        window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        safeWriteJSONAsync(store.settingsFile, store.globalSettings);
 
         if (!store.globalSettings.newsCollapsed && !_newsLoaded) {
-            window.loadNews(true);
+            loadNews(true);
             return;
         }
 

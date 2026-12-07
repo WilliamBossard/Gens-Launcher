@@ -1,22 +1,59 @@
 import { store } from "./store";
 import { tauriInvoke } from "./tauri/client";
+import { resolveInstanceFolder, resolveInstanceName, safeDir, safeWriteJSONAsync } from "./utils";
+import { updateRPC } from "./discord";
+import { loadNews } from "./ui/news";
+import { renderUI, selectInstance } from "./ui/InstancesUI";
+import { checkServerStatus } from "./ui/ServerUI";
+import { updateJavaButtonsDisplay } from "./ui/SettingsUI";
+import { setUIState } from "./launch/launchUI";
+
+let _openModal: (...args: any[]) => any = () => {};
+export function openModal(...args: any[]): any {
+    return _openModal(...args);
+}
+let _closeModal: (...args: any[]) => any = () => {};
+export function closeModal(...args: any[]): any {
+    return _closeModal(...args);
+}
+let _updateOfflineUIState: (...args: any[]) => any = () => {};
+export function updateOfflineUIState(...args: any[]): any {
+    return _updateOfflineUIState(...args);
+}
+let _checkRealInternet: (...args: any[]) => any = () => {};
+export function checkRealInternet(...args: any[]): any {
+    return _checkRealInternet(...args);
+}
+let _handleInstanceDoubleClick: (...args: any[]) => any = () => {};
+export function handleInstanceDoubleClick(...args: any[]): any {
+    return _handleInstanceDoubleClick(...args);
+}
+let _toggleCategory: (...args: any[]) => any = () => {};
+export function toggleCategory(...args: any[]): any {
+    return _toggleCategory(...args);
+}
+let _restoreRunningInstances: (...args: any[]) => any = () => {};
+export function restoreRunningInstances(...args: any[]): any {
+    return _restoreRunningInstances(...args);
+}
+
 
 export function setupUICore(): void {
     let _restorePollInterval: ReturnType<typeof setInterval> | null = null;
 
-    window.restoreRunningInstances = async () => {
+    _restoreRunningInstances = async () => {
         if (_restorePollInterval) return;
         try {
             const stillRunning = await tauriInvoke<string[]>("cmd_get_still_running");
             if (!stillRunning || stillRunning.length === 0) return;
             stillRunning.forEach((rawId: string) => {
-                const displayName = window.resolveInstanceName(rawId);
+                const displayName = resolveInstanceName(rawId);
                 store.activeInstances.add(displayName);
             });
-            if (window.setUIState) window.setUIState();
-            if (window.renderUI) window.renderUI();
+            setUIState();
+            renderUI();
             stillRunning.forEach((rawId: string) => {
-                const displayName = window.resolveInstanceName(rawId);
+                const displayName = resolveInstanceName(rawId);
                 const inst = store.allInstances.find((i) => i.name === displayName);
                 if (inst && !inst._tempSessionStart) inst._tempSessionStart = Date.now();
             });
@@ -25,10 +62,10 @@ export function setupUICore(): void {
                     const alive = await tauriInvoke<string[]>("cmd_get_still_running");
                     let changed = false;
                     for (const instanceId of [...store.activeInstances]) {
-                        const folderSlug = window.resolveInstanceFolder(instanceId);
+                        const folderSlug = resolveInstanceFolder(instanceId);
                         const stillUp = (alive || []).some(
                             (id: string) =>
-                                id === instanceId || window.resolveInstanceName(id) === instanceId || window.safeDir(id) === folderSlug,
+                                id === instanceId || resolveInstanceName(id) === instanceId || safeDir(id) === folderSlug,
                         );
                         if (stillUp) continue;
                         store.activeInstances.delete(instanceId);
@@ -57,10 +94,10 @@ export function setupUICore(): void {
                         }
                     }
                     if (changed) {
-                        window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                        if (window.setUIState) window.setUIState();
-                        if (window.renderUI) window.renderUI();
-                        if (window.updateRPC) window.updateRPC();
+                        safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                        setUIState();
+                        renderUI();
+                        updateRPC();
                     }
                     if (store.activeInstances.size === 0 && _restorePollInterval) {
                         clearInterval(_restorePollInterval);
@@ -75,8 +112,8 @@ export function setupUICore(): void {
         }
     };
 
-    window.handleInstanceDoubleClick = (idx: number) => {
-        window.selectInstance(idx);
+    _handleInstanceDoubleClick = (idx: number) => {
+        selectInstance(idx);
         const inst = store.allInstances[idx];
         if (!inst) return;
         if (!store.activeInstances.has(inst.name)) {
@@ -85,7 +122,7 @@ export function setupUICore(): void {
         }
     };
 
-    window.toggleCategory = (element: HTMLElement, groupName: string) => {
+    _toggleCategory = (element: HTMLElement, groupName: string) => {
         const grid = element.nextElementSibling as HTMLElement | null;
         const arrow = element.querySelector(".cat-arrow") as HTMLElement | null;
         if (!grid || !arrow) return;
@@ -105,43 +142,43 @@ export function setupUICore(): void {
             arrow.style.transform = "rotate(-90deg)";
             store.globalSettings.collapsedGroups[groupName] = true;
         }
-        if (window.safeWriteJSONAsync) {
-            window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        if (safeWriteJSONAsync) {
+            safeWriteJSONAsync(store.settingsFile, store.globalSettings);
         }
     };
 
-    window.activeModal = null;
-    window.openModal = (modalId: string) => {
-        if (window.activeModal && window.activeModal !== modalId) {
-            window.closeModal(window.activeModal);
+    store.activeModal = null;
+    _openModal = (modalId: string) => {
+        if (store.activeModal && store.activeModal !== modalId) {
+            closeModal(store.activeModal);
         }
         const modal = document.getElementById(modalId);
         if (modal) {
             modal.style.display = "block";
-            window.activeModal = modalId;
+            store.activeModal = modalId;
         }
     };
 
-    window.closeModal = (modalId = "") => {
-        const id = modalId || window.activeModal;
+    _closeModal = (modalId = "") => {
+        const id = modalId || store.activeModal;
         if (!id) return;
         const modal = document.getElementById(id);
         if (modal) {
             modal.style.display = "none";
         }
-        if (window.activeModal === id) {
-            window.activeModal = null;
+        if (store.activeModal === id) {
+            store.activeModal = null;
         }
     };
 
-    window.isTrulyOnline = navigator.onLine;
+    store.isTrulyOnline = navigator.onLine;
     let _checkingInternet = false;
-    window.checkRealInternet = async () => {
+    _checkRealInternet = async () => {
         if (store?.globalSettings?.offlineMode) return;
         if (!navigator.onLine) {
-            if (window.isTrulyOnline) {
-                window.isTrulyOnline = false;
-                window.updateOfflineUIState();
+            if (store.isTrulyOnline) {
+                store.isTrulyOnline = false;
+                updateOfflineUIState();
             }
             return;
         }
@@ -150,10 +187,10 @@ export function setupUICore(): void {
         try {
             const isOnline = await tauriInvoke<boolean>("cmd_check_internet");
             if (store?.globalSettings?.offlineMode) return;
-            if (window.isTrulyOnline !== isOnline) {
-                window.isTrulyOnline = isOnline;
-                window.updateOfflineUIState();
-                if (isOnline && window.checkServerStatus) window.checkServerStatus();
+            if (store.isTrulyOnline !== isOnline) {
+                store.isTrulyOnline = isOnline;
+                updateOfflineUIState();
+                if (isOnline && checkServerStatus) checkServerStatus();
             }
         } catch (e) {
             console.warn("uiCore error:", e);
@@ -165,18 +202,18 @@ export function setupUICore(): void {
     setInterval(() => {
         if (store?.globalSettings?.offlineMode) return;
         if (typeof document !== "undefined" && document.hidden) return;
-        window.checkRealInternet();
+        checkRealInternet();
     }, 15000);
 
     if (typeof document !== "undefined") {
         document.addEventListener("visibilitychange", () => {
-            if (!document.hidden) window.checkRealInternet();
+            if (!document.hidden) checkRealInternet();
         });
     }
-    window.checkRealInternet();
+    checkRealInternet();
 
-    window.updateOfflineUIState = () => {
-        const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
+    _updateOfflineUIState = () => {
+        const isOffline = store.globalSettings.offlineMode || !store.isTrulyOnline;
         const elementsToDisable = [
             "btn-toolbar-catalog",
             "btn-toolbar-builder",
@@ -209,8 +246,8 @@ export function setupUICore(): void {
             }
         });
 
-        if (window.updateJavaButtonsDisplay) {
-            window.updateJavaButtonsDisplay();
+        if (updateJavaButtonsDisplay) {
+            updateJavaButtonsDisplay();
         }
 
         const newsContainer = document.getElementById("news-container");
@@ -221,8 +258,8 @@ export function setupUICore(): void {
                 newsContainer.style.display = "none";
             } else if (newsContainer.innerHTML.trim() !== "") {
                 newsContainer.style.display = "block";
-            } else if (window.loadNews) {
-                window.loadNews();
+            } else if (loadNews) {
+                loadNews();
             }
         }
 
@@ -231,15 +268,15 @@ export function setupUICore(): void {
             if (isOffline) {
                 serverBanner.style.display = "none";
             } else if (store.globalSettings.serverIp && store.globalSettings.serverIp.trim() !== "") {
-                if (window.checkServerStatus) window.checkServerStatus();
+                checkServerStatus();
             }
         }
     };
 
     window.addEventListener("online", () => {
-        window.checkRealInternet();
+        checkRealInternet();
     });
     window.addEventListener("offline", () => {
-        window.checkRealInternet();
+        checkRealInternet();
     });
 }

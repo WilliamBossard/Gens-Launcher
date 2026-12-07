@@ -1,25 +1,35 @@
 import { store } from "../store.js";
-import { sysLog, yieldUI } from "../utils.js";
+import { existsSafe, hideLoading, safeDir, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { fsUtils, ipcInvoke, pathUtils, shellUtils } from "../tauri/client";
+
+let _doExport: (...args: any[]) => any = () => {};
+export function doExport(...args: any[]): any {
+    return _doExport(...args);
+}
+let _exportInstance: (...args: any[]) => any = () => {};
+export function exportInstance(...args: any[]): any {
+    return _exportInstance(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
 
 export function setup(): void {
-    window.exportInstance = () => {
+    _exportInstance = () => {
         if (store.selectedInstanceIdx === null) return;
         const modal = document.getElementById("modal-export");
         if (modal) modal.style.display = "flex";
     };
 
-    window.doExport = async (type: string) => {
+    _doExport = async (type: string) => {
         const modal = document.getElementById("modal-export");
         if (modal) modal.style.display = "none";
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         if (store.activeInstances.has(inst.name)) {
-            window.showToast(
+            showToast(
                 t(
                     "msg_err_export_running",
                     "Impossible d'exporter une instance en cours d'exécution."
@@ -28,10 +38,10 @@ export function setup(): void {
             );
             return;
         }
-        const safeName = window.safeDir(inst.name);
+        const safeName = safeDir(inst.name);
         const sourceFolder = path.join(store.instancesRoot, safeName);
         const exportDir = path.join(store.dataDir, "exports");
-        if (!(await window.existsSafe(exportDir))) {
+        if (!(await existsSafe(exportDir))) {
             await fs.promises.mkdir(exportDir, { recursive: true });
         }
         if (type === "zip_light" || type === "zip_full") {
@@ -39,7 +49,7 @@ export function setup(): void {
                 exportDir,
                 `${safeName}${type === "zip_light" ? "_light" : "_full"}.zip`
             );
-            window.showLoading(t("msg_compress", "Compression de l'archive..."), 0);
+            showLoading(t("msg_compress", "Compression de l'archive..."), 0);
             await yieldUI();
             const EXPORT_EXCLUDED =
                 type === "zip_light"
@@ -64,12 +74,12 @@ export function setup(): void {
                     throw new Error(res.error || "Erreur de compression inconnue");
                 }
                 shellUtils.showItemInFolder(zipPath);
-                window.showToast(t("msg_zip_success", "Export ZIP réussi !"), "success");
+                showToast(t("msg_zip_success", "Export ZIP réussi !"), "success");
             } catch (e: any) {
                 sysLog(`Erreur Export ZIP: ${e.message}`, true);
-                window.showToast(t("msg_err_export", "Erreur lors de l'export."), "error");
+                showToast(t("msg_err_export", "Erreur lors de l'export."), "error");
             } finally {
-                window.hideLoading();
+                hideLoading();
             }
         }
     };

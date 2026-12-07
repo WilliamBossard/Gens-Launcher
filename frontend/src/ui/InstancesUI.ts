@@ -1,10 +1,167 @@
 import { updateRPC } from "../discord";
 import { writeInstanceMetaForCloud } from "../launch/launchCore";
-import { clearConsoleLogBuffer, resetLogLineCount } from "../launch/launchUI";
-import { store } from "../store.js";
-import { sysLog, yieldUI } from "../utils.js";
+import { clearConsoleLogBuffer, resetLogLineCount, updateLaunchButton } from "../launch/launchUI";
+import { store } from "../store";
+import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, isPathInsideDir, pathToFileUrl, resolveHorizonFilePath, safeDir, safeWriteJSONAsync, sameFolderSlug, sameFsPath, showCustomConfirm, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { getCachedScreenshot as _getCachedScreenshotImpl, invalidateScreenshotCache, sortSemverDesc } from "./instances/InstanceHelpers";
 import { copyFileToSandbox, copyImageToSandbox, fsUtils, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils } from "../tauri/client";
+import { checkAchievement } from "../achievements";
+import { applyTheme } from "./theme";
+import { closeModal, handleInstanceDoubleClick, toggleCategory } from "../uiCore";
+import { horizonOpFailed, horizonScheduleCloudRefresh } from "./cloudActions";
+import { checkModpackUpdate } from "./ModsUI";
+import { scanJavaVersions } from "./SettingsUI";
+import { handleImport } from "../archives";
+import { renderModsManager } from "../local/mods";
+import { renderResourcePacksManager } from "../local/resourcepacks";
+import { renderServersManager } from "../local/servers";
+import { renderShadersManager } from "../local/shaders";
+
+let _abortAutoLaunch: (...args: any[]) => any = () => {};
+export function abortAutoLaunch(...args: any[]): any {
+    return _abortAutoLaunch(...args);
+}
+let _closeEditModal: (...args: any[]) => any = () => {};
+export function closeEditModal(...args: any[]): any {
+    return _closeEditModal(...args);
+}
+let _closeInstanceModal: (...args: any[]) => any = () => {};
+export function closeInstanceModal(...args: any[]): any {
+    return _closeInstanceModal(...args);
+}
+let _copyInstance: (...args: any[]) => any = () => {};
+export function copyInstance(...args: any[]): any {
+    return _copyInstance(...args);
+}
+let _ctxDelete: (...args: any[]) => any = () => {};
+export function ctxDelete(...args: any[]): any {
+    return _ctxDelete(...args);
+}
+let _ctxDeleteShortcut: (...args: any[]) => any = () => {};
+export function ctxDeleteShortcut(...args: any[]): any {
+    return _ctxDeleteShortcut(...args);
+}
+let _ctxEdit: (...args: any[]) => any = () => {};
+export function ctxEdit(...args: any[]): any {
+    return _ctxEdit(...args);
+}
+let _ctxFolder: (...args: any[]) => any = () => {};
+export function ctxFolder(...args: any[]): any {
+    return _ctxFolder(...args);
+}
+let _ctxLaunch: (...args: any[]) => any = () => {};
+export function ctxLaunch(...args: any[]): any {
+    return _ctxLaunch(...args);
+}
+let _ctxShortcut: (...args: any[]) => any = () => {};
+export function ctxShortcut(...args: any[]): any {
+    return _ctxShortcut(...args);
+}
+let _deleteInstance: (...args: any[]) => any = () => {};
+export function deleteInstance(...args: any[]): any {
+    return _deleteInstance(...args);
+}
+let _dragInstanceStart: (...args: any[]) => any = () => {};
+export function dragInstanceStart(...args: any[]): any {
+    return _dragInstanceStart(...args);
+}
+let _dropInstanceOnGroup: (...args: any[]) => any = () => {};
+export function dropInstanceOnGroup(...args: any[]): any {
+    return _dropInstanceOnGroup(...args);
+}
+let _fetchLoaderVersions: (...args: any[]) => any = () => {};
+export function fetchLoaderVersions(...args: any[]): any {
+    return _fetchLoaderVersions(...args);
+}
+let _forceInjectOptions: (...args: any[]) => any = () => {};
+export function forceInjectOptions(...args: any[]): any {
+    return _forceInjectOptions(...args);
+}
+let _openContextMenu: (...args: any[]) => any = () => {};
+export function openContextMenu(...args: any[]): any {
+    return _openContextMenu(...args);
+}
+let _openDir: (...args: any[]) => any = () => {};
+export function openDir(...args: any[]): any {
+    return _openDir(...args);
+}
+let _openEditModal: (...args: any[]) => any = () => {};
+export function openEditModal(...args: any[]): any {
+    return _openEditModal(...args);
+}
+let _openIconGallery: (...args: any[]) => any = () => {};
+export function openIconGallery(...args: any[]): any {
+    return _openIconGallery(...args);
+}
+let _openInstanceModal: (...args: any[]) => any = () => {};
+export function openInstanceModal(...args: any[]): any {
+    return _openInstanceModal(...args);
+}
+let _previewInstanceIcon: (...args: any[]) => any = () => {};
+export function previewInstanceIcon(...args: any[]): any {
+    return _previewInstanceIcon(...args);
+}
+let _processAutoLaunch: (...args: any[]) => any = () => {};
+export function processAutoLaunch(...args: any[]): any {
+    return _processAutoLaunch(...args);
+}
+let _renderUI: (...args: any[]) => any = () => {};
+export function renderUI(...args: any[]): any {
+    return _renderUI(...args);
+}
+let _repairInstance: (...args: any[]) => any = () => {};
+export function repairInstance(...args: any[]): any {
+    return _repairInstance(...args);
+}
+let _saveEdit: (...args: any[]) => any = () => {};
+export function saveEdit(...args: any[]): any {
+    return _saveEdit(...args);
+}
+let _saveInstance: (...args: any[]) => any = () => {};
+export function saveInstance(...args: any[]): any {
+    return _saveInstance(...args);
+}
+let _scheduleSearch: (...args: any[]) => any = () => {};
+export function scheduleSearch(...args: any[]): any {
+    return _scheduleSearch(...args);
+}
+let _selectGalleryIcon: (...args: any[]) => any = () => {};
+export function selectGalleryIcon(...args: any[]): any {
+    return _selectGalleryIcon(...args);
+}
+let _selectInstance: (...args: any[]) => any = () => {};
+export function selectInstance(...args: any[]): any {
+    return _selectInstance(...args);
+}
+let _switchTab: (...args: any[]) => any = () => {};
+export function switchTab(...args: any[]): any {
+    return _switchTab(...args);
+}
+let _toggleEditSnapshots: (...args: any[]) => any = () => {};
+export function toggleEditSnapshots(...args: any[]): any {
+    return _toggleEditSnapshots(...args);
+}
+let _updateEditLoaderVersions: (...args: any[]) => any = () => {};
+export function updateEditLoaderVersions(...args: any[]): any {
+    return _updateEditLoaderVersions(...args);
+}
+let _updateIconCache: (...args: any[]) => any = () => {};
+export function updateIconCache(...args: any[]): any {
+    return _updateIconCache(...args);
+}
+let _updateJvmDesc: (...args: any[]) => any = () => {};
+export function updateJvmDesc(...args: any[]): any {
+    return _updateJvmDesc(...args);
+}
+let _updateLoaderVersions: (...args: any[]) => any = () => {};
+export function updateLoaderVersions(...args: any[]): any {
+    return _updateLoaderVersions(...args);
+}
+let _updateVersionList: (...args: any[]) => any = () => {};
+export function updateVersionList(...args: any[]): any {
+    return _updateVersionList(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -26,8 +183,8 @@ export function setupInstances(): void {
             return cached.versions;
         }
         const fetchFn = (u: string, opts: any = undefined): Promise<any> =>
-            typeof window !== "undefined" && typeof window.fetchWithTimeout === "function"
-                ? window.fetchWithTimeout(u, { timeout: 10000, ...(opts || {}) })
+            typeof window !== "undefined" && typeof fetchWithTimeout === "function"
+                ? fetchWithTimeout(u, { timeout: 10000, ...(opts || {}) })
                 : fetch(u, opts);
 
         const cacheAndReturn = (list: string[]): string[] => {
@@ -92,9 +249,9 @@ export function setupInstances(): void {
         }
         return [];
     }
-    window.fetchLoaderVersions = fetchLoaderVersions;
+    _fetchLoaderVersions = fetchLoaderVersions;
 
-    window.updateVersionList = (showSnapshots: boolean) => {
+    _updateVersionList = (showSnapshots: boolean) => {
         const select1 = $("new-version") as HTMLSelectElement | null;
         const select2 = $("catalog-version") as HTMLSelectElement | null;
         const frag1 = document.createDocumentFragment();
@@ -119,10 +276,10 @@ export function setupInstances(): void {
             select2.innerHTML = "";
             select2.appendChild(frag2);
         }
-        window.updateLoaderVersions();
+        updateLoaderVersions();
     };
 
-    window.updateLoaderVersions = async () => {
+    _updateLoaderVersions = async () => {
         const mcVer = $("new-version")?.value || "";
         const loader = $("new-loader")?.value || "vanilla";
         const container = $("loader-version-container");
@@ -164,7 +321,7 @@ export function setupInstances(): void {
         }
     };
 
-    window.selectInstance = async (i: number) => {
+    _selectInstance = async (i: number) => {
         const isNewInstance = store.selectedInstanceIdx !== i;
         store.selectedInstanceIdx = i;
         const inst = store.allInstances[i];
@@ -177,8 +334,8 @@ export function setupInstances(): void {
         const updateBtn = $("btn-update-modpack");
         if (updateBtn) {
             updateBtn.style.display = "none";
-            if (inst.modrinthId && isNewInstance && window.checkModpackUpdate) {
-                window.checkModpackUpdate(inst);
+            if (inst.modrinthId && isNewInstance && checkModpackUpdate) {
+                checkModpackUpdate(inst);
             }
         }
         const h = Math.floor((inst.playTime || 0) / 3600000);
@@ -193,13 +350,13 @@ export function setupInstances(): void {
             const th = store.globalSettings.theme || { dim: 0.5, blur: 5, panelOpacity: 0.6 };
             const disableTransp = store.globalSettings.disableTransparency;
             const op = disableTransp ? 1 : th.panelOpacity !== undefined ? th.panelOpacity : 0.6;
-            appBg.style.backgroundImage = `url("${window.pathToFileUrl(imgPath.replace(/\\/g, "/"))}")`;
+            appBg.style.backgroundImage = `url("${pathToFileUrl(imgPath.replace(/\\/g, "/"))}")`;
             appBg.style.filter = disableTransp ? "none" : `blur(${th.blur}px) brightness(${1 - th.dim})`;
             root.style.setProperty("--bg-main", `rgba(30, 30, 30, ${Math.max(0, op - 0.2)})`);
             root.style.setProperty("--bg-panel", `rgba(45, 45, 48, ${op})`);
             root.style.setProperty("--bg-toolbar", `rgba(51, 51, 55, ${Math.min(1, op + 0.05)})`);
-        } else if (window.applyTheme) {
-            window.applyTheme();
+        } else if (applyTheme) {
+            applyTheme();
         }
         if (isNewInstance) {
             const logOutput = $("log-output");
@@ -212,10 +369,10 @@ export function setupInstances(): void {
             else card.classList.remove("active");
         });
         if (!store.isGameRunning) updateRPC();
-        if (window.updateLaunchButton) window.updateLaunchButton();
+        updateLaunchButton();
     };
 
-    window.openInstanceModal = () => {
+    _openInstanceModal = () => {
         $("new-name").value = "";
         $("new-name").style.borderColor = "var(--border)";
         $("new-loader").value = "vanilla";
@@ -223,14 +380,14 @@ export function setupInstances(): void {
         $("new-ram-input").value = store.globalSettings.defaultRam;
         $("new-ram-slider").value = store.globalSettings.defaultRam;
         $("modal-instance").style.display = "flex";
-        window.updateLoaderVersions();
+        updateLoaderVersions();
     };
 
-    window.closeInstanceModal = () => {
+    _closeInstanceModal = () => {
         $("modal-instance").style.display = "none";
     };
 
-    window.updateJvmDesc = () => {
+    _updateJvmDesc = () => {
         document.querySelectorAll(".jvm-desc").forEach((el) => {
             (el as HTMLElement).style.display = "none";
         });
@@ -239,7 +396,7 @@ export function setupInstances(): void {
         if (descEl) descEl.style.display = "block";
     };
 
-    window.openEditModal = async (targetTab = "tab-general") => {
+    _openEditModal = async (targetTab = "tab-general") => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
@@ -252,19 +409,19 @@ export function setupInstances(): void {
         $("edit-group").value = inst.group || "";
         $("edit-ram-input").value = ramMB;
         $("edit-ram-slider").value = ramMB;
-        window.scanJavaVersions("edit-javapath", true, false, inst.javaPath || "");
+        scanJavaVersions("edit-javapath", true, false, inst.javaPath || "");
         $("edit-res-w").value = inst.resW || "";
         $("edit-res-h").value = inst.resH || "";
         $("edit-jvmargs").value = inst.jvmArgs || "";
         $("edit-jvm-profile").value = inst.jvmProfile || "none";
-        window.updateJvmDesc();
+        updateJvmDesc();
         $("edit-notes").value = inst.notes || "";
-        const instFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instFolder = path.join(store.instancesRoot, safeDir(inst.name));
         let resolvedIcon = inst.icon;
         if (!resolvedIcon || resolvedIcon === "") {
             const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
             if (foundIcon?.path) {
-                resolvedIcon = window.pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
+                resolvedIcon = pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
             } else {
                 resolvedIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
             }
@@ -314,7 +471,7 @@ export function setupInstances(): void {
                     }
                     selSelect.onchange = () => {
                         if (is143 && !globalEnabled && selSelect.value !== "FULL") {
-                            window.showToast(
+                            showToast(
                                 t(
                                     "horizon_selective_global_off_notice",
                                     "Activez d'abord « Sauvegarde sélective par instance » dans Paramètres → Horizon pour que ce profil soit appliqué.",
@@ -356,7 +513,7 @@ export function setupInstances(): void {
         const loaderSelect = $("edit-loader-type");
         if (loaderSelect) {
             loaderSelect.value = inst.loader || "vanilla";
-            window.updateEditLoaderVersions();
+            updateEditLoaderVersions();
         }
         const btnModsTab = $("tab-btn-mods");
         if (inst.loader === "vanilla") {
@@ -365,14 +522,14 @@ export function setupInstances(): void {
         } else {
             btnModsTab.style.display = "block";
         }
-        if (window.switchTab) window.switchTab(targetTab);
+        switchTab(targetTab);
         $("modal-edit").style.display = "flex";
         document.querySelectorAll("#modal-edit .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
     };
 
-    window.updateEditLoaderVersions = async () => {
+    _updateEditLoaderVersions = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
@@ -418,15 +575,15 @@ export function setupInstances(): void {
                 loaderVerSelect.appendChild(frag);
             }
         } catch (_) {
-            const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
+            const isOffline = store.globalSettings.offlineMode || !store.isTrulyOnline;
             const currentLoaderVer = inst ? inst.loaderVersion || "" : "";
-            const safeLoaderVer = window.escapeHTML(currentLoaderVer);
+            const safeLoaderVer = escapeHTML(currentLoaderVer);
             const fallbackText = isOffline ? t("msg_offline_short", "Offline") : t("msg_error_short", "Error");
             loaderVerSelect.innerHTML = `<option value="${safeLoaderVer}">${safeLoaderVer ? safeLoaderVer + " (" + fallbackText + ")" : fallbackText}</option>`;
         }
     };
 
-    window.toggleEditSnapshots = () => {
+    _toggleEditSnapshots = () => {
         const versionSelect = $("edit-mc-version");
         const showBeta = $("edit-show-snapshots")?.checked || false;
         if (!versionSelect) return;
@@ -445,36 +602,36 @@ export function setupInstances(): void {
         versionSelect.appendChild(frag);
     };
 
-    window.closeEditModal = () => {
+    _closeEditModal = () => {
         document.querySelectorAll("#modal-edit .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
-        window.closeModal("modal-edit");
+        closeModal("modal-edit");
         store.pendingIconPath = null;
     };
 
-    window.saveInstance = async () => {
+    _saveInstance = async () => {
         const nameInput = $("new-name");
         const name = nameInput.value.trim();
         if (!name) {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(t("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
+            showToast(t("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
             return;
         }
-        const safeFolderName = window.safeDir(name);
+        const safeFolderName = safeDir(name);
         if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(safeFolderName)) {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(t("msg_err_reserved_name", "Ce nom est invalide car réservé par le système."), "error");
+            showToast(t("msg_err_reserved_name", "Ce nom est invalide car réservé par le système."), "error");
             return;
         }
-        if (window.instanceNameTaken(name)) {
+        if (instanceNameTaken(name)) {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(t("msg_err_similar_name", "Une instance avec un nom similaire (même dossier) existe déjà !"), "error");
+            showToast(t("msg_err_similar_name", "Une instance avec un nom similaire (même dossier) existe déjà !"), "error");
             return;
         }
         const version = $("new-version").value;
         if (!version) {
-            window.showToast(t("msg_err_no_version", "Aucune version disponible. Vérifiez votre connexion internet et réessayez."), "error");
+            showToast(t("msg_err_no_version", "Aucune version disponible. Vérifiez votre connexion internet et réessayez."), "error");
             return;
         }
 
@@ -484,7 +641,7 @@ export function setupInstances(): void {
             const loaderVerVal = loaderVerEl ? loaderVerEl.value : "";
             const isIncompat = !loaderVerVal || loaderVerEl?.options[0]?.text?.includes("Incompatible");
             if (isIncompat) {
-                window.showToast(
+                showToast(
                     t(
                         "msg_loader_incompat_toast",
                         `${selectedLoader.charAt(0).toUpperCase() + selectedLoader.slice(1)} n'est pas encore disponible pour MC ${version}. Choisissez une autre version ou passez en Vanilla.`,
@@ -501,7 +658,7 @@ export function setupInstances(): void {
             await fs.promises.mkdir(destFolder, { recursive: true });
         } catch (e: any) {
             sysLog("Erreur création dossier instance: " + e.message, true);
-            window.showToast(t("msg_err_create_folder", "Erreur système : Impossible de créer le dossier."), "error");
+            showToast(t("msg_err_create_folder", "Erreur système : Impossible de créer le dossier."), "error");
             return;
         }
         let rawRam = parseInt($("new-ram-input").value, 10) || 4096;
@@ -529,13 +686,13 @@ export function setupInstances(): void {
             backupLimit: 5,
             _localConfigUpdatedAt: Date.now(),
         };
-        if (window.updateIconCache) await window.updateIconCache(newInst);
+        await updateIconCache(newInst);
         store.allInstances.push(newInst);
         store.globalSettings.totalInstancesCreated = (store.globalSettings.totalInstancesCreated || 0) + 1;
-        window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-        window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+        safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        safeWriteJSONAsync(store.instanceFile, store.allInstances);
         sysLog(`[INSTANCE] Nouvelle instance créée : "${newInst.name}" (${newInst.loader} ${newInst.version})`);
-        if (store.allInstances.length >= 5 && window.checkAchievement) window.checkAchievement("architect");
+        if (store.allInstances.length >= 5 && checkAchievement) checkAchievement("architect");
         await ipcInvoke("inject-default-instance-files", {
                 instanceDir: destFolder,
                 overwrite: true,
@@ -548,15 +705,15 @@ export function setupInstances(): void {
             if (e && e.code !== "ENOENT") console.warn("Ignored error in InstancesUI.ts:", e);
         }
         await writeInstanceMetaForCloud(newInst, { preserveTimestamp: true });
-        window.renderUI();
-        window.closeInstanceModal();
+        renderUI();
+        closeInstanceModal();
     };
 
-    window.forceInjectOptions = async () => {
+    _forceInjectOptions = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const destFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const destFolder = path.join(store.instancesRoot, safeDir(inst.name));
         const success = await ipcInvoke("inject-default-instance-files", {
                 instanceDir: destFolder,
                 overwrite: true,
@@ -564,48 +721,48 @@ export function setupInstances(): void {
             })
             .catch(() => false);
         if (success) {
-            if (window.showToast) window.showToast(window.t("msg_options_injected", "Profil par défaut injecté avec succès !"), "success");
-        } else if (window.showToast) {
-            window.showToast(window.t("msg_err_no_default_profile", "Aucun profil par défaut configuré."), "error");
+            showToast(t("msg_options_injected", "Profil par défaut injecté avec succès !"), "success");
+        } else if (showToast) {
+            showToast(t("msg_err_no_default_profile", "Aucun profil par défaut configuré."), "error");
         }
     };
 
-    window.saveEdit = async () => {
+    _saveEdit = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst: any = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const newName = $("edit-name").value.trim();
         const oldInstName = inst.name;
         if (!newName) {
-            window.showToast(t("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
+            showToast(t("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
             return;
         }
-        const safeOldName = window.safeDir(inst.name);
-        const safeNewName = window.safeDir(newName);
-        const folderChanged = !window.sameFolderSlug(safeOldName, safeNewName);
+        const safeOldName = safeDir(inst.name);
+        const safeNewName = safeDir(newName);
+        const folderChanged = !sameFolderSlug(safeOldName, safeNewName);
         const caseOnlyRename = folderChanged === false && safeOldName !== safeNewName;
         if ((folderChanged || caseOnlyRename) && store.activeInstances.has(inst.name)) {
-            window.showToast(t("msg_err_rename_running", "Impossible de renommer une instance en cours d'exécution."), "error");
+            showToast(t("msg_err_rename_running", "Impossible de renommer une instance en cours d'exécution."), "error");
             return;
         }
         if (newName !== inst.name || folderChanged || caseOnlyRename) {
             if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(safeNewName)) {
-                window.showToast(t("msg_err_reserved_name", "Ce nom est invalide car réservé par le système."), "error");
+                showToast(t("msg_err_reserved_name", "Ce nom est invalide car réservé par le système."), "error");
                 return;
             }
-            if (window.instanceNameTaken(newName, store.selectedInstanceIdx)) {
-                window.showToast(t("msg_err_similar_name", "Une instance avec un nom similaire (même dossier) existe déjà !"), "error");
+            if (instanceNameTaken(newName, store.selectedInstanceIdx)) {
+                showToast(t("msg_err_similar_name", "Une instance avec un nom similaire (même dossier) existe déjà !"), "error");
                 return;
             }
             const oldFolder = path.join(store.instancesRoot, safeOldName);
             const newFolder = path.join(store.instancesRoot, safeNewName);
-            const needsDiskRename = !window.sameFsPath(oldFolder, newFolder) || caseOnlyRename;
+            const needsDiskRename = !sameFsPath(oldFolder, newFolder) || caseOnlyRename;
             if (needsDiskRename && (folderChanged || caseOnlyRename)) {
-                const newExists = await window.existsSafe(newFolder);
-                const oldExists = await window.existsSafe(oldFolder);
-                const sameDir = newExists && window.sameFsPath(oldFolder, newFolder);
+                const newExists = await existsSafe(newFolder);
+                const oldExists = await existsSafe(oldFolder);
+                const sameDir = newExists && sameFsPath(oldFolder, newFolder);
                 if (newExists && oldExists && !sameDir) {
-                    window.showToast(t("msg_err_folder_exists", "Un dossier portant ce nom existe déjà sur le disque. Renommage annulé."), "error");
+                    showToast(t("msg_err_folder_exists", "Un dossier portant ce nom existe déjà sur le disque. Renommage annulé."), "error");
                     return;
                 }
                 try {
@@ -637,8 +794,8 @@ export function setupInstances(): void {
                         if (store.horizonActive && safeNewName !== safeOldName) {
                             await writeInstanceMetaForCloud(inst);
                             const uploadRes = await ipcInvoke("call-horizon", ["--upload", safeNewName]);
-                            if (window.horizonOpFailed?.(uploadRes)) {
-                                window.showToast(
+                            if (horizonOpFailed(uploadRes)) {
+                                showToast(
                                     t(
                                         "msg_err_cloud_rename_upload",
                                         "Renommage local effectué, mais l'envoi Cloud a échoué : l'ancienne sauvegarde Cloud a été conservée.",
@@ -657,7 +814,7 @@ export function setupInstances(): void {
                     }
                 } catch (err) {
                     console.error("Erreur de renommage:", err);
-                    window.showToast(t("msg_err_rename_folder", "Erreur système : Impossible de renommer le dossier."), "error");
+                    showToast(t("msg_err_rename_folder", "Erreur système : Impossible de renommer le dossier."), "error");
                     return;
                 }
             }
@@ -695,7 +852,7 @@ export function setupInstances(): void {
                 if (selSelectSave.value && selSelectSave.value !== "FULL") {
                     profiles[inst.name] = selSelectSave.value;
                     if (!hSettings?.selectiveSync) {
-                        window.showToast(
+                        showToast(
                             t(
                                 "horizon_selective_global_off_notice",
                                 "Activez d'abord « Sauvegarde sélective par instance » dans Paramètres → Horizon pour que ce profil soit appliqué.",
@@ -719,7 +876,7 @@ export function setupInstances(): void {
             const isUnknownLocal = editLoaderVerEl?.options[editLoaderVerEl.selectedIndex]?.textContent.includes("Local");
             const loaderVerEmpty = !newLoaderVer && newLoader !== "vanilla" && !isUnknownLocal;
             if (loaderVerEmpty) {
-                window.showToast(
+                showToast(
                     t("msg_loader_no_compat", `Le loader ${newLoader} n'est pas encore disponible pour MC ${newVersion}. Passé en Vanilla.`),
                     "error",
                 );
@@ -728,7 +885,7 @@ export function setupInstances(): void {
             } else {
                 const isLoadingVer = !newLoaderVer || newLoaderVer.includes("Chargement") || newLoaderVer.includes("...") || newLoaderVer.includes("Incompatible");
                 if (newLoaderVer.includes("Incompatible")) {
-                    window.showToast(t("msg_loader_no_compat", "Ce loader n'est pas compatible avec cette version."), "error");
+                    showToast(t("msg_loader_no_compat", "Ce loader n'est pas compatible avec cette version."), "error");
                 }
                 const safeOldVersion = inst.version || "";
                 const safeOldLoader = inst.loader || "vanilla";
@@ -737,10 +894,10 @@ export function setupInstances(): void {
                     !isLoadingVer &&
                     (newVersion !== safeOldVersion || newLoader !== safeOldLoader || (newLoader !== "vanilla" && newLoaderVer !== safeOldLoaderVer))
                 ) {
-                    const instFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
+                    const instFolder = path.join(store.instancesRoot, safeDir(inst.name));
                     for (const dir of ["versions", "libraries"]) {
                         const dirPath = path.join(instFolder, dir);
-                        if (await window.existsSafe(dirPath)) {
+                        if (await existsSafe(dirPath)) {
                             try {
                                 await fs.promises.rm(dirPath, { recursive: true, force: true });
                             } catch (e: any) {
@@ -748,7 +905,7 @@ export function setupInstances(): void {
                             }
                         }
                     }
-                    window.showToast(t("msg_version_changed", "Version changée ! Les fichiers seront retéléchargés au prochain lancement."), "info");
+                    showToast(t("msg_version_changed", "Version changée ! Les fichiers seront retéléchargés au prochain lancement."), "info");
                 }
                 inst.version = newVersion;
                 inst.loader = newLoader;
@@ -761,7 +918,7 @@ export function setupInstances(): void {
         let newIcon = oldIcon;
 
         const _cleanOldIconFiles = async (exceptExt = ""): Promise<void> => {
-            const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+            const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
             await ipcInvoke("clean-instance-icons", {
                     instanceDir: instFolder,
                     exceptExt: exceptExt || null,
@@ -773,13 +930,13 @@ export function setupInstances(): void {
             const newExt = pathUtils.extname(store.pendingIconPath).toLowerCase();
             await _cleanOldIconFiles(newExt);
 
-            const safeInstName = window.safeDir(inst.name);
+            const safeInstName = safeDir(inst.name);
             const subDir = path.join("instances", safeInstName);
             const result = await copyImageToSandbox(store.pendingIconPath, "icon", subDir);
             if (result.success) {
-                newIcon = window.pathToFileUrl(result.destPath.replace(/\\/g, "/"));
+                newIcon = pathToFileUrl(result.destPath.replace(/\\/g, "/"));
             } else {
-                window.showToast(t("msg_err_bg_type", "Format d'icône non supporté ou invalide."), "error");
+                showToast(t("msg_err_bg_type", "Format d'icône non supporté ou invalide."), "error");
             }
             store.pendingIconPath = null;
         } else {
@@ -796,33 +953,33 @@ export function setupInstances(): void {
             delete inst._iconCacheKey;
         }
         inst._localConfigUpdatedAt = Date.now();
-        if (window.updateIconCache) await window.updateIconCache(inst);
-        await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+        await updateIconCache(inst);
+        await safeWriteJSONAsync(store.instanceFile, store.allInstances);
         await writeInstanceMetaForCloud(inst, { preserveTimestamp: true });
-        window.selectInstance(store.selectedInstanceIdx);
+        selectInstance(store.selectedInstanceIdx);
         try {
-            await fs.promises.writeFile(path.join(store.instancesRoot, window.safeDir(inst.name), "instance.json"), JSON.stringify(inst, null, 2));
+            await fs.promises.writeFile(path.join(store.instancesRoot, safeDir(inst.name), "instance.json"), JSON.stringify(inst, null, 2));
         } catch (e: any) {
             if (e && e.code !== "ENOENT") console.warn("Ignored error in InstancesUI.ts:", e);
         }
         if (iconWasChanged && inst._hasDesktopShortcut) {
             ipcInvoke("create-desktop-shortcut", { instanceName: inst.name, iconPath: inst.icon })
                 .then((res: any) => {
-                    if (res?.success) window.showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
+                    if (res?.success) showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
                 })
                 .catch((e: any) => {
                     if (typeof sysLog !== "undefined") sysLog("Erreur création raccourci bureau : " + e.message, true);
                 });
         }
         if (oldInstName && oldInstName !== inst.name && inst._hasDesktopShortcut) {
-            window.closeEditModal();
-            window.showCustomConfirm(t("msg_rename_shortcut_confirm", "L'instance a été renommée. Mettre à jour le raccourci bureau ?")).then(
+            closeEditModal();
+            showCustomConfirm(t("msg_rename_shortcut_confirm", "L'instance a été renommée. Mettre à jour le raccourci bureau ?")).then(
                 async (confirmed) => {
                     if (confirmed) {
                         await ipcInvoke("delete-desktop-shortcut", { instanceName: oldInstName });
                         let iconPathToUse = inst.icon;
                         if (!iconPathToUse || iconPathToUse.startsWith("data:image/svg+xml")) {
-                            const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+                            const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
                             const pngPath = pathUtils.join(instFolder, "icon.png");
                             if (await fsUtils.access(pngPath).then(() => true).catch(() => false)) {
                                 iconPathToUse = "file:///" + encodeURI(pngPath.replace(/\\/g, "/"));
@@ -833,49 +990,49 @@ export function setupInstances(): void {
                             iconPath: iconPathToUse,
                         });
                         if (res?.success) {
-                            window.showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
+                            showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
                         }
                     } else {
                         inst._hasDesktopShortcut = false;
-                        window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                        window.renderUI();
+                        safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                        renderUI();
                     }
                 },
             );
-            window.renderUI();
-            if (iconWasChanged && window.checkAchievement) window.checkAchievement("artist");
+            renderUI();
+            if (iconWasChanged && checkAchievement) checkAchievement("artist");
             return;
         }
-        window.renderUI();
-        if (iconWasChanged && window.checkAchievement) window.checkAchievement("artist");
-        window.closeEditModal();
+        renderUI();
+        if (iconWasChanged && checkAchievement) checkAchievement("artist");
+        closeEditModal();
     };
 
-    window.openDir = async (f: string) => {
+    _openDir = async (f: string) => {
         if (store.selectedInstanceIdx === null) return;
-        const dir = path.join(store.instancesRoot, window.safeDir(store.allInstances[store.selectedInstanceIdx].name), f);
+        const dir = path.join(store.instancesRoot, safeDir(store.allInstances[store.selectedInstanceIdx].name), f);
         if (!(await fs.promises.exists(dir))) await fs.promises.mkdir(dir, { recursive: true });
         shell.openPath(dir);
     };
 
-    window.copyInstance = async () => {
+    _copyInstance = async () => {
         sysLog("[INSTANCE] Début copie de l'instance.");
         if (store.selectedInstanceIdx === null) return;
         const oldInst = store.allInstances[store.selectedInstanceIdx];
         const inst = JSON.parse(JSON.stringify(oldInst));
         let newName = inst.name + t("lbl_copy_suffix", " - Copie");
         let copyCounter = 2;
-        while (window.instanceNameTaken(newName)) {
+        while (instanceNameTaken(newName)) {
             newName = inst.name + t("lbl_copy_suffix", " - Copie") + ` (${copyCounter++})`;
         }
         inst.name = newName;
         inst.playTime = 0;
         inst.lastPlayed = 0;
-        window.showLoading(t("msg_copy", "Copie en cours..."), 0);
+        showLoading(t("msg_copy", "Copie en cours..."), 0);
         await yieldUI();
         try {
-            const oldPath = path.join(store.instancesRoot, window.safeDir(oldInst.name));
-            const newPath = path.join(store.instancesRoot, window.safeDir(inst.name));
+            const oldPath = path.join(store.instancesRoot, safeDir(oldInst.name));
+            const newPath = path.join(store.instancesRoot, safeDir(inst.name));
             if (await fs.promises.exists(oldPath)) {
                 let copyOk = false;
                 try {
@@ -892,15 +1049,15 @@ export function setupInstances(): void {
                     });
                 }
             }
-            const safeOldName = window.safeDir(oldInst.name);
-            const safeNewName = window.safeDir(inst.name);
+            const safeOldName = safeDir(oldInst.name);
+            const safeNewName = safeDir(inst.name);
             if (inst.icon?.includes(safeOldName)) {
                 inst.icon = inst.icon.replace(`/${safeOldName}/`, `/${safeNewName}/`);
             }
             store.allInstances.push(inst);
             store.globalSettings.totalInstancesCreated = (store.globalSettings.totalInstancesCreated || 0) + 1;
-            window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-            window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+            safeWriteJSONAsync(store.instanceFile, store.allInstances);
             try {
                 await fs.promises.writeFile(path.join(newPath, "instance.json"), JSON.stringify(inst, null, 2));
             } catch (e: any) {
@@ -909,8 +1066,8 @@ export function setupInstances(): void {
         } catch (e) {
             sysLog("Erreur Copie: " + e, true);
         }
-        window.hideLoading();
-        window.renderUI();
+        hideLoading();
+        renderUI();
     };
 
     const repairInstance = async (): Promise<void> => {
@@ -918,17 +1075,17 @@ export function setupInstances(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         if (store.activeInstances.has(inst.name)) {
-            window.showToast(t("msg_err_repair_running", "Impossible de réparer une instance en cours d'exécution."), "error");
+            showToast(t("msg_err_repair_running", "Impossible de réparer une instance en cours d'exécution."), "error");
             return;
         }
-        const instanceDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instanceDir = path.join(store.instancesRoot, safeDir(inst.name));
         const baseMsg = t("msg_repairing", "Vérification de l'intégrité en cours...");
-        window.showLoading(baseMsg, 0);
+        showLoading(baseMsg, 0);
         await yieldUI();
         const unlistenRepair = ipcOn("repair-progress", (p: any) => {
             const pct = typeof p?.percent === "number" ? p.percent : 0;
             const detail = p?.total > 0 ? ` (${p.checked}/${p.total})` : "";
-            window.showLoading(`${baseMsg}${detail}`, pct);
+            showLoading(`${baseMsg}${detail}`, pct);
         });
         try {
             const res = await ipcInvoke("verify-repair-instance", {
@@ -951,44 +1108,44 @@ export function setupInstances(): void {
                     .replace("{missing}", String(missing))
                     .replace("{cleaned}", String(cleaned));
                 sysLog(`[REPAIR] ${inst.name}: ${summary}`);
-                window.showToast(summary, repaired > 0 ? "info" : "success");
+                showToast(summary, repaired > 0 ? "info" : "success");
             } else {
-                window.showToast(res?.error || t("msg_err_repair", "Erreur lors de la vérification."), "error");
+                showToast(res?.error || t("msg_err_repair", "Erreur lors de la vérification."), "error");
             }
         } catch (e: any) {
             sysLog(`Erreur Vérifier & Réparer: ${e?.message || e}`, true);
-            window.showToast(t("msg_err_repair", "Erreur lors de la vérification."), "error");
+            showToast(t("msg_err_repair", "Erreur lors de la vérification."), "error");
         } finally {
             unlistenRepair?.();
-            window.hideLoading();
+            hideLoading();
         }
     };
-    window.repairInstance = repairInstance;
+    _repairInstance = repairInstance;
     $("btn-repair")?.addEventListener("click", repairInstance);
 
-    window.deleteInstance = async () => {
+    _deleteInstance = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst: any = store.allInstances[store.selectedInstanceIdx];
         if (inst && store.activeInstances.has(inst.name)) {
-            window.showToast(t("msg_err_delete_running", "Impossible de supprimer une instance en cours d'exécution."), "error");
+            showToast(t("msg_err_delete_running", "Impossible de supprimer une instance en cours d'exécution."), "error");
             return;
         }
-        if (await window.showCustomConfirm(t("msg_delete_inst", "Supprimer l'instance localement ?"), true)) {
-            const safeName = window.safeDir(inst.name);
+        if (await showCustomConfirm(t("msg_delete_inst", "Supprimer l'instance localement ?"), true)) {
+            const safeName = safeDir(inst.name);
             const instName = inst.name;
             const instIdx = store.selectedInstanceIdx;
             const hasShortcut = inst._hasDesktopShortcut;
             let deleteCloudToo = false;
             try {
                 if (store.horizonActive) {
-                    const metaPath = await window.resolveHorizonFilePath("metadata", `meta_${safeName}.json`);
-                    const onCloud = (window._cloudInstances?.includes(safeName)) || (await window.existsSafe(metaPath));
+                    const metaPath = await resolveHorizonFilePath("metadata", `meta_${safeName}.json`);
+                    const onCloud = (store._cloudInstances?.includes(safeName)) || (await existsSafe(metaPath));
                     if (onCloud) {
                         const confirmMsg = t("msg_also_delete_cloud", 'Voulez-vous ÉGALEMENT supprimer "{name}" du Cloud ?').replace(
                             "{name}",
                             instName,
                         );
-                        deleteCloudToo = await window.showCustomConfirm(confirmMsg, true);
+                        deleteCloudToo = await showCustomConfirm(confirmMsg, true);
                     }
                 }
             } catch (e) {
@@ -1000,20 +1157,20 @@ export function setupInstances(): void {
             $("action-panel").style.opacity = "0.4";
             $("action-panel").style.pointerEvents = "none";
             $("panel-title").textContent = t("panel_title", "Sélectionnez une instance");
-            if (window.applyTheme) window.applyTheme();
-            window.renderUI();
-            window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            applyTheme();
+            renderUI();
+            safeWriteJSONAsync(store.instanceFile, store.allInstances);
             if (deleteCloudToo) {
                 try {
-                    window.showToast(t("horizon_cloud_deleting", "Suppression du Cloud en cours..."), "info");
+                    showToast(t("horizon_cloud_deleting", "Suppression du Cloud en cours..."), "info");
                     await ipcInvoke("call-horizon", ["--sync", "--delete", safeName]);
-                    if (window.horizonScheduleCloudRefresh) {
-                        await window.horizonScheduleCloudRefresh({ refreshQuota: true });
+                    if (horizonScheduleCloudRefresh) {
+                        await horizonScheduleCloudRefresh({ refreshQuota: true });
                     }
                 } catch (cloudErr: any) {
                     sysLog(`[CLOUD] Échec de la suppression Cloud pour ${instName}: ${cloudErr.message}`, true);
-                    window.showToast(
-                        window.t("msg_warn_cloud_del", "Impossible de supprimer la copie Cloud, mais l'instance locale va être retirée."),
+                    showToast(
+                        t("msg_warn_cloud_del", "Impossible de supprimer la copie Cloud, mais l'instance locale va être retirée."),
                         "warn",
                     );
                 }
@@ -1030,15 +1187,15 @@ export function setupInstances(): void {
                 sysLog(`[INSTANCE] Instance "${instName}" et ses fichiers ont été supprimés avec succès.`);
             } catch (localErr: any) {
                 sysLog(`[FALLBACK] Impossible de supprimer le dossier de ${instName}: ${localErr.message}`, true);
-                window.showToast(t("msg_err_del_running", "Impossible de supprimer le dossier complet. Le dossier est peut-être verrouillé."), "error");
+                showToast(t("msg_err_del_running", "Impossible de supprimer le dossier complet. Le dossier est peut-être verrouillé."), "error");
                 store.allInstances.splice(instIdx, 0, inst);
-                window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                window.renderUI();
+                safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                renderUI();
             }
         }
     };
 
-    window.previewInstanceIcon = async (input: HTMLInputElement) => {
+    _previewInstanceIcon = async (input: HTMLInputElement) => {
         const file = input.files?.[0];
         if (file) {
             const filePath = typeof file === "string" ? file : getFilePath(file);
@@ -1053,38 +1210,38 @@ export function setupInstances(): void {
                     };
                     reader.readAsDataURL(file);
                 } catch (_) {
-                    $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+                    $("edit-icon-preview").src = pathToFileUrl(filePath.replace(/\\/g, "/"));
                 }
             } else {
                 try {
                     const previewRes = await copyImageToSandbox(filePath, "preview_icon", "temp");
                     if (previewRes?.success && previewRes.destPath) {
                         store.pendingIconPath = previewRes.destPath;
-                        $("edit-icon-preview").src = window.pathToFileUrl(previewRes.destPath.replace(/\\/g, "/")) + "?t=" + Date.now();
+                        $("edit-icon-preview").src = pathToFileUrl(previewRes.destPath.replace(/\\/g, "/")) + "?t=" + Date.now();
                     } else {
-                        $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+                        $("edit-icon-preview").src = pathToFileUrl(filePath.replace(/\\/g, "/"));
                     }
                 } catch (_) {
-                    $("edit-icon-preview").src = window.pathToFileUrl(filePath.replace(/\\/g, "/"));
+                    $("edit-icon-preview").src = pathToFileUrl(filePath.replace(/\\/g, "/"));
                 }
             }
         }
         input.value = "";
     };
 
-    window.dragInstanceStart = (e: any, idx: number) => {
+    _dragInstanceStart = (e: any, idx: number) => {
         e.dataTransfer.setData("instIdx", idx);
-        window._isInternalDrag = true;
+        store._isInternalDrag = true;
     };
 
-    window.dropInstanceOnGroup = (e: any, targetGroup: string) => {
+    _dropInstanceOnGroup = (e: any, targetGroup: string) => {
         e.preventDefault();
         e.stopPropagation();
         const idx = parseInt(e.dataTransfer.getData("instIdx"), 10);
         if (!Number.isNaN(idx) && store.allInstances[idx]) {
             store.allInstances[idx].group = targetGroup;
-            window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            window.renderUI();
+            safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            renderUI();
         }
     };
 
@@ -1101,38 +1258,38 @@ export function setupInstances(): void {
         "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2300aaaa'/%3E%3Ccircle cx='6' cy='6' r='2' fill='%23aaffff'/%3E%3C/svg%3E",
     ];
 
-    window.openIconGallery = () => {
+    _openIconGallery = () => {
         const grid = $("icon-gallery-grid");
         grid.innerHTML = "";
         defaultGalleryIcons.forEach((icon) => {
             const img = document.createElement("img");
             img.src = icon;
             img.className = "icon-gallery-thumb";
-            img.addEventListener("click", () => window.selectGalleryIcon(icon));
+            img.addEventListener("click", () => selectGalleryIcon(icon));
             grid.appendChild(img);
         });
         $("modal-icon-gallery").style.display = "flex";
     };
 
-    window.selectGalleryIcon = (icon: string) => {
+    _selectGalleryIcon = (icon: string) => {
         store.pendingIconPath = null;
         $("edit-icon-preview").src = icon;
-        window.closeModal("modal-icon-gallery");
+        closeModal("modal-icon-gallery");
     };
 
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
-    window.scheduleSearch = () => {
+    _scheduleSearch = () => {
         if (searchTimer) clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => window.renderUI(), 200);
+        searchTimer = setTimeout(() => renderUI(), 200);
     };
 
-    const isSafeIconDataUri = (raw: string): boolean => (typeof window.isSafeIconDataUri === "function" ? window.isSafeIconDataUri(raw) : false);
+    const isSafeIconDataUri = (raw: string): boolean => (typeof isSafeIconDataUri === "function" ? isSafeIconDataUri(raw) : false);
 
-    window.updateIconCache = async (inst: any) => {
+    _updateIconCache = async (inst: any) => {
         if (!store.defaultIcons) return;
         const fallbackIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
         let iconSrc = fallbackIcon;
-        const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+        const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
 
         if (inst.icon && isSafeIconDataUri(inst.icon)) {
             iconSrc = inst.icon;
@@ -1140,7 +1297,7 @@ export function setupInstances(): void {
             const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
             if (foundIcon?.path) {
                 const mtime = foundIcon.mtimeMs || Date.now();
-                const expectedUrl = window.pathToFileUrl(foundIcon.path);
+                const expectedUrl = pathToFileUrl(foundIcon.path);
                 const cacheToken = inst._iconCacheBuster || mtime;
                 iconSrc = `${expectedUrl}?t=${cacheToken}`;
 
@@ -1165,12 +1322,12 @@ export function setupInstances(): void {
             const card = target?.closest(".instance-card") as HTMLElement | null;
             if (card) {
                 const idx = parseInt(card.dataset.index || "0", 10);
-                window.selectInstance(idx);
+                selectInstance(idx);
                 return;
             }
             const header = target?.closest(".category-header") as HTMLElement | null;
             if (header) {
-                window.toggleCategory(header, header.dataset.group || "");
+                toggleCategory(header, header.dataset.group || "");
             }
         });
         container.addEventListener("dblclick", (e) => {
@@ -1178,7 +1335,7 @@ export function setupInstances(): void {
             const card = target?.closest(".instance-card") as HTMLElement | null;
             if (card) {
                 const idx = parseInt(card.dataset.index || "0", 10);
-                window.handleInstanceDoubleClick(idx);
+                handleInstanceDoubleClick(idx);
             }
         });
         container.addEventListener("contextmenu", (e) => {
@@ -1186,7 +1343,7 @@ export function setupInstances(): void {
             const card = target?.closest(".instance-card") as HTMLElement | null;
             if (card) {
                 const idx = parseInt(card.dataset.index || "0", 10);
-                window.openContextMenu(e, idx);
+                openContextMenu(e, idx);
             }
         });
         container.addEventListener("dragstart", (e) => {
@@ -1194,7 +1351,7 @@ export function setupInstances(): void {
             const card = target?.closest(".instance-card") as HTMLElement | null;
             if (card) {
                 const idx = parseInt(card.dataset.index || "0", 10);
-                window.dragInstanceStart(e, idx);
+                dragInstanceStart(e, idx);
             }
         });
         container.addEventListener("dragover", (e) => {
@@ -1205,13 +1362,13 @@ export function setupInstances(): void {
             const target = e.target as HTMLElement | null;
             const header = target?.closest(".category-header") as HTMLElement | null;
             if (header) {
-                window.dropInstanceOnGroup(e, header.dataset.group || "");
+                dropInstanceOnGroup(e, header.dataset.group || "");
             }
         });
     }
 
     let _lastJumpListKey = "";
-    window.renderUI = () => {
+    _renderUI = () => {
         const container = $("instances-container");
         if (!container) return;
         bindInstancesContainerEvents(container);
@@ -1234,7 +1391,7 @@ export function setupInstances(): void {
             if (btnWelcome) {
                 btnWelcome.onclick = (e: Event) => {
                     e.preventDefault();
-                    window.openInstanceModal();
+                    openInstanceModal();
                 };
             }
             return;
@@ -1271,12 +1428,12 @@ export function setupInstances(): void {
         let fullHtml = "";
         for (const g in groups) {
             const safeGroup = g === defaultGroup ? "" : g;
-            const escapedGroupAttr = window.escapeHTML(safeGroup);
+            const escapedGroupAttr = escapeHTML(safeGroup);
             const isCollapsed = store.globalSettings.collapsedGroups?.[g];
             let html = `<div class="category-header category-header-flex"
                 data-group="${escapedGroupAttr}"
             >
-                <span>${window.escapeHTML(g)} (${groups[g].length})</span>
+                <span>${escapeHTML(g)} (${groups[g].length})</span>
                 <span class="cat-arrow${isCollapsed ? " is-collapsed" : ""}">▼</span>
             </div>`;
             html += `<div class="instances-grid${isCollapsed ? " is-hidden" : ""}">`;
@@ -1296,10 +1453,10 @@ export function setupInstances(): void {
                         : inst._cachedIconSrc && !inst._cachedIconSrc.startsWith("data:")
                           ? inst._cachedIconSrc
                           : fallbackIcon;
-                const iconSrc = window.escapeHTML(rawIconSrc);
-                const safeName = window.escapeHTML(inst.name);
-                const safeVersion = window.escapeHTML(inst.version);
-                const safeLoader = window.escapeHTML(inst.loader);
+                const iconSrc = escapeHTML(rawIconSrc);
+                const safeName = escapeHTML(inst.name);
+                const safeVersion = escapeHTML(inst.version);
+                const safeLoader = escapeHTML(inst.loader);
                 const runningBadge = isRunning ? `<div class="u-s249">${t("lbl_running", "En cours")}</div>` : "";
                 const shortcutBadge = inst._hasDesktopShortcut
                     ? `<div class="shortcut-badge u-s250" title="Raccourci bureau créé">
@@ -1309,7 +1466,7 @@ export function setupInstances(): void {
                 html += `
                 <div class="instance-card instance-card-rel ${isActive} ${phantomClass} ${lockedClass}"
                     data-index="${inst.originalIndex}"
-                    data-slug="${window.escapeHTML(window.safeDir(inst.name))}"
+                    data-slug="${escapeHTML(safeDir(inst.name))}"
                     draggable="${isLockedByMulti ? "false" : "true"}"
                 >
                     <div class="progress-circle-container${isPhantom ? " is-visible" : ""}">
@@ -1318,7 +1475,7 @@ export function setupInstances(): void {
                     </div>
                     ${runningBadge}
                     ${shortcutBadge}
-                    <img src="${iconSrc}" class="instance-icon" data-fallback="${window.escapeHTML(fallbackIcon)}">
+                    <img src="${iconSrc}" class="instance-icon" data-fallback="${escapeHTML(fallbackIcon)}">
                     <div class="instance-name">${safeName}</div>
                     <div class="instance-version u-s251">${isPhantom ? t("lbl_restoring", "Restauration...") : safeVersion + " (" + safeLoader + ")"}</div>
                 </div>`;
@@ -1350,7 +1507,7 @@ export function setupInstances(): void {
         }
     };
 
-    window.switchTab = (tabId: string) => {
+    _switchTab = (tabId: string) => {
         document.querySelectorAll("#modal-edit .settings-tab").forEach((tab) => tab.classList.remove("active"));
         document.querySelectorAll("#modal-edit .settings-content").forEach((c) => c.classList.remove("active"));
         const btn = $("tab-btn-" + tabId.replace("tab-", ""));
@@ -1360,11 +1517,11 @@ export function setupInstances(): void {
         if (tabId === "tab-mods") {
             const chEl = document.getElementById("mods-update-channel") as HTMLSelectElement | null;
             if (chEl) chEl.value = "release";
-            if (window.renderModsManager) window.renderModsManager();
+            renderModsManager();
         }
-        if (tabId === "tab-shaders" && window.renderShadersManager) window.renderShadersManager();
-        if (tabId === "tab-resourcepacks" && window.renderResourcePacksManager) window.renderResourcePacksManager();
-        if (tabId === "tab-servers" && window.renderServersManager) window.renderServersManager();
+        if (tabId === "tab-shaders" && renderShadersManager) renderShadersManager();
+        if (tabId === "tab-resourcepacks" && renderResourcePacksManager) renderResourcePacksManager();
+        if (tabId === "tab-servers" && renderServersManager) renderServersManager();
     };
 
     let tooltipEl = $("global-tooltip");
@@ -1400,18 +1557,18 @@ export function setupInstances(): void {
     const dropOverlay = $("drop-overlay");
     let dragCounter = 0;
     document.addEventListener("dragend", () => {
-        window._isInternalDrag = false;
+        store._isInternalDrag = false;
     });
     document.addEventListener("dragenter", (e) => {
         e.preventDefault();
-        if (!window._isInternalDrag) {
+        if (!store._isInternalDrag) {
             dragCounter++;
             if (dropOverlay) dropOverlay.style.display = "flex";
         }
     });
     document.addEventListener("dragleave", (e) => {
         e.preventDefault();
-        if (!window._isInternalDrag) {
+        if (!store._isInternalDrag) {
             dragCounter--;
             if (dragCounter <= 0) {
                 dragCounter = 0;
@@ -1422,15 +1579,15 @@ export function setupInstances(): void {
     document.addEventListener("dragover", (e) => e.preventDefault());
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
-            window._isInternalDrag = false;
+            store._isInternalDrag = false;
             dragCounter = 0;
             if (dropOverlay) dropOverlay.style.display = "none";
         }
     });
     document.addEventListener("drop", async (e) => {
         e.preventDefault();
-        if (window._isInternalDrag) {
-            window._isInternalDrag = false;
+        if (store._isInternalDrag) {
+            store._isInternalDrag = false;
             return;
         }
         dragCounter = 0;
@@ -1450,15 +1607,15 @@ export function setupInstances(): void {
                     !nameLower.includes("seus")
                 ) {
                     const tempInput: any = { files: [files[0]], value: "" };
-                    if (window.handleImport) {
-                        window.handleImport(tempInput);
+                    if (handleImport) {
+                        handleImport(tempInput);
                         return;
                     }
                 }
             }
         }
         if (store.selectedInstanceIdx === null) {
-            if (window.showToast) window.showToast(t("msg_select_inst", "Sélectionnez d'abord une instance !"), "error");
+            showToast(t("msg_select_inst", "Sélectionnez d'abord une instance !"), "error");
             return;
         }
         const inst = store.allInstances[store.selectedInstanceIdx];
@@ -1483,7 +1640,7 @@ export function setupInstances(): void {
                                 nameLower.includes("seus")
                               ? "shaderpacks"
                               : "resourcepacks";
-                    const relSubDir = path.join("instances", window.safeDir(inst.name), subFolder);
+                    const relSubDir = path.join("instances", safeDir(inst.name), subFolder);
                     const cpRes = await copyFileToSandbox(filePath, safeDropName, relSubDir);
                     if (cpRes?.success) {
                         added++;
@@ -1494,22 +1651,22 @@ export function setupInstances(): void {
             }
         }
         if (added > 0) {
-            if (window.showToast) window.showToast(`${added} ${t("msg_files_added", "fichier(s) ajouté(s) !")}`, "success");
+            showToast(`${added} ${t("msg_files_added", "fichier(s) ajouté(s) !")}`, "success");
             if ($("modal-edit").style.display === "flex") {
-                if ($("tab-mods").classList.contains("active") && window.renderModsManager) window.renderModsManager();
-                if ($("tab-shaders").classList.contains("active") && window.renderShadersManager) window.renderShadersManager();
-                if ($("tab-resourcepacks").classList.contains("active") && window.renderResourcePacksManager) {
-                    window.renderResourcePacksManager();
+                if ($("tab-mods").classList.contains("active") && renderModsManager) renderModsManager();
+                if ($("tab-shaders").classList.contains("active") && renderShadersManager) renderShadersManager();
+                if ($("tab-resourcepacks").classList.contains("active") && renderResourcePacksManager) {
+                    renderResourcePacksManager();
                 }
             }
-        } else if (window.showToast) {
-            window.showToast(t("msg_err_format_drag", "Format non supporté (.jar ou .zip uniquement)."), "error");
+        } else if (showToast) {
+            showToast(t("msg_err_format_drag", "Format non supporté (.jar ou .zip uniquement)."), "error");
         }
     });
-        window.processAutoLaunch = (instName: string) => {
+        _processAutoLaunch = (instName: string) => {
             const idx = store.allInstances.findIndex((i) => i.name === instName);
             if (idx !== -1) {
-                window._isAutoLaunch = true;
+                store._isAutoLaunch = true;
                 document.body.classList.add("is-auto-launch");
                 const overlay = $("auto-launch-overlay");
                 if (overlay) overlay.style.display = "flex";
@@ -1546,7 +1703,7 @@ export function setupInstances(): void {
                 requestAnimationFrame(() => {
                     ipcSend("overlay-ready");
                 });
-                window.selectInstance(idx);
+                selectInstance(idx);
                 setTimeout(() => {
                     $("launch-btn").click();
                 }, 500);
@@ -1554,16 +1711,16 @@ export function setupInstances(): void {
         };
 
         ipcOn("trigger-auto-launch", (instName: string) => {
-            if (!window._isStorageLoaded) {
-                window._pendingAutoLaunch = instName;
+            if (!store._isStorageLoaded) {
+                store._pendingAutoLaunch = instName;
             } else {
-                window.processAutoLaunch(instName);
+                processAutoLaunch(instName);
             }
         });
 
-        window.abortAutoLaunch = () => {
-            if (window._isAutoLaunch) {
-                window._isAutoLaunch = false;
+        _abortAutoLaunch = () => {
+            if (store._isAutoLaunch) {
+                store._isAutoLaunch = false;
                 const status = $("status-text");
                 if (status) status.textContent = t("status_error", "Erreur, redémarrage du launcher...");
                 const autoStatus = $("auto-status-text");
@@ -1574,10 +1731,10 @@ export function setupInstances(): void {
             }
         };
 
-    window.openContextMenu = (e: any, idx: number) => {
+    _openContextMenu = (e: any, idx: number) => {
         e.preventDefault();
-        window.selectInstance(idx);
-        window.ctxTargetIdx = idx;
+        selectInstance(idx);
+        store.ctxTargetIdx = idx;
         const menu = $("custom-context-menu");
         if (!menu) return;
         const cloudDivider = $("ctx-cloud-divider");
@@ -1601,11 +1758,11 @@ export function setupInstances(): void {
             if (ctxLaunch) {
                 if (isRunning) {
                     ctxLaunch.setAttribute("data-i18n", "btn_stop");
-                    ctxLaunch.textContent = window.t("btn_stop", "Arrêter");
+                    ctxLaunch.textContent = t("btn_stop", "Arrêter");
                     ctxLaunch.style.color = "#f87171";
                 } else {
                     ctxLaunch.setAttribute("data-i18n", "ctx_launch");
-                    ctxLaunch.textContent = window.t("ctx_launch", "Lancer");
+                    ctxLaunch.textContent = t("ctx_launch", "Lancer");
                     ctxLaunch.style.color = "";
                 }
             }
@@ -1629,10 +1786,10 @@ export function setupInstances(): void {
                 ipcInvoke("check-shortcut-exists", { safeName: safeShortcutName }).then((exists: boolean) => {
                     if (exists === false && inst._hasDesktopShortcut) {
                         inst._hasDesktopShortcut = false;
-                        window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                        safeWriteJSONAsync(store.instanceFile, store.allInstances);
                         if (createShortcutItem) createShortcutItem.style.display = "flex";
                         if (deleteShortcutItem) deleteShortcutItem.style.display = "none";
-                        window.renderUI();
+                        renderUI();
                     }
                 });
             }
@@ -1653,26 +1810,26 @@ export function setupInstances(): void {
         if (menuCloud) menuCloud.style.display = "none";
     });
 
-    window.ctxLaunch = () => {
+    _ctxLaunch = () => {
         $("launch-btn").click();
     };
-    window.ctxFolder = () => {
-        if (window.openDir) window.openDir("");
+    _ctxFolder = () => {
+        openDir("");
     };
-    window.ctxEdit = () => {
-        const inst = store.allInstances[window.ctxTargetIdx];
+    _ctxEdit = () => {
+        const inst = store.allInstances[store.ctxTargetIdx];
         if (inst && store.activeInstances.has(inst.name)) {
-            window.showToast(t("msg_cannot_edit_running", "Impossible d'éditer une instance en cours d'exécution."), "error");
+            showToast(t("msg_cannot_edit_running", "Impossible d'éditer une instance en cours d'exécution."), "error");
             return;
         }
-        if (window.openEditModal) window.openEditModal();
+        openEditModal();
     };
-    window.ctxDelete = () => {
-        if (window.deleteInstance) window.deleteInstance();
+    _ctxDelete = () => {
+        deleteInstance();
     };
 
     async function getOrGenerateIconPath(inst: any): Promise<string | null> {
-        const instFolder = pathUtils.join(store.instancesRoot, window.safeDir(inst.name));
+        const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
         const pngPath = pathUtils.join(instFolder, "icon.png");
         if (await fsUtils.exists(pngPath)) {
             return "file:///" + encodeURI(pngPath.replace(/\\/g, "/"));
@@ -1691,7 +1848,7 @@ export function setupInstances(): void {
                     if (!/^[A-Za-z]:/.test(decodedPath) && !decodedPath.startsWith("/")) {
                         decodedPath = "/" + decodedPath;
                     }
-                    if (store.dataDir && window.isPathInsideDir(decodedPath, store.dataDir)) {
+                    if (store.dataDir && isPathInsideDir(decodedPath, store.dataDir)) {
                         return rawIcon;
                     }
                 } catch (_) {}
@@ -1724,8 +1881,8 @@ export function setupInstances(): void {
         });
     }
 
-    window.ctxShortcut = async () => {
-        const inst: any = store.allInstances[window.ctxTargetIdx];
+    _ctxShortcut = async () => {
+        const inst: any = store.allInstances[store.ctxTargetIdx];
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
         const iconPath = await getOrGenerateIconPath(inst);
@@ -1735,24 +1892,24 @@ export function setupInstances(): void {
         });
         if (res?.success) {
             inst._hasDesktopShortcut = true;
-            window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            window.showToast(t("msg_shortcut_created", "Raccourci créé sur le bureau !"), "success");
-            window.renderUI();
+            safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            showToast(t("msg_shortcut_created", "Raccourci créé sur le bureau !"), "success");
+            renderUI();
         } else {
-            window.showToast(t("msg_shortcut_err", "Erreur lors de la création du raccourci."), "error");
+            showToast(t("msg_shortcut_err", "Erreur lors de la création du raccourci."), "error");
         }
     };
 
-    window.ctxDeleteShortcut = async () => {
-        const inst: any = store.allInstances[window.ctxTargetIdx];
+    _ctxDeleteShortcut = async () => {
+        const inst: any = store.allInstances[store.ctxTargetIdx];
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
         const res = await ipcInvoke("delete-desktop-shortcut", { instanceName: inst.name });
         if (res?.success) {
             inst._hasDesktopShortcut = false;
-            window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            window.showToast(t("msg_shortcut_deleted", "Raccourci supprimé du bureau."), "success");
-            window.renderUI();
+            safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            showToast(t("msg_shortcut_deleted", "Raccourci supprimé du bureau."), "success");
+            renderUI();
         }
     };
 }

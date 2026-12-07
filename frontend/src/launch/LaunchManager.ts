@@ -1,14 +1,18 @@
 import { updateRPC } from "../discord";
-import { store } from "../store.js";
+import { store } from "../store";
 import { showE2EKeyPromptModal } from "../ui/ModalManager";
-import { sysLog, yieldUI } from "../utils.js";
+import { escapeHTML, existsSafe, safeDir, safeWriteJSONAsync, sysLog, t, yieldUI } from "../utils";
 import { fsUtils, getBootInfo, ipcInvoke, ipcOn, ipcSend, osUtils, pathUtils, writeSecureJson } from "../tauri/client";
+import { renderAccountManager, updateAccountDropdown } from "../ui/AccountUI";
+import { horizonOpFailed } from "../ui/cloudActions";
+import { fetchLoaderVersions, renderUI } from "../ui/InstancesUI";
 import {
     detectRequiredJavaVersion,
     getCloudSettings,
     mergeInstanceConfigFromDisk,
     performAutoBackup,
 } from "./launchCore";
+import { setUIState } from "./launchUI";
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -46,7 +50,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         try {
             const targetToStop = store.activeInstances.has(inst.name) ? inst.name : Array.from(store.activeInstances)[0];
             await ipcInvoke("force-stop-game", targetToStop);
-            if (ui.showToast) ui.showToast(window.t("msg_force_stop_sent", "Tentative d'arrêt forcé envoyée."), "info");
+            if (ui.showToast) ui.showToast(t("msg_force_stop_sent", "Tentative d'arrêt forcé envoyée."), "info");
         } catch (e) {
             console.error(e);
         }
@@ -61,8 +65,8 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
     delete inst._backupRunning;
     _launchingInstances.add(inst.name);
     try {
-        const instancePath = path.join(store.instancesRoot, window.safeDir(inst.name));
-        const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
+        const instancePath = path.join(store.instancesRoot, safeDir(inst.name));
+        const isOffline = store.globalSettings.offlineMode || !store.isTrulyOnline;
 
         await performAutoBackup(inst, "on_launch", { showLoading: ui.showLoading, hideLoading: ui.hideLoading });
 
@@ -80,36 +84,36 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         _localConfigUpdatedAt: inst._localConfigUpdatedAt || 0,
                     };
                     sysLog(`[HORIZON] Synchronisation Cloud avant lancement de "${inst.name}"...`);
-                    if (window._isAutoLaunch && ui.setAutoStatusText) {
-                        ui.setAutoStatusText(window.t("msg_cloud_sync", "Vérification du Cloud..."));
+                    if (store._isAutoLaunch && ui.setAutoStatusText) {
+                        ui.setAutoStatusText(t("msg_cloud_sync", "Vérification du Cloud..."));
                     }
-                    window._isManualHorizon = false;
-                    let syncRes = await ipcInvoke("call-horizon", ["--sync", window.safeDir(inst.name)]);
+                    store._isManualHorizon = false;
+                    let syncRes = await ipcInvoke("call-horizon", ["--sync", safeDir(inst.name)]);
                     const errCode = (syncRes?.lastJson as any)?.errorCode;
-                    if (window.horizonOpFailed?.(syncRes) && (errCode === "E2E_KEY_REQUIRED" || errCode === "E2E_KEY_MISMATCH")) {
-                        const enteredPass = await showE2EKeyPromptModal(errCode, window.t);
+                    if (horizonOpFailed(syncRes) && (errCode === "E2E_KEY_REQUIRED" || errCode === "E2E_KEY_MISMATCH")) {
+                        const enteredPass = await showE2EKeyPromptModal(errCode, t);
                         if (enteredPass) {
                             const setRes = await ipcInvoke("horizon:set-e2e-key", { passphrase: enteredPass });
                             if (setRes?.success) {
-                                syncRes = await ipcInvoke("call-horizon", ["--sync", window.safeDir(inst.name)]);
+                                syncRes = await ipcInvoke("call-horizon", ["--sync", safeDir(inst.name)]);
                             } else if (ui.showToast) {
                                 ui.showToast(setRes?.error || "Erreur E2E", "error");
                             }
                         }
                     }
-                    if (window.horizonOpFailed?.(syncRes)) {
+                    if (horizonOpFailed(syncRes)) {
                         const lastJson = syncRes?.lastJson as any;
                         const errMsg = lastJson?.message || `Code ${syncRes?.exitCode ?? "?"}`;
                         sysLog(`[HORIZON] Avertissement sync avant lancement : ${errMsg}`, true);
-                        if (ui.showToast) ui.showToast(window.t("msg_warn_cloud_sync", "Synchronisation Cloud incomplète : lancement avec les fichiers locaux."), "warn");
+                        if (ui.showToast) ui.showToast(t("msg_warn_cloud_sync", "Synchronisation Cloud incomplète : lancement avec les fichiers locaux."), "warn");
                     } else {
                         sysLog("[HORIZON] Synchronisation terminée.");
                     }
-                    const configUpdated = await mergeInstanceConfigFromDisk(window.safeDir(inst.name));
+                    const configUpdated = await mergeInstanceConfigFromDisk(safeDir(inst.name));
                     if (configUpdated) {
                         const freshInst = store.allInstances.find((i: any) => i.name === inst.name);
                         if (freshInst) Object.assign(inst, freshInst);
-                        if (window.renderUI) window.renderUI();
+                        renderUI();
                         sysLog(`[HORIZON] Config instance "${inst.name}" mise à jour depuis le cloud.`);
                     } else if (preSyncSnapshot._localConfigUpdatedAt > 0) {
                         inst.version = preSyncSnapshot.version;
@@ -124,19 +128,19 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         if (ui.prepareConsole) ui.prepareConsole();
 
         sysLog(`=== LANCEMENT DE L'INSTANCE : ${inst.name} ===`);
-        window._gameLogFiles = window._gameLogFiles || {};
+        store._gameLogFiles = store._gameLogFiles || {};
         const dateStr = new Date().toISOString().replace(/[:.]/g, "-");
-        window._gameLogFiles[inst.name] = pathUtils.join(store.logsDir, `game_${window.safeDir(inst.name)}_${dateStr}.log`);
+        store._gameLogFiles[inst.name] = pathUtils.join(store.logsDir, `game_${safeDir(inst.name)}_${dateStr}.log`);
         try {
             await fsUtils.writeFile(
-                window._gameLogFiles[inst.name],
+                store._gameLogFiles[inst.name],
                 `=== Gens Launcher Game Log - ${inst.name} - ${new Date().toLocaleString()} ===\n`,
             );
         } catch (e: any) {
             sysLog("Erreur création fichier log jeu: " + e.message, true);
         }
 
-        if (ui.addSystemLog) ui.addSystemLog(`${window.t("msg_launching", "Lancement de ")}${window.escapeHTML(inst.name)}...`);
+        if (ui.addSystemLog) ui.addSystemLog(`${t("msg_launching", "Lancement de ")}${escapeHTML(inst.name)}...`);
 
         try {
             const injected = await ipcInvoke("inject-default-instance-files", {
@@ -159,7 +163,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             sysLog(`[Pre-flight] RAM demandée (${ramMB} Mo) excessive pour la machine (${totalMemMB} Mo). Plafonnement sécurisé à ${safeMaxRam} Mo.`);
             if (ui.showToast) {
                 ui.showToast(
-                    window.t("msg_ram_auto_adjusted", "RAM ajustée à {ram} Mo pour protéger la stabilité de votre système.").replace("{ram}", String(safeMaxRam)),
+                    t("msg_ram_auto_adjusted", "RAM ajustée à {ram} Mo pour protéger la stabilité de votre système.").replace("{ram}", String(safeMaxRam)),
                     "info",
                 );
             }
@@ -169,7 +173,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         const instanceJavaPath = inst.javaPath?.trim() || "";
         let validInstanceJava = false;
         if (instanceJavaPath) {
-            validInstanceJava = await window.existsSafe(instanceJavaPath);
+            validInstanceJava = await existsSafe(instanceJavaPath);
             if (!validInstanceJava) {
                 sysLog(`[LaunchManager] Chemin Java configuré introuvable ("${instanceJavaPath}"), bascule sur la détection automatique.`);
             }
@@ -263,7 +267,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             } else {
                 const globalJava = store.globalSettings.defaultJavaPath?.trim() || "";
                 let globalJavaMatched = false;
-                if (globalJava && (await window.existsSafe(globalJava))) {
+                if (globalJava && (await existsSafe(globalJava))) {
                     const testGlobalJava = globalJava.toLowerCase().endsWith("javaw.exe")
                         ? globalJava.slice(0, -9) + "java.exe"
                         : globalJava.toLowerCase().endsWith("javaw")
@@ -332,7 +336,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             }
         }
 
-        if (ui.setStatusText) ui.setStatusText(window.t("msg_check_java", "Vérification de Java..."));
+        if (ui.setStatusText) ui.setStatusText(t("msg_check_java", "Vérification de Java..."));
 
         let javaToTest = jPath === "javaw" || jPath === "java" ? "java" : jPath;
         if (javaToTest.toLowerCase().endsWith("javaw.exe")) javaToTest = javaToTest.slice(0, -9) + "java.exe";
@@ -356,14 +360,13 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
         if (!javaExists || isVersionIncompatible) {
             const confirmMsg = !javaExists
-                ? window.t("msg_java_not_found_prompt", "Java introuvable ou incorrect ! Voulez-vous installer automatiquement Java ") +
+                ? t("msg_java_not_found_prompt", "Java introuvable ou incorrect ! Voulez-vous installer automatiquement Java ") +
                   requiredJava +
                   " ?"
-                : window
-                      .t(
-                          "msg_java_version_mismatch_prompt",
-                          "Cette version de Minecraft requiert Java {req}, mais votre configuration utilise Java {cur}.\nVoulez-vous installer et utiliser automatiquement Java {req} ?",
-                      )
+                : t(
+                      "msg_java_version_mismatch_prompt",
+                      "Cette version de Minecraft requiert Java {req}, mais votre configuration utilise Java {cur}.\nVoulez-vous installer et utiliser automatiquement Java {req} ?",
+                  )
                       .replace("{req}", String(requiredJava))
                       .replace("{cur}", String(detectedMajor));
 
@@ -375,17 +378,17 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                     javaToTest = newJava === "javaw" || newJava === "java" ? "java" : newJava;
                     if (javaToTest.toLowerCase().endsWith("javaw.exe")) javaToTest = javaToTest.slice(0, -9) + "java.exe";
                     else if (javaToTest.toLowerCase().endsWith("javaw")) javaToTest = javaToTest.slice(0, -5) + "java";
-                    window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                    safeWriteJSONAsync(store.instanceFile, store.allInstances);
                 } else {
-                    if (ui.setStatusText) ui.setStatusText(window.t("msg_err_java", "Erreur Java"));
+                    if (ui.setStatusText) ui.setStatusText(t("msg_err_java", "Erreur Java"));
                     if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                    window.setUIState();
+                    setUIState();
                     return;
                 }
             } else if (!javaExists || isVersionIncompatible) {
-                if (ui.setStatusText) ui.setStatusText(window.t("msg_err_java", "Erreur Java"));
+                if (ui.setStatusText) ui.setStatusText(t("msg_err_java", "Erreur Java"));
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                window.setUIState();
+                setUIState();
                 return;
             }
         }
@@ -411,7 +414,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             meta: { type: "legacy" },
         };
         if (acc.type === "microsoft" && acc.mclcAuth && !isOffline) {
-            if (ui.setStatusText) ui.setStatusText(window.t("msg_check_ms_session", "Vérification de la session Microsoft..."));
+            if (ui.setStatusText) ui.setStatusText(t("msg_check_ms_session", "Vérification de la session Microsoft..."));
             const tokenExpiresAt = Number(acc.mclcAuth.meta?.expiresAt || 0);
             const tokenIsFresh = Boolean(acc.mclcAuth.access_token) && tokenExpiresAt > Date.now() + 10 * 60 * 1000;
             let sessionValid = tokenIsFresh;
@@ -440,8 +443,8 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             }
 
             if (!sessionValid) {
-                if (ui.showToast) ui.showToast(window.t("msg_session_expired", "Session expirée. Reconnexion requise..."), "info");
-                window._msLoginSessionActive = true;
+                if (ui.showToast) ui.showToast(t("msg_session_expired", "Session expirée. Reconnexion requise..."), "info");
+                store._msLoginSessionActive = true;
 
                 if (ui.showMsModal) ui.showMsModal();
 
@@ -459,30 +462,30 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         } catch (writeErr: any) {
                             sysLog("Erreur sauvegarde compte Microsoft: " + (writeErr?.message || writeErr), true);
                         }
-                        if (window.renderAccountManager) window.renderAccountManager();
-                        if (window.updateAccountDropdown) window.updateAccountDropdown();
-                        if (ui.showToast) ui.showToast(window.t("msg_login_success", "Connexion réussie !"), "success");
+                        renderAccountManager();
+                        updateAccountDropdown();
+                        if (ui.showToast) ui.showToast(t("msg_login_success", "Connexion réussie !"), "success");
                         sessionValid = true;
                     } else if (result.cancelled) {
-                        if (ui.showToast) ui.showToast(window.t("ms_device_cancelled", "Connexion Microsoft annulée."), "info");
+                        if (ui.showToast) ui.showToast(t("ms_device_cancelled", "Connexion Microsoft annulée."), "info");
                     } else {
                         let errMsg = result.error || "";
-                        if (result.errorCode === "ERR_AUTH_RUNNING") errMsg = window.t("msg_err_auth_running", "Une connexion Microsoft est déjà en cours.");
-                        else if (result.errorCode === "ERR_NO_MC_TOKEN") errMsg = window.t("msg_err_no_mc_token", "Jeton Minecraft introuvable.");
-                        else if (result.errorCode === "ERR_NO_MC_PROFILE") errMsg = window.t("msg_err_no_mc_profile", "Aucun profil Minecraft trouvé.");
-                        if (ui.showToast) ui.showToast(window.t("msg_err_ms", "Erreur Microsoft : ") + errMsg, "error");
+                        if (result.errorCode === "ERR_AUTH_RUNNING") errMsg = t("msg_err_auth_running", "Une connexion Microsoft est déjà en cours.");
+                        else if (result.errorCode === "ERR_NO_MC_TOKEN") errMsg = t("msg_err_no_mc_token", "Jeton Minecraft introuvable.");
+                        else if (result.errorCode === "ERR_NO_MC_PROFILE") errMsg = t("msg_err_no_mc_profile", "Aucun profil Minecraft trouvé.");
+                        if (ui.showToast) ui.showToast(t("msg_err_ms", "Erreur Microsoft : ") + errMsg, "error");
                     }
                 } catch (e: any) {
-                    if (ui.showToast) ui.showToast(window.t("msg_err_sys", "Erreur système : ") + e.message, "error");
+                    if (ui.showToast) ui.showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
                 } finally {
-                    window._msLoginSessionActive = false;
+                    store._msLoginSessionActive = false;
                     if (ui.hideMsModal) ui.hideMsModal();
                 }
             }
 
             if (!sessionValid) {
-                if (ui.setStatusText) ui.setStatusText(window.t("status_ready", "Prêt"));
-                window.setUIState();
+                if (ui.setStatusText) ui.setStatusText(t("status_ready", "Prêt"));
+                setUIState();
                 return;
             }
             authObj = acc.mclcAuth;
@@ -509,14 +512,14 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             window: { width: resW, height: resH },
             overrides: { detached: false },
             spawnOptions: { detached: false, shell: false, windowsHide: true },
-            logFilePath: window._gameLogFiles?.[inst.name] || null,
+            logFilePath: store._gameLogFiles?.[inst.name] || null,
         };
 
         if (inst.autoConnect) {
             const autoConnectValid = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(inst.autoConnect.trim());
             if (!autoConnectValid) {
                 sysLog(`autoConnect ignoré : format invalide "${inst.autoConnect}"`, true);
-                if (ui.showToast) ui.showToast(window.t("msg_err_autoconnect", "Adresse de connexion automatique invalide, ignorée."), "error");
+                if (ui.showToast) ui.showToast(t("msg_err_autoconnect", "Adresse de connexion automatique invalide, ignorée."), "error");
             } else {
                 const parts = inst.autoConnect.split(":");
                 const srvHost = parts[0];
@@ -540,8 +543,8 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 if (ui.setStatusText) {
                     ui.setStatusText(
                         isFabric
-                            ? window.t("msg_install_fabric", "Installation de Fabric...")
-                            : window.t("msg_install_quilt", "Installation de Quilt..."),
+                            ? t("msg_install_fabric", "Installation de Fabric...")
+                            : t("msg_install_quilt", "Installation de Quilt..."),
                     );
                 }
                 opts.version.custom = await ipcInvoke("ensure-loader-profile", {
@@ -555,38 +558,38 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 sysLog(`Erreur ${isFabric ? "Fabric" : "Quilt"}: ${e?.message || e}`, true);
                 if (ui.showToast) {
                     ui.showToast(
-                        (isFabric ? window.t("msg_err_fabric", "Erreur Fabric : ") : window.t("msg_err_quilt", "Erreur Quilt : ")) +
+                        (isFabric ? t("msg_err_fabric", "Erreur Fabric : ") : t("msg_err_quilt", "Erreur Quilt : ")) +
                             (e?.message || e),
                         "error",
                     );
                 }
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                window.setUIState();
+                setUIState();
                 return;
             }
         } else if (inst.loader === "forge" || inst.loader === "neoforge") {
-            if (ui.setStatusText) ui.setStatusText(`${window.t("msg_prep_loader", "Préparation de ")}${inst.loader}...`);
+            if (ui.setStatusText) ui.setStatusText(`${t("msg_prep_loader", "Préparation de ")}${inst.loader}...`);
             sysLog(`Configuration de l'environnement ${inst.loader} ${inst.loaderVersion || "latest"}...`);
-            if (!inst.loaderVersion && window.fetchLoaderVersions && !isOffline) {
+            if (!inst.loaderVersion && fetchLoaderVersions && !isOffline) {
                 try {
-                    const lVers = await window.fetchLoaderVersions(inst.loader, inst.version);
+                    const lVers = await fetchLoaderVersions(inst.loader, inst.version);
                     if (Array.isArray(lVers) && lVers.length > 0) {
                         inst.loaderVersion = lVers[0];
-                        window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                        safeWriteJSONAsync(store.instanceFile, store.allInstances);
                     }
                 } catch (_) {}
             }
             if (!inst.loaderVersion) {
-                if (ui.showToast) ui.showToast(window.t("msg_err_no_loader_version", `Version exacte de ${inst.loader} manquante.`), "error");
+                if (ui.showToast) ui.showToast(t("msg_err_no_loader_version", `Version exacte de ${inst.loader} manquante.`), "error");
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                window.setUIState();
+                setUIState();
                 return;
             }
             if (!/^[\w.-]+$/.test(inst.loaderVersion)) {
                 sysLog(`Version de loader invalide ou dangereuse : "${inst.loaderVersion}"`, true);
-                if (ui.showToast) ui.showToast(window.t("msg_err_no_loader_version", `Version de ${inst.loader} invalide.`), "error");
+                if (ui.showToast) ui.showToast(t("msg_err_no_loader_version", `Version de ${inst.loader} invalide.`), "error");
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                window.setUIState();
+                setUIState();
                 return;
             }
 
@@ -603,7 +606,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 sysLog(`Erreur préparation ${inst.loader}: ${prepErr?.message || prepErr}`, true);
                 if (ui.showToast) ui.showToast(prepErr?.message || `Erreur ${inst.loader}`, "error");
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                window.setUIState();
+                setUIState();
                 return;
             }
 
@@ -614,7 +617,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             }
             if (prep.shouldDownload && prep.downloadUrl && prep.expectedSha1) {
                 try {
-                    if (ui.setStatusText) ui.setStatusText(`${window.t("msg_dl_loader", "Téléchargement de ")}${inst.loader} (Patientez)...`);
+                    if (ui.setStatusText) ui.setStatusText(`${t("msg_dl_loader", "Téléchargement de ")}${inst.loader} (Patientez)...`);
                     await yieldUI();
 
                     const downloadUrl = prep.downloadUrl;
@@ -627,7 +630,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         if (p.totalBytes > 0) {
                             const pct = Math.min(100, p.percent || 0);
                             if (ui.setProgressBar) ui.setProgressBar(pct);
-                            const msg = `${window.t("msg_dl_loader", "Téléchargement de ")}${inst.loader} : ${pct}%`;
+                            const msg = `${t("msg_dl_loader", "Téléchargement de ")}${inst.loader} : ${pct}%`;
                             if (ui.setStatusText) ui.setStatusText(msg);
                             if (ui.setAutoStatusText) ui.setAutoStatusText(msg);
                         }
@@ -648,21 +651,21 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                     }
                     sysLog(`SHA1 vérifié pour ${inst.loader} ${inst.loaderVersion}.`);
                     if (ui.setProgressBar) ui.setProgressBar(100);
-                    if (ui.setStatusText) ui.setStatusText(window.t("msg_dl_complete", "Téléchargement terminé !"));
+                    if (ui.setStatusText) ui.setStatusText(t("msg_dl_complete", "Téléchargement terminé !"));
                     if (ui.setProgressBar) ui.setProgressBar(-1);
                     sysLog(`Installeur ${inst.loader} téléchargé.`);
                 } catch (err: any) {
                     sysLog(`Erreur téléchargement ${inst.loader}: ` + err.message, true);
                     try {
-                        if (await window.existsSafe(installerPath)) await fs.promises.unlink(installerPath);
+                        if (await existsSafe(installerPath)) await fs.promises.unlink(installerPath);
                     } catch (_: any) {
                         if (_ && _.code !== "ENOENT") console.warn("Ignored error in LaunchManager.ts:", _);
                     }
-                    if (ui.showToast) ui.showToast(window.t("msg_err_install_loader", "Impossible d'installer le chargeur pour cette version."), "error");
-                    if (ui.setStatusText) ui.setStatusText(window.t("status_ready", "Prêt"));
+                    if (ui.showToast) ui.showToast(t("msg_err_install_loader", "Impossible d'installer le chargeur pour cette version."), "error");
+                    if (ui.setStatusText) ui.setStatusText(t("status_ready", "Prêt"));
                     if (ui.setProgressBar) ui.setProgressBar(-1);
                     if (ui.abortAutoLaunch) ui.abortAutoLaunch();
-                    window.setUIState();
+                    setUIState();
                     return;
                 }
             }
@@ -670,7 +673,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             if (needsInstall) {
                 if (inst.loader === "forge" || inst.loader === "neoforge") {
                     if (ui.setStatusText) {
-                        ui.setStatusText(window.t("msg_install_forge", "Installation de {0} (Patientez quelques minutes)...").replace("{0}", inst.loader));
+                        ui.setStatusText(t("msg_install_forge", "Installation de {0} (Patientez quelques minutes)...").replace("{0}", inst.loader));
                     }
                     try {
                         const res = await ipcInvoke("run-forge-installer", {
@@ -682,7 +685,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                             sysLog(`Installation ${inst.loader} échouée : ${res.err}`, true);
                             if (ui.showToast) {
                                 ui.showToast(
-                                    window.t("msg_warn_forge_fallback", `Installeur ${inst.loader} en échec (${res.err}), tentative de lancement direct...`),
+                                    t("msg_warn_forge_fallback", `Installeur ${inst.loader} en échec (${res.err}), tentative de lancement direct...`),
                                     "warning",
                                 );
                             }
@@ -712,11 +715,11 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             }
         }
 
-        if (ui.setStatusText) ui.setStatusText(window.t("msg_prep_files", "Préparation des fichiers..."));
+        if (ui.setStatusText) ui.setStatusText(t("msg_prep_files", "Préparation des fichiers..."));
         store.activeInstances.add(inst.name);
         store.primaryRpcInstance = inst.name;
-        window.setUIState();
-        if (window.renderUI) window.renderUI();
+        setUIState();
+        renderUI();
         updateRPC(inst);
 
         if (isOffline) {
@@ -724,9 +727,9 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             if (!hasLibs) {
                 sysLog("Premier lancement en mode hors-ligne détecté (pas de librairies). Annulation.", true);
                 if (ui.showToast) {
-                    ui.showToast(window.t("err_offline_first_launch", "Internet est requis pour le premier lancement afin de télécharger les fichiers du jeu."), "error");
+                    ui.showToast(t("err_offline_first_launch", "Internet est requis pour le premier lancement afin de télécharger les fichiers du jeu."), "error");
                 }
-                if (ui.setStatusText) ui.setStatusText(window.t("status_ready", "Prêt"));
+                if (ui.setStatusText) ui.setStatusText(t("status_ready", "Prêt"));
                 if (ui.setProgressBar) ui.setProgressBar(-1);
                 if (ui.abortAutoLaunch) ui.abortAutoLaunch();
                 store.activeInstances.delete(inst.name);
@@ -734,8 +737,8 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                     store.primaryRpcInstance = store.activeInstances.size > 0 ? Array.from(store.activeInstances)[0] : null;
                     updateRPC(null);
                 }
-                if (window.setUIState) window.setUIState();
-                if (window.renderUI) window.renderUI();
+                setUIState();
+                renderUI();
                 return;
             }
         }

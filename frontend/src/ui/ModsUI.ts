@@ -1,14 +1,88 @@
-import { getCurseForgeCdnUrls } from "../archives/curseforge";
+import { getCurseForgeCdnUrls, handleCurseForgeImport } from "../archives/curseforge";
 import { detectModCompatibilityConflicts, findModCompatibilityIssues, normalizeModVersionString } from "../local/modCompatibility";
 import { store } from "../store.js";
-import { sysLog } from "../utils.js";
+import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, openSystemPath, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t, updateLoadingPercent } from "../utils";
 import { createCurseForgeBuilderCard, renderCatalogProgressive } from "./mods/ModCatalogRenderer";
 import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { checkAchievement } from "../achievements";
+import { fetchLoaderVersions, renderUI, updateIconCache } from "./InstancesUI";
+import { writeInstanceMetaForCloud } from "../launch/launchUI";
+import { handleMrPackImport } from "../archives/modrinth";
+import { listInstanceWorlds } from "../local/datapacks";
+import { renderModsManager } from "../local/mods";
+import { renderResourcePacksManager } from "../local/resourcepacks";
+import { renderShadersManager } from "../local/shaders";
+
+let _addModToBuilder: (...args: any[]) => any = () => {};
+export function addModToBuilder(...args: any[]): any {
+    return _addModToBuilder(...args);
+}
+let _buildModpack: (...args: any[]) => any = () => {};
+export function buildModpack(...args: any[]): any {
+    return _buildModpack(...args);
+}
+let _checkModpackUpdate: (...args: any[]) => any = () => {};
+export function checkModpackUpdate(...args: any[]): any {
+    return _checkModpackUpdate(...args);
+}
+let _closeBuilderModal: (...args: any[]) => any = () => {};
+export function closeBuilderModal(...args: any[]): any {
+    return _closeBuilderModal(...args);
+}
+let _closeCatalogModal: (...args: any[]) => any = () => {};
+export function closeCatalogModal(...args: any[]): any {
+    return _closeCatalogModal(...args);
+}
+let _installGlobalMod: (...args: any[]) => any = () => {};
+export function installGlobalMod(...args: any[]): any {
+    return _installGlobalMod(...args);
+}
+let _openBuilderModal: (...args: any[]) => any = () => {};
+export function openBuilderModal(...args: any[]): any {
+    return _openBuilderModal(...args);
+}
+let _openCatalogModal: (...args: any[]) => any = () => {};
+export function openCatalogModal(...args: any[]): any {
+    return _openCatalogModal(...args);
+}
+let _performModpackUpdate: (...args: any[]) => any = () => {};
+export function performModpackUpdate(...args: any[]): any {
+    return _performModpackUpdate(...args);
+}
+let _refreshBuilderButtons: (...args: any[]) => any = () => {};
+export function refreshBuilderButtons(...args: any[]): any {
+    return _refreshBuilderButtons(...args);
+}
+let _removeModFromBuilder: (...args: any[]) => any = () => {};
+export function removeModFromBuilder(...args: any[]): any {
+    return _removeModFromBuilder(...args);
+}
+let _renderBuilderSelectedList: (...args: any[]) => any = () => {};
+export function renderBuilderSelectedList(...args: any[]): any {
+    return _renderBuilderSelectedList(...args);
+}
+let _scheduleBuilderSearch: (...args: any[]) => any = () => {};
+export function scheduleBuilderSearch(...args: any[]): any {
+    return _scheduleBuilderSearch(...args);
+}
+let _scheduleGlobalSearch: (...args: any[]) => any = () => {};
+export function scheduleGlobalSearch(...args: any[]): any {
+    return _scheduleGlobalSearch(...args);
+}
+let _searchBuilderMods: (...args: any[]) => any = () => {};
+export function searchBuilderMods(...args: any[]): any {
+    return _searchBuilderMods(...args);
+}
+let _searchGlobalCatalog: (...args: any[]) => any = () => {};
+export function searchGlobalCatalog(...args: any[]): any {
+    return _searchGlobalCatalog(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
 const $ = (id: string): any => document.getElementById(id);
-const translate = (k: string, fallback = ""): string => (window.t ? window.t(k, fallback) : fallback || k);
+const translate = (k: string, fallback = ""): string => (t ? t(k, fallback) : fallback || k);
 
 function sanitizeFilename(filename: string): string {
     const base = filename.split(/[\\/]/).pop() || "file";
@@ -49,7 +123,7 @@ async function streamVerifiedAsset({
             label || path.basename(destPath),
         );
         sysLog(`[SECURITY][WARN] ${msg}`, false);
-        if (window.showToast) window.showToast(msg, "info");
+        showToast(msg, "info");
     }
     const dlRes = await ipcInvoke("download-file-stream", {
         url,
@@ -103,14 +177,14 @@ async function fetchModrinthVersionsForModId(modId: string, gameVersion: string,
     if (!modId || !gameVersion || !loader) return [];
     const qs = `game_versions=${encodeURIComponent('["' + gameVersion + '"]')}&loaders=${encodeURIComponent('["' + loader + '"]')}`;
     try {
-        const directRes = await window.fetchWithTimeout(`https://api.modrinth.com/v2/project/${encodeURIComponent(modId)}/version?${qs}`);
+        const directRes = await fetchWithTimeout(`https://api.modrinth.com/v2/project/${encodeURIComponent(modId)}/version?${qs}`);
         if (directRes.ok) {
             const list = await directRes.json();
             if (Array.isArray(list)) return list;
         }
     } catch (_) {}
     try {
-        const searchRes = await window.fetchWithTimeout(`https://api.modrinth.com/v2/search?query=${encodeURIComponent(modId)}&limit=5`);
+        const searchRes = await fetchWithTimeout(`https://api.modrinth.com/v2/search?query=${encodeURIComponent(modId)}&limit=5`);
         if (!searchRes.ok) return [];
         const searchData = await searchRes.json();
         const hits = Array.isArray(searchData?.hits) ? searchData.hits : [];
@@ -119,7 +193,7 @@ async function fetchModrinthVersionsForModId(modId: string, gameVersion: string,
             hits.find((h: any) => String(h.slug || "").toLowerCase() === idLow) ||
             hits.find((h: any) => String(h.title || "").toLowerCase() === idLow);
         if (!match?.project_id) return [];
-        const vRes = await window.fetchWithTimeout(`https://api.modrinth.com/v2/project/${encodeURIComponent(match.project_id)}/version?${qs}`);
+        const vRes = await fetchWithTimeout(`https://api.modrinth.com/v2/project/${encodeURIComponent(match.project_id)}/version?${qs}`);
         if (!vRes.ok) return [];
         const list = await vRes.json();
         return Array.isArray(list) ? list : [];
@@ -158,7 +232,7 @@ export async function verifyNewModCompatibility(
     const issues = findModCompatibilityIssues(candidate, metas);
     if (issues.length === 0) return { ok: true };
 
-    if (window.hideLoading) window.hideLoading();
+    hideLoading();
     const details = issues
         .slice(0, 3)
         .map((i) => i.message)
@@ -217,7 +291,7 @@ export async function verifyNewModCompatibility(
         )
             .replace("{details}", details)
             .replace("{ver}", String(verifiedSelf.verObj.version_number));
-        const adjust = await window.showCustomConfirm(msg, false);
+        const adjust = await showCustomConfirm(msg, false);
         await fs.promises.unlink(verifiedSelf.tempPath).catch(() => {});
         await fs.promises.unlink(newFilePath).catch(() => {});
         return adjust ? { ok: false, adjustToVersionId: String(verifiedSelf.verObj.id) } : { ok: false, adjustToVersionId: null };
@@ -258,7 +332,7 @@ export async function verifyNewModCompatibility(
                     .replace("{details}", details)
                     .replace("{mod}", existingMeta.id)
                     .replace("{ver}", String(verifiedOther.verObj.version_number));
-                const adjustOther = await window.showCustomConfirm(msg, false);
+                const adjustOther = await showCustomConfirm(msg, false);
                 if (!adjustOther) {
                     await fs.promises.unlink(verifiedOther.tempPath).catch(() => {});
                     await fs.promises.unlink(newFilePath).catch(() => {});
@@ -282,7 +356,7 @@ export async function verifyNewModCompatibility(
         "msg_mod_compat_conflict",
         "Incompatibilité détectée avec vos mods installés :\n• {details}\n\nInstaller ce mod quand même ? (Le jeu risque de crasher)",
     ).replace("{details}", details);
-    const keep = await window.showCustomConfirm(msg, true);
+    const keep = await showCustomConfirm(msg, true);
     if (!keep) {
         await fs.promises.unlink(newFilePath).catch(() => {});
         return { ok: false, adjustToVersionId: null };
@@ -294,7 +368,7 @@ function setupMods(): void {
     let globalSearchTimer: ReturnType<typeof setTimeout> | null = null;
     let catalogAbortController: AbortController | null = null;
 
-    window.openCatalogModal = () => {
+    _openCatalogModal = () => {
         $("catalog-status").textContent = "";
         if (store.selectedInstanceIdx !== null) {
             const inst = store.allInstances[store.selectedInstanceIdx];
@@ -309,21 +383,21 @@ function setupMods(): void {
         if ($("catalog-loader")) $("catalog-loader").classList.toggle("is-hidden", initType !== "mod" && initType !== "modpack");
         if ($("catalog-datapack-world")) $("catalog-datapack-world").classList.toggle("is-hidden", initType !== "datapack");
         $("modal-catalog").style.display = "flex";
-        window.searchGlobalCatalog();
+        searchGlobalCatalog();
     };
 
-    window.closeCatalogModal = () => {
+    _closeCatalogModal = () => {
         $("modal-catalog").style.display = "none";
     };
 
-    window.scheduleGlobalSearch = () => {
+    _scheduleGlobalSearch = () => {
         if (globalSearchTimer) clearTimeout(globalSearchTimer);
         globalSearchTimer = setTimeout(() => {
-            window.searchGlobalCatalog();
+            searchGlobalCatalog();
         }, 400);
     };
 
-    window.searchGlobalCatalog = async () => {
+    _searchGlobalCatalog = async () => {
         const source = $("catalog-source").value;
         const query = $("catalog-search").value;
         const loader = $("catalog-loader").value;
@@ -341,7 +415,7 @@ function setupMods(): void {
         if (dpWorldSelect) {
             if (type === "datapack") {
                 dpWorldSelect.classList.remove("is-hidden");
-                const worlds = window.listInstanceWorlds ? await window.listInstanceWorlds() : [];
+                const worlds = listInstanceWorlds ? await listInstanceWorlds() : [];
                 const prevWorld = dpWorldSelect.value;
                 dpWorldSelect.innerHTML = "";
                 if (worlds.length === 0) {
@@ -410,8 +484,8 @@ function setupMods(): void {
         if (store.selectedInstanceIdx !== null && type !== "modpack") {
             const selInst = store.allInstances[store.selectedInstanceIdx];
             const targetFolder = type === "shader" ? "shaderpacks" : type === "resourcepack" ? "resourcepacks" : "mods";
-            const destPath = path.join(store.instancesRoot, window.safeDir(selInst.name), targetFolder);
-            if (await window.existsSafe(destPath)) {
+            const destPath = path.join(store.instancesRoot, safeDir(selInst.name), targetFolder);
+            if (await existsSafe(destPath)) {
                 installedItems = (await fs.promises.readdir(destPath)).map((f: string) => f.toLowerCase());
             }
         }
@@ -431,16 +505,16 @@ function setupMods(): void {
                 if (!data.hits) throw new Error("Réponse API Modrinth invalide");
                 resDiv.innerHTML = "";
                 if (data.hits.length === 0) {
-                    resDiv.innerHTML = `<div class="u-s263">${translate("msg_no_results_mc", "Aucun résultat trouvé pour Minecraft")} ${window.escapeHTML(version)} (${window.escapeHTML(loader)}).</div>`;
+                    resDiv.innerHTML = `<div class="u-s263">${translate("msg_no_results_mc", "Aucun résultat trouvé pour Minecraft")} ${escapeHTML(version)} (${escapeHTML(loader)}).</div>`;
                     return;
                 }
                 const frag = document.createDocumentFragment();
                 data.hits.forEach((mod: any) => {
                     const downloads = (mod.downloads / 1000000).toFixed(1) + "M DLs";
-                    const safeTitle = window.escapeHTML(mod.title);
-                    const safeDesc = window.escapeHTML(mod.description);
-                    const safeAuthor = window.escapeHTML(mod.author || translate("lbl_author", "Auteur"));
-                    const safeIconUrl = mod.icon_url && /^https:\/\//i.test(mod.icon_url) ? window.escapeHTML(mod.icon_url) : "";
+                    const safeTitle = escapeHTML(mod.title);
+                    const safeDesc = escapeHTML(mod.description);
+                    const safeAuthor = escapeHTML(mod.author || translate("lbl_author", "Auteur"));
+                    const safeIconUrl = mod.icon_url && /^https:\/\//i.test(mod.icon_url) ? escapeHTML(mod.icon_url) : "";
                     const isInstalled = checkInstalled(mod.title, mod.slug, installedItems);
                     const card = document.createElement("div");
                     card.className = "catalog-card";
@@ -463,7 +537,7 @@ function setupMods(): void {
                             btn.dataset.projType = type;
                             btn.dataset.source = "modrinth";
                             btn.addEventListener("click", () => {
-                                window.installGlobalMod(btn.dataset.projectId || "", false, btn.dataset.projType, btn.dataset.source);
+                                installGlobalMod(btn.dataset.projectId || "", false, btn.dataset.projType, btn.dataset.source);
                             });
                         }
                     }
@@ -501,22 +575,22 @@ function setupMods(): void {
                 });
                 resDiv.innerHTML = "";
                 if (compatibleResults.length === 0) {
-                    resDiv.innerHTML = `<div class="u-s263">${translate("msg_no_results_mc", "Aucun résultat trouvé pour Minecraft")} ${window.escapeHTML(version)}.</div>`;
+                    resDiv.innerHTML = `<div class="u-s263">${translate("msg_no_results_mc", "Aucun résultat trouvé pour Minecraft")} ${escapeHTML(version)}.</div>`;
                     return;
                 }
                 const cfFrag = document.createDocumentFragment();
                 compatibleResults.forEach((mod: any) => {
                     const downloads = (mod.downloadCount / 1000000).toFixed(1) + "M DLs";
                     const icon = mod.logo ? mod.logo.thumbnailUrl : "";
-                    const safeTitle = window.escapeHTML(mod.name);
-                    const safeDesc = window.escapeHTML(mod.summary);
-                    const safeAuthor = window.escapeHTML(mod.authors.length > 0 ? mod.authors[0].name : translate("lbl_author", "Auteur"));
+                    const safeTitle = escapeHTML(mod.name);
+                    const safeDesc = escapeHTML(mod.summary);
+                    const safeAuthor = escapeHTML(mod.authors.length > 0 ? mod.authors[0].name : translate("lbl_author", "Auteur"));
                     const safeCfIcon = icon && /^https:\/\//i.test(icon) ? icon : "";
                     const isInstalled = checkInstalled(mod.name, mod.slug, installedItems);
                     const card = document.createElement("div");
                     card.className = "catalog-card";
                     card.innerHTML = `
-                <img src="${window.escapeHTML(safeCfIcon)}" class="u-s264">
+                <img src="${escapeHTML(safeCfIcon)}" class="u-s264">
                 <div class="u-s265">
                   <div class="u-s266">${safeTitle}</div>
                   <div class="u-s271">${safeAuthor} - ${downloads} (CurseForge)</div>
@@ -536,7 +610,7 @@ function setupMods(): void {
                             btn.dataset.projType = type;
                             btn.dataset.source = "curseforge";
                             btn.addEventListener("click", () => {
-                                window.installGlobalMod(
+                                installGlobalMod(
                                     btn.dataset.projectId || "",
                                     false,
                                     btn.dataset.projType,
@@ -554,12 +628,12 @@ function setupMods(): void {
             }
         } catch (e: any) {
             if (e.name === "AbortError") return;
-            const safeErrMsg = window.escapeHTML(e?.message || "Impossible de joindre l'API");
+            const safeErrMsg = escapeHTML(e?.message || "Impossible de joindre l'API");
             resDiv.innerHTML = `<div class="u-s270">${translate("msg_builder_search_err", "Erreur de recherche")} : ${safeErrMsg}</div>`;
         }
     };
 
-    window.installGlobalMod = async (
+    _installGlobalMod = async (
         projectId: string,
         isDependency = false,
         projType = "mod",
@@ -572,7 +646,7 @@ function setupMods(): void {
         if (visitedDeps.has(projectId)) return;
         visitedDeps.add(projectId);
         if (projType !== "modpack" && store.selectedInstanceIdx === null) {
-            window.showToast(translate("msg_select_inst", "Sélectionnez une instance d'abord !"), "error");
+            showToast(translate("msg_select_inst", "Sélectionnez une instance d'abord !"), "error");
             return;
         }
         const statusText = $("catalog-status");
@@ -607,7 +681,7 @@ function setupMods(): void {
 
                 if (preferredVersionId) {
                     try {
-                        const prefRes = await window.fetchWithTimeout(`https://api.modrinth.com/v2/version/${encodeURIComponent(preferredVersionId)}`);
+                        const prefRes = await fetchWithTimeout(`https://api.modrinth.com/v2/version/${encodeURIComponent(preferredVersionId)}`);
                         if (prefRes.ok) {
                             const prefData = await prefRes.json();
                             if (matchesConstraints(prefData)) fileData = prefData;
@@ -629,7 +703,7 @@ function setupMods(): void {
                         }
                     }
                     if (params.length > 0) url += "?" + params.join("&");
-                    const versionsRes = await window.fetchWithTimeout(url);
+                    const versionsRes = await fetchWithTimeout(url);
                     if (!versionsRes.ok) throw new Error(`Modrinth API HTTP ${versionsRes.status}`);
                     const versions = await versionsRes.json();
                     const compatible = Array.isArray(versions) ? versions.filter(matchesConstraints) : [];
@@ -637,7 +711,7 @@ function setupMods(): void {
                         if (!isDependency) {
                             const msg = translate("msg_no_compat", "Aucun fichier compatible pour cette version/loader.");
                             statusText.textContent = msg;
-                            if (window.showToast) window.showToast(`${msg} (${version} / ${loader})`, "error");
+                            showToast(`${msg} (${version} / ${loader})`, "error");
                         }
                         return;
                     }
@@ -676,8 +750,8 @@ function setupMods(): void {
                             label: sanitizeFilename(file.filename || "modpack.mrpack"),
                         });
                         statusText.textContent = translate("msg_install_mp", "Installation du modpack...");
-                        window.closeCatalogModal();
-                        await window.handleMrPackImport(tempPath, projectId, null, fileData.version_number);
+                        closeCatalogModal();
+                        await handleMrPackImport(tempPath, projectId, null, fileData.version_number);
                     } finally {
                         await fs.promises.unlink(tempPath).catch(() => {});
                     }
@@ -689,16 +763,16 @@ function setupMods(): void {
                 if (store.selectedInstanceIdx === null) return;
                 const inst = store.allInstances[store.selectedInstanceIdx];
                 if (!inst) return;
-                let destPath = path.join(store.instancesRoot, window.safeDir(inst.name), targetFolder);
+                let destPath = path.join(store.instancesRoot, safeDir(inst.name), targetFolder);
                 if (projType === "datapack") {
                     const dpWorld = $("catalog-datapack-world")?.value;
                     if (!dpWorld) {
-                        window.showToast(translate("msg_dp_need_world", "Sélectionnez un monde pour installer ce Datapack."), "error");
+                        showToast(translate("msg_dp_need_world", "Sélectionnez un monde pour installer ce Datapack."), "error");
                         return;
                     }
-                    destPath = path.join(store.instancesRoot, window.safeDir(inst.name), "saves", dpWorld, "datapacks");
+                    destPath = path.join(store.instancesRoot, safeDir(inst.name), "saves", dpWorld, "datapacks");
                 }
-                if (!(await window.existsSafe(destPath))) await fs.promises.mkdir(destPath, { recursive: true });
+                if (!(await existsSafe(destPath))) await fs.promises.mkdir(destPath, { recursive: true });
                 const safeName = file.filename.replace(/[^a-zA-Z0-9._+\-[\]() ]/g, "_");
                 const filePath = path.join(destPath, safeName);
                 const extractModStem = (n: string): string =>
@@ -720,7 +794,7 @@ function setupMods(): void {
                 if (isDependency && oldDuplicateFiles.length > 0) {
                     return;
                 }
-                if (!(await window.existsSafe(filePath))) {
+                if (!(await existsSafe(filePath))) {
                     if (!file.url || !/^https:\/\//i.test(file.url)) {
                         sysLog(`URL rejetée (protocole invalide) : ${file.url}`, true);
                         if (!isDependency) statusText.textContent = translate("msg_err_dl", "Erreur : URL invalide.");
@@ -737,7 +811,7 @@ function setupMods(): void {
                         if (projType === "mod") {
                             if (compatiblePool.length === 0 && preferredVersionId) {
                                 try {
-                                    const vRes = await window.fetchWithTimeout(
+                                    const vRes = await fetchWithTimeout(
                                         `https://api.modrinth.com/v2/project/${encodeURIComponent(projectId)}/version?game_versions=${encodeURIComponent('["' + version + '"]')}&loaders=${encodeURIComponent('["' + loader + '"]')}`,
                                     );
                                     if (vRes.ok) compatiblePool = await vRes.json();
@@ -750,7 +824,7 @@ function setupMods(): void {
                             if (!compatRes.ok) {
                                 if (compatRes.adjustToVersionId) {
                                     visitedDeps.delete(projectId);
-                                    return await window.installGlobalMod(
+                                    return await installGlobalMod(
                                         projectId,
                                         isDependency,
                                         projType,
@@ -771,7 +845,7 @@ function setupMods(): void {
                     } catch (dlErr: any) {
                         sysLog(`SÉCURITÉ / DL échec Modrinth (${file.filename}) : ${dlErr.message}`, true);
                         if (!isDependency) statusText.textContent = translate("msg_err_hash", "Fichier corrompu ou modifié !");
-                        if (window.showToast) window.showToast(dlErr.message || translate("msg_err_hash", "Fichier corrompu ou modifié !"), "error");
+                        showToast(dlErr.message || translate("msg_err_hash", "Fichier corrompu ou modifié !"), "error");
                         return;
                     }
                 }
@@ -781,7 +855,7 @@ function setupMods(): void {
                             let depId = dep.project_id;
                             if (!depId && dep.version_id) {
                                 try {
-                                    const vRes = await window.fetchWithTimeout(`https://api.modrinth.com/v2/version/${encodeURIComponent(dep.version_id)}`);
+                                    const vRes = await fetchWithTimeout(`https://api.modrinth.com/v2/version/${encodeURIComponent(dep.version_id)}`);
                                     if (vRes.ok) {
                                         const vData = await vRes.json();
                                         depId = vData?.project_id;
@@ -790,7 +864,7 @@ function setupMods(): void {
                             }
                             if (depId) {
                                 statusText.textContent = translate("msg_deps", "Dépendances...");
-                                await window.installGlobalMod(depId, true, "mod", "modrinth", visitedDeps, "", "", dep.version_id || null);
+                                await installGlobalMod(depId, true, "mod", "modrinth", visitedDeps, "", "", dep.version_id || null);
                             }
                         }
                     }
@@ -835,7 +909,7 @@ function setupMods(): void {
                     if (!isDependency) {
                         const msg = translate("msg_no_compat", "Aucun fichier compatible pour cette version/loader.");
                         statusText.textContent = msg;
-                        if (window.showToast) window.showToast(`${msg} (${version} / ${loader})`, "error");
+                        showToast(`${msg} (${version} / ${loader})`, "error");
                     }
                     return;
                 }
@@ -868,7 +942,7 @@ function setupMods(): void {
                                 fileData.fileName || "modpack.zip",
                             );
                             sysLog(`[SECURITY][WARN] ${warnMsg}`, false);
-                            if (window.showToast) window.showToast(warnMsg, "info");
+                            showToast(warnMsg, "info");
                         }
                         let downloaded = false;
                         for (const testUrl of candidateUrls) {
@@ -892,23 +966,23 @@ function setupMods(): void {
 
                         if (downloaded) {
                             statusText.textContent = translate("msg_install_mp", "Installation du modpack...");
-                            window.closeCatalogModal();
-                            await window.handleCurseForgeImport(tempPath, null);
+                            closeCatalogModal();
+                            await handleCurseForgeImport(tempPath, null);
                             try {
-                                if (await window.existsSafe(tempPath)) await fs.promises.unlink(tempPath);
+                                if (await existsSafe(tempPath)) await fs.promises.unlink(tempPath);
                             } catch (_) {}
                             return;
                         }
                     }
 
                     statusText.textContent = translate("msg_cf_download_unavailable", "CurseForge ne fournit pas de lien de téléchargement direct pour ce modpack.");
-                    window.showToast(statusText.textContent, "error");
+                    showToast(statusText.textContent, "error");
                     const fallbackUrl =
                         websiteUrl ||
                         (cfSlug
                             ? `https://www.curseforge.com/minecraft/modpacks/${encodeURIComponent(cfSlug)}`
                             : `https://curseforge.com/projects/${encodeURIComponent(projectId)}`);
-                    window.openSystemPath(fallbackUrl);
+                    openSystemPath(fallbackUrl);
                     return;
                 }
                 let downloadUrl = fileData.downloadUrl;
@@ -935,7 +1009,7 @@ function setupMods(): void {
                         (cfSlug
                             ? `https://www.curseforge.com/minecraft/mc-mods/${encodeURIComponent(cfSlug)}`
                             : `https://curseforge.com/projects/${encodeURIComponent(projectId)}`);
-                    window.openSystemPath(fallbackModUrl);
+                    openSystemPath(fallbackModUrl);
                     return;
                 }
                 let targetFolder = "mods";
@@ -944,19 +1018,19 @@ function setupMods(): void {
                 if (store.selectedInstanceIdx === null) return;
                 const inst = store.allInstances[store.selectedInstanceIdx];
                 if (!inst) return;
-                let destPath = path.join(store.instancesRoot, window.safeDir(inst.name), targetFolder);
+                let destPath = path.join(store.instancesRoot, safeDir(inst.name), targetFolder);
                 if (projType === "datapack") {
                     const dpWorld = $("catalog-datapack-world")?.value;
                     if (!dpWorld) {
-                        window.showToast(translate("msg_dp_need_world", "Sélectionnez un monde pour installer ce Datapack."), "error");
+                        showToast(translate("msg_dp_need_world", "Sélectionnez un monde pour installer ce Datapack."), "error");
                         return;
                     }
-                    destPath = path.join(store.instancesRoot, window.safeDir(inst.name), "saves", dpWorld, "datapacks");
+                    destPath = path.join(store.instancesRoot, safeDir(inst.name), "saves", dpWorld, "datapacks");
                 }
-                if (!(await window.existsSafe(destPath))) await fs.promises.mkdir(destPath, { recursive: true });
+                if (!(await existsSafe(destPath))) await fs.promises.mkdir(destPath, { recursive: true });
                 const safeName = fileData.fileName.replace(/[^a-zA-Z0-9._+\-[\]() ]/g, "_");
                 const filePath = path.join(destPath, safeName);
-                if (!(await window.existsSafe(filePath))) {
+                if (!(await existsSafe(filePath))) {
                     let downloaded = false;
                     const sha1Obj = fileData.hashes?.find((h: any) => h.algo === 1);
                     const cfHashes = sha1Obj?.value ? { sha1: sha1Obj.value } : null;
@@ -970,7 +1044,7 @@ function setupMods(): void {
                                     "Avertissement sécurité : aucune empreinte SHA-1 fournie par CurseForge pour {name}.",
                                 ).replace("{name}", fileData.fileName);
                                 sysLog(`[SECURITY][WARN] ${warnMsg}`, false);
-                                if (window.showToast) window.showToast(warnMsg, "info");
+                                showToast(warnMsg, "info");
                             }
                             const dlRes = await ipcInvoke("download-file-stream", {
                                 url: candidateUrl,
@@ -1004,7 +1078,7 @@ function setupMods(): void {
                     for (const dep of fileData.dependencies) {
                         if (dep.relationType === 3) {
                             statusText.textContent = translate("msg_deps", "Dépendances...");
-                            await window.installGlobalMod(dep.modId, true, "mod", "curseforge", visitedDeps);
+                            await installGlobalMod(dep.modId, true, "mod", "curseforge", visitedDeps);
                         }
                     }
                 }
@@ -1012,10 +1086,10 @@ function setupMods(): void {
             if (!isDependency) {
                 statusText.textContent = "";
                 sysLog("[MODS] Mod installé avec succès depuis le catalogue.");
-                window.showToast(translate("msg_install_success", "Installation réussie !"), "success");
-                if (projType === "mod" && window.renderModsManager) window.renderModsManager();
-                if (projType === "shader" && window.renderShadersManager) window.renderShadersManager();
-                if (projType === "resourcepack" && window.renderResourcePacksManager) window.renderResourcePacksManager();
+                showToast(translate("msg_install_success", "Installation réussie !"), "success");
+                if (projType === "mod" && renderModsManager) renderModsManager();
+                if (projType === "shader" && renderShadersManager) renderShadersManager();
+                if (projType === "resourcepack" && renderResourcePacksManager) renderResourcePacksManager();
                 const escapedId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(projectId)) : String(projectId).replace(/["\\]/g, "\\$&");
                 const activeBtns = document.querySelectorAll(`button[data-project-id="${escapedId}"]`);
                 activeBtns.forEach((b) => {
@@ -1035,7 +1109,7 @@ function setupMods(): void {
     const ALLOWED_TYPES = ["mod", "shader", "resourcepack"];
     const ALLOWED_LOADERS = ["fabric", "forge", "neoforge", "quilt"];
 
-    window.openBuilderModal = () => {
+    _openBuilderModal = () => {
         $("builder-name").value = "";
         $("builder-name").style.borderColor = "";
         $("builder-search").value = "";
@@ -1057,12 +1131,12 @@ function setupMods(): void {
             if (srcSelect) verSelect.innerHTML = srcSelect.innerHTML;
         }
         if (verSelect.options.length > 0) verSelect.selectedIndex = 0;
-        window.renderBuilderSelectedList();
+        renderBuilderSelectedList();
         $("modal-builder").style.display = "flex";
-        window.searchBuilderMods();
+        searchBuilderMods();
     };
 
-    window.closeBuilderModal = () => {
+    _closeBuilderModal = () => {
         if (builderCurrentAbortController) {
             builderCurrentAbortController.abort();
             builderCurrentAbortController = null;
@@ -1070,14 +1144,14 @@ function setupMods(): void {
         $("modal-builder").style.display = "none";
     };
 
-    window.scheduleBuilderSearch = () => {
+    _scheduleBuilderSearch = () => {
         if (builderSearchTimer) clearTimeout(builderSearchTimer);
         builderSearchTimer = setTimeout(() => {
-            window.searchBuilderMods();
+            searchBuilderMods();
         }, 400);
     };
 
-    window.refreshBuilderButtons = () => {
+    _refreshBuilderButtons = () => {
         const resDiv = $("builder-results");
         if (!resDiv) return;
         const containers = resDiv.querySelectorAll(".btn-container");
@@ -1090,13 +1164,13 @@ function setupMods(): void {
                 container.innerHTML = `<button class="btn-primary builder-add-btn u-s274">${translate("btn_add_to_pack", "Ajouter")}</button>`;
                 const btn = container.querySelector(".builder-add-btn");
                 btn?.addEventListener("click", () => {
-                    if (modId) window.addModToBuilder(modId);
+                    if (modId) addModToBuilder(modId);
                 });
             }
         });
     };
 
-    window.searchBuilderMods = async () => {
+    _searchBuilderMods = async () => {
         const query = $("builder-search").value.trim();
         let version = $("builder-version").value;
         const loaderRaw = $("builder-loader").value;
@@ -1140,10 +1214,10 @@ function setupMods(): void {
                 }
                 data.hits.forEach((mod: any) => {
                     if (!mod.project_id) return;
-                    const safeId = window.escapeHTML(mod.project_id);
-                    const safeTitle = window.escapeHTML(mod.title || mod.project_id);
-                    const safeDesc = window.escapeHTML(mod.description || "");
-                    const safeAuthor = window.escapeHTML(mod.author || "");
+                    const safeId = escapeHTML(mod.project_id);
+                    const safeTitle = escapeHTML(mod.title || mod.project_id);
+                    const safeDesc = escapeHTML(mod.description || "");
+                    const safeAuthor = escapeHTML(mod.author || "");
                     const downloads =
                         mod.downloads >= 1000000
                             ? (mod.downloads / 1000000).toFixed(1) + "M DLs"
@@ -1154,7 +1228,7 @@ function setupMods(): void {
                     const btnHtml = isAdded
                         ? `<button class="btn-secondary u-s273" disabled>${translate("btn_added", "Ajouté")}</button>`
                         : `<button class="btn-primary builder-add-btn u-s274">${translate("btn_add_to_pack", "Ajouter")}</button>`;
-                    const safeIconUrl = mod.icon_url && /^https:\/\//i.test(mod.icon_url) ? window.escapeHTML(mod.icon_url) : "";
+                    const safeIconUrl = mod.icon_url && /^https:\/\//i.test(mod.icon_url) ? escapeHTML(mod.icon_url) : "";
                     const iconHtml = safeIconUrl
                         ? `<img src="${safeIconUrl}" alt="" loading="lazy" class="u-s276">`
                         : `<div class="u-s277"></div>`;
@@ -1222,7 +1296,7 @@ function setupMods(): void {
                     const container = (e.target as HTMLElement).closest(".btn-container");
                     if (container) {
                         const modId = container.getAttribute("data-mod-id");
-                        if (modId) window.addModToBuilder(modId);
+                        if (modId) addModToBuilder(modId);
                     }
                 });
             });
@@ -1233,26 +1307,26 @@ function setupMods(): void {
         }
     };
 
-    window.addModToBuilder = (id: string) => {
+    _addModToBuilder = (id: string) => {
         if (typeof id !== "string" || !id) return;
         const modInfo = builderModRegistry.get(id);
         if (!modInfo) return;
         if (!ALLOWED_TYPES.includes(modInfo.type)) return;
         if (!builderSelectedMods.some((m) => m.id === id)) {
             builderSelectedMods.push({ id: modInfo.id, name: modInfo.name, type: modInfo.type, source: modInfo.source || "modrinth" });
-            window.renderBuilderSelectedList();
-            window.refreshBuilderButtons();
+            renderBuilderSelectedList();
+            refreshBuilderButtons();
         }
     };
 
-    window.removeModFromBuilder = (id: string) => {
+    _removeModFromBuilder = (id: string) => {
         if (typeof id !== "string" || !id) return;
         builderSelectedMods = builderSelectedMods.filter((m) => m.id !== id);
-        window.renderBuilderSelectedList();
-        window.refreshBuilderButtons();
+        renderBuilderSelectedList();
+        refreshBuilderButtons();
     };
 
-    window.renderBuilderSelectedList = () => {
+    _renderBuilderSelectedList = () => {
         $("builder-count").textContent = builderSelectedMods.length;
         const list = $("builder-selected-list");
         list.innerHTML = "";
@@ -1264,8 +1338,8 @@ function setupMods(): void {
             let typeLabel = translate("lbl_type_mod", "Mod");
             if (mod.type === "shader") typeLabel = translate("lbl_type_shader", "Shader");
             if (mod.type === "resourcepack") typeLabel = translate("lbl_type_pack", "Pack de Textures");
-            const safeId = window.escapeHTML(mod.id);
-            const safeName = window.escapeHTML(mod.name);
+            const safeId = escapeHTML(mod.id);
+            const safeName = escapeHTML(mod.name);
             const item = document.createElement("div");
             item.className = "builder-selected-item";
             item.innerHTML = `
@@ -1275,13 +1349,13 @@ function setupMods(): void {
                 </div>
                 <span class="u-s288">${typeLabel}</span>`;
             item.querySelector(".builder-remove-btn")?.addEventListener("click", () => {
-                window.removeModFromBuilder(mod.id);
+                removeModFromBuilder(mod.id);
             });
             list.appendChild(item);
         });
     };
 
-    window.buildModpack = async () => {
+    _buildModpack = async () => {
         const nameInput = $("builder-name");
         const packName = nameInput.value.trim();
         let version = $("builder-version").value;
@@ -1291,32 +1365,32 @@ function setupMods(): void {
         if (!version || !/^[0-9a-zA-Z.-_]+$/.test(version)) version = "1.20.4";
         if (!packName) {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(translate("msg_builder_no_name", "Donnez un nom à votre Modpack !"), "error");
+            showToast(translate("msg_builder_no_name", "Donnez un nom à votre Modpack !"), "error");
             return;
         }
         if (packName.length > 64) {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(translate("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
+            showToast(translate("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
             return;
         }
         if (builderSelectedMods.length === 0) {
-            window.showToast(translate("msg_builder_no_mods", "Ajoutez au moins un élément !"), "error");
+            showToast(translate("msg_builder_no_mods", "Ajoutez au moins un élément !"), "error");
             return;
         }
-        const safeFolderName = window.safeDir(packName);
+        const safeFolderName = safeDir(packName);
         if (!safeFolderName || safeFolderName === "_") {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(translate("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
+            showToast(translate("msg_err_name_req", "Le nom de l'instance est obligatoire !"), "error");
             return;
         }
-        if (window.instanceNameTaken(packName)) {
+        if (instanceNameTaken(packName)) {
             nameInput.style.borderColor = "#f87171";
-            window.showToast(translate("msg_builder_name_taken", "Une instance avec ce nom existe déjà."), "error");
+            showToast(translate("msg_builder_name_taken", "Une instance avec ce nom existe déjà."), "error");
             return;
         }
         const modsToDownload = [...builderSelectedMods];
-        window.closeBuilderModal();
-        window.showLoading(translate("msg_builder_creating", "Création de l'instance..."), 0);
+        closeBuilderModal();
+        showLoading(translate("msg_builder_creating", "Création de l'instance..."), 0);
         const instDir = path.join(store.instancesRoot, safeFolderName);
         const dirs: Record<"mod" | "shader" | "resourcepack", string> = {
             mod: path.join(instDir, "mods"),
@@ -1325,18 +1399,18 @@ function setupMods(): void {
         };
         try {
             for (const d of Object.values(dirs)) {
-                if (!(await window.existsSafe(d))) await fs.promises.mkdir(d, { recursive: true });
+                if (!(await existsSafe(d))) await fs.promises.mkdir(d, { recursive: true });
             }
         } catch (e) {
             sysLog("Erreur création dossiers modpack: " + e, true);
-            window.hideLoading();
-            window.showToast(translate("msg_err_create_folder", "Erreur système : Impossible de créer le dossier."), "error");
+            hideLoading();
+            showToast(translate("msg_err_create_folder", "Erreur système : Impossible de créer le dossier."), "error");
             return;
         }
         let resolvedLoaderVer = "";
         try {
-            if (loader !== "vanilla" && window.fetchLoaderVersions) {
-                const lVers = await window.fetchLoaderVersions(loader, version);
+            if (loader !== "vanilla" && fetchLoaderVersions) {
+                const lVers = await fetchLoaderVersions(loader, version);
                 if (Array.isArray(lVers) && lVers.length > 0) resolvedLoaderVer = lVers[0];
             }
         } catch (_) {}
@@ -1427,7 +1501,7 @@ function setupMods(): void {
                             if (!cfFile.downloadUrl || !cfFile.fileName) {
                                 sysLog(`Téléchargement sécurisé requis pour ${mod.name}`, false);
                                 failed.push(mod.name);
-                                window.openSystemPath(`https://curseforge.com/projects/${encodeURIComponent(mod.id)}`);
+                                openSystemPath(`https://curseforge.com/projects/${encodeURIComponent(mod.id)}`);
                                 done++;
                                 continue;
                             }
@@ -1440,7 +1514,7 @@ function setupMods(): void {
                         } else {
                             let apiUrl = `https://api.modrinth.com/v2/project/${encodeURIComponent(mod.id)}/version?game_versions=${encodeURIComponent('["' + version + '"]')}`;
                             if (mod.type === "mod") apiUrl += `&loaders=${encodeURIComponent('["' + loader + '"]')}`;
-                            const vRes = await window.fetchWithTimeout(apiUrl);
+                            const vRes = await fetchWithTimeout(apiUrl);
                             if (!vRes.ok) throw new Error(`API ${vRes.status}`);
                             const versionsData = await vRes.json();
                             if (!Array.isArray(versionsData) || versionsData.length === 0) {
@@ -1478,48 +1552,48 @@ function setupMods(): void {
                     }
                     done++;
                     const pct = Math.round((done / total) * 100);
-                    window.updateLoadingPercent(pct, `${translate("msg_builder_downloading", "Téléchargement :")} ${mod.name}...`);
+                    updateLoadingPercent(pct, `${translate("msg_builder_downloading", "Téléchargement :")} ${mod.name}...`);
                     await new Promise((resolve) => setTimeout(resolve, delayMs));
                 }
             });
         await Promise.all(workers);
-        window.updateLoadingPercent(100, translate("msg_builder_creating", "Finalisation..."));
+        updateLoadingPercent(100, translate("msg_builder_creating", "Finalisation..."));
         store.allInstances.push(newInst);
         newInst._localConfigUpdatedAt = Date.now();
-        if (window.updateIconCache) await window.updateIconCache(newInst);
+        await updateIconCache(newInst);
         const instJsonPath = path.join(instDir, "instance.json");
         try {
             await fs.promises.writeFile(instJsonPath, JSON.stringify(newInst, null, 2));
         } catch (e: any) {
             if (e && e.code !== "ENOENT") console.warn("Ignored error in ModsUI.ts:", e);
         }
-        if (window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(newInst, { preserveTimestamp: true });
+        await writeInstanceMetaForCloud(newInst, { preserveTimestamp: true });
         store.globalSettings.totalInstancesCreated = (store.globalSettings.totalInstancesCreated || 0) + 1;
-        window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-        window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-        window.hideLoading();
-        window.renderUI();
+        safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        safeWriteJSONAsync(store.instanceFile, store.allInstances);
+        hideLoading();
+        renderUI();
         if (failed.length > 0) {
-            window.showToast(
+            showToast(
                 translate("msg_builder_partial", `Modpack créé avec ${failed.length} erreur(s).`).replace("{n}", String(failed.length)),
                 "info",
             );
         } else {
             sysLog("[MODS] Modpack créé avec succès (builder).");
-            window.showToast(translate("msg_builder_success", "Modpack créé avec succès !"), "success");
-            window.checkAchievement("modder");
+            showToast(translate("msg_builder_success", "Modpack créé avec succès !"), "success");
+            checkAchievement("modder");
         }
     };
 
     let _modpackUpdateCheckSeq = 0;
-    window.checkModpackUpdate = async (inst: any) => {
+    _checkModpackUpdate = async (inst: any) => {
         if (!inst?.modrinthId) return;
         const seq = ++_modpackUpdateCheckSeq;
         const expectedName = inst.name;
         const expectedModrinthId = inst.modrinthId;
         try {
             const url = `https://api.modrinth.com/v2/project/${encodeURIComponent(expectedModrinthId)}/version`;
-            const res = await window.fetchWithTimeout(url);
+            const res = await fetchWithTimeout(url);
             if (!res.ok) return;
             const versions = await res.json();
             if (seq !== _modpackUpdateCheckSeq) return;
@@ -1546,7 +1620,7 @@ function setupMods(): void {
                     updateBtn.onclick = () => {
                         const resolvedIdx = store.allInstances.findIndex((i: any) => i.name === expectedName && i.modrinthId === expectedModrinthId);
                         if (resolvedIdx === -1) return;
-                        window.performModpackUpdate(
+                        performModpackUpdate(
                             mrpackFile.url,
                             mrpackFile.filename,
                             expectedModrinthId,
@@ -1562,7 +1636,7 @@ function setupMods(): void {
         }
     };
 
-    window.performModpackUpdate = async (
+    _performModpackUpdate = async (
         url: string,
         filename: string,
         projectId: string,
@@ -1573,24 +1647,24 @@ function setupMods(): void {
         let tempPath: string | null = null;
         try {
             if (targetInstIdx === null || !store.allInstances[targetInstIdx]) {
-                throw new Error(window.t("msg_err_no_instance", "Instance cible introuvable."));
+                throw new Error(t("msg_err_no_instance", "Instance cible introuvable."));
             }
             const targetInst = store.allInstances[targetInstIdx];
             if (store.activeInstances.has(targetInst.name)) {
-                throw new Error(window.t("msg_err_inst_running", "Impossible de mettre à jour une instance en cours d'exécution."));
+                throw new Error(t("msg_err_inst_running", "Impossible de mettre à jour une instance en cours d'exécution."));
             }
             if (!filename || !String(filename).toLowerCase().endsWith(".mrpack")) {
-                throw new Error(window.t("msg_err_invalid_mrpack", "Format de mise à jour invalide (.mrpack requis)."));
+                throw new Error(t("msg_err_invalid_mrpack", "Format de mise à jour invalide (.mrpack requis)."));
             }
             if (!url || !/^https:\/\//i.test(url)) {
-                throw new Error(window.t("msg_err_invalid_url", "URL de téléchargement HTTPS invalide."));
+                throw new Error(t("msg_err_invalid_url", "URL de téléchargement HTTPS invalide."));
             }
             const algo = hashes?.sha512 ? "sha512" : hashes?.sha1 ? "sha1" : null;
             const expectedHash = algo ? String(hashes[algo]).toLowerCase() : null;
             if (!algo || !expectedHash) {
-                throw new Error(window.t("msg_err_missing_hash", "Empreinte de sécurité (SHA) manquante pour cette mise à jour .mrpack."));
+                throw new Error(t("msg_err_missing_hash", "Empreinte de sécurité (SHA) manquante pour cette mise à jour .mrpack."));
             }
-            window.showLoading(translate("msg_dl_mp", "Téléchargement de la mise à jour..."), 0);
+            showLoading(translate("msg_dl_mp", "Téléchargement de la mise à jour..."), 0);
             tempPath = path.join(store.dataDir, `temp_mrpack_upd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mrpack`);
             await streamVerifiedAsset({
                 url,
@@ -1599,8 +1673,8 @@ function setupMods(): void {
                 requireHash: true,
                 label: sanitizeFilename(filename),
             });
-            window.showLoading(translate("msg_install_mp", "Installation..."), 0);
-            const importRes = await window.handleMrPackImport(tempPath, projectId, targetInstIdx);
+            showLoading(translate("msg_install_mp", "Installation..."), 0);
+            const importRes = await handleMrPackImport(tempPath, projectId, targetInstIdx);
             if (importRes && importRes.success === false) {
                 throw new Error(importRes.error || "L'importation du modpack a échoué.");
             }
@@ -1609,19 +1683,19 @@ function setupMods(): void {
             if (currentIdx !== -1 && store.allInstances[currentIdx]) {
                 store.allInstances[currentIdx].modpackVersion = versionNumber;
                 store.allInstances[currentIdx]._localConfigUpdatedAt = Date.now();
-                await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                if (window.writeInstanceMetaForCloud) {
-                    await window.writeInstanceMetaForCloud(store.allInstances[currentIdx], { preserveTimestamp: true });
+                await safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                if (writeInstanceMetaForCloud) {
+                    await writeInstanceMetaForCloud(store.allInstances[currentIdx], { preserveTimestamp: true });
                 }
             }
 
-            window.showToast(window.t("msg_modpack_updated", "Mise à jour du Modpack terminée !"), "success");
+            showToast(t("msg_modpack_updated", "Mise à jour du Modpack terminée !"), "success");
         } catch (e: any) {
             console.error(e);
-            window.showToast(window.t("msg_err_update", "Erreur de mise à jour: ") + e.message, "error");
+            showToast(t("msg_err_update", "Erreur de mise à jour: ") + e.message, "error");
         } finally {
             if (tempPath) await fs.promises.unlink(tempPath).catch(() => {});
-            window.hideLoading();
+            hideLoading();
         }
     };
 }

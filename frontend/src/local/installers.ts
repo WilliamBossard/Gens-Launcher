@@ -1,7 +1,14 @@
 import { store } from "../store.js";
 import { verifyNewModCompatibility } from "../ui/ModsUI";
-import { sysLog, yieldUI } from "../utils.js";
+import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, safeDir, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
 import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { renderModsManager } from "./mods";
+
+let _checkModUpdates: (...args: any[]) => any = () => {};
+export function checkModUpdates(...args: any[]): any {
+    return _checkModUpdates(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -16,26 +23,26 @@ interface PendingModUpdate {
 export function setup(): void {
     let pendingUpdates: PendingModUpdate[] = [];
 
-    window.checkModUpdates = async () => {
+    _checkModUpdates = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         if (inst.loader === "vanilla") {
-            window.showToast(t("msg_vanilla_no_mods", "Cette instance est Vanilla (sans mods)."), "info");
+            showToast(t("msg_vanilla_no_mods", "Cette instance est Vanilla (sans mods)."), "info");
             return;
         }
-        const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
-        if (!(await window.existsSafe(modsPath))) {
-            window.showToast(t("msg_no_mods", "Aucun dossier de mods trouvé."), "info");
+        const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
+        if (!(await existsSafe(modsPath))) {
+            showToast(t("msg_no_mods", "Aucun dossier de mods trouvé."), "info");
             return;
         }
         const allFiles = await fs.promises.readdir(modsPath);
         const files = allFiles.filter((f: string) => f.endsWith(".jar"));
         if (files.length === 0) {
-            window.showToast(t("msg_no_mods", "Aucun mod local installé."), "info");
+            showToast(t("msg_no_mods", "Aucun mod local installé."), "info");
             return;
         }
-        window.showLoading(t("msg_check_updates", "Vérification des mises à jour..."));
+        showLoading(t("msg_check_updates", "Vérification des mises à jour..."));
         await yieldUI();
         const loaders: string[] = [];
         if (inst.loader === "forge") loaders.push("forge");
@@ -60,13 +67,13 @@ export function setup(): void {
                 versionTypes,
             });
             if (!res?.success) {
-                window.hideLoading();
+                hideLoading();
                 if (res?.errorCode === "ERR_NO_HASHES") {
-                    window.showToast(t("msg_err_hash", "Impossible de calculer les empreintes des mods."), "error");
+                    showToast(t("msg_err_hash", "Impossible de calculer les empreintes des mods."), "error");
                 } else if (res?.status === 404) {
-                    window.showToast(t("msg_no_updates", "Tous vos mods sont à jour !"), "success");
+                    showToast(t("msg_no_updates", "Tous vos mods sont à jour !"), "success");
                 } else {
-                    window.showToast(t("msg_err_dl", "Erreur lors de la vérification."), "error");
+                    showToast(t("msg_err_dl", "Erreur lors de la vérification."), "error");
                 }
                 return;
             }
@@ -95,12 +102,12 @@ export function setup(): void {
                                 projectId: String(data[oldHash].project_id || ""),
                                 loader: loaders[0] || "fabric",
                             });
-                            listHTML += `<div class="u-s138">- <span class="u-s222">${window.escapeHTML(hashes[oldHash])}</span> -> <span class="u-s223">${window.escapeHTML(newFileObj.filename)}</span></div>`;
+                            listHTML += `<div class="u-s138">- <span class="u-s222">${escapeHTML(hashes[oldHash])}</span> -> <span class="u-s223">${escapeHTML(newFileObj.filename)}</span></div>`;
                         }
                     }
                 }
             }
-            window.hideLoading();
+            hideLoading();
             if (pendingUpdates.length > 0) {
                 const listEl = document.getElementById("updates-list");
                 if (listEl) listEl.innerHTML = listHTML;
@@ -115,15 +122,15 @@ export function setup(): void {
                     };
                 }
             } else {
-                window.showToast(t("msg_no_updates", "Tous vos mods sont à jour !"), "success");
+                showToast(t("msg_no_updates", "Tous vos mods sont à jour !"), "success");
             }
         } catch (e: any) {
-            window.hideLoading();
+            hideLoading();
             if (e?.name === "AbortError") {
-                window.showToast(t("msg_err_timeout", "Délai dépassé. Vérifiez votre connexion."), "error");
+                showToast(t("msg_err_timeout", "Délai dépassé. Vérifiez votre connexion."), "error");
             } else {
                 sysLog("Erreur vérification MAJ mods : " + (e?.message || e), true);
-                window.showToast(t("msg_err_dl", "Erreur lors de la vérification des mises à jour."), "error");
+                showToast(t("msg_err_dl", "Erreur lors de la vérification des mises à jour."), "error");
             }
         }
     };
@@ -135,17 +142,17 @@ export function setup(): void {
         const inst = store.allInstances.find((i: any) => i.name === targetInstanceName);
         if (!inst) return;
         if (store.activeInstances.has(inst.name)) {
-            window.showToast(t("msg_err_inst_running", "Impossible de mettre à jour les mods d'une instance en cours d'exécution."), "error");
+            showToast(t("msg_err_inst_running", "Impossible de mettre à jour les mods d'une instance en cours d'exécution."), "error");
             return;
         }
         _modUpdatesRunning = true;
-        const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
+        const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
         let updatedCount = 0;
         const total = updatesList.length;
-        window.showLoading(`${t("msg_updating", "Mise à jour...")}`, 0);
+        showLoading(`${t("msg_updating", "Mise à jour...")}`, 0);
         try {
             for (const update of updatesList) {
-                window.updateLoadingPercent(
+                updateLoadingPercent(
                     Math.round((updatedCount / total) * 100),
                     `${t("msg_updating", "Mise à jour :")} ${update.newFileObj.filename}...`,
                 );
@@ -183,7 +190,7 @@ export function setup(): void {
                     });
                     if (!dlRes?.success) {
                         sysLog(`SÉCURITÉ / DL échec MAJ mod ${update.newFileObj.filename} : ${dlRes?.error || "erreur inconnue"}`, true);
-                        window.showToast(t("msg_err_hash", "Fichier corrompu ou modifié !") + ` : ${update.newFileObj.filename}`, "error");
+                        showToast(t("msg_err_hash", "Fichier corrompu ou modifié !") + ` : ${update.newFileObj.filename}`, "error");
                         continue;
                     }
                     if (newPath.toLowerCase().endsWith(".jar")) {
@@ -197,7 +204,7 @@ export function setup(): void {
                         if (!compatRes.ok) {
                             if (compatRes.adjustToVersionId) {
                                 try {
-                                    const vRes = await window.fetchWithTimeout(
+                                    const vRes = await fetchWithTimeout(
                                         `https://api.modrinth.com/v2/version/${encodeURIComponent(compatRes.adjustToVersionId)}`,
                                     );
                                     if (vRes.ok) {
@@ -215,11 +222,11 @@ export function setup(): void {
                                                 hashAlgo: altAlgo,
                                             });
                                             if (altDl?.success) {
-                                                if (oldPath !== altPath && (await window.existsSafe(oldPath))) {
+                                                if (oldPath !== altPath && (await existsSafe(oldPath))) {
                                                     await fs.promises.unlink(oldPath);
                                                 }
                                                 updatedCount++;
-                                                if (newPath !== altPath && newPath !== oldPath && (await window.existsSafe(newPath))) {
+                                                if (newPath !== altPath && newPath !== oldPath && (await existsSafe(newPath))) {
                                                     await fs.promises.unlink(newPath).catch(() => {});
                                                 }
                                                 continue;
@@ -228,17 +235,17 @@ export function setup(): void {
                                     }
                                 } catch (_) {}
                             }
-                            if (newPath !== oldPath && (await window.existsSafe(newPath))) {
+                            if (newPath !== oldPath && (await existsSafe(newPath))) {
                                 await fs.promises.unlink(newPath).catch(() => {});
                             }
                             continue;
                         }
                     }
-                    if (oldPath !== newPath && (await window.existsSafe(oldPath))) {
+                    if (oldPath !== newPath && (await existsSafe(oldPath))) {
                         await fs.promises.unlink(oldPath);
                     }
                     updatedCount++;
-                    window.updateLoadingPercent(
+                    updateLoadingPercent(
                         Math.round((updatedCount / total) * 100),
                         `${t("msg_updating", "Mise à jour :")} ${update.newFileObj.filename}...`,
                     );
@@ -246,11 +253,11 @@ export function setup(): void {
                     sysLog("Erreur mise à jour mod " + update.oldFile + " : " + e.message, true);
                 }
             }
-            window.showToast(`${updatedCount} ${t("msg_mods_updated", "mod(s) mis à jour !")}`, "success");
-            window.renderModsManager();
+            showToast(`${updatedCount} ${t("msg_mods_updated", "mod(s) mis à jour !")}`, "success");
+            renderModsManager();
         } finally {
             _modUpdatesRunning = false;
-            window.hideLoading();
+            hideLoading();
         }
     }
 }

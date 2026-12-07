@@ -1,6 +1,14 @@
 import { store } from "../store.js";
-import { sysLog, yieldUI } from "../utils.js";
+import { existsSafe, hideLoading, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { renderUI } from "../ui/InstancesUI";
+import { writeInstanceMetaForCloud } from "../launch/launchUI";
+
+let _handlePrismImport: (...args: any[]) => any = () => {};
+export function handlePrismImport(...args: any[]): any {
+    return _handlePrismImport(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -72,11 +80,11 @@ export function parsePrismPackMetadata(mmcPackText: string, instanceCfgText: str
 }
 
 export function setup(): void {
-    const translate = (k: string, fallback = ""): string => (window.t ? window.t(k, fallback) : fallback || k);
+    const translate = (k: string, fallback = ""): string => (t ? t(k, fallback) : fallback || k);
 
-    window.handlePrismImport = async (zipPath: string, mmcPackText: string | null = null) => {
+    _handlePrismImport = async (zipPath: string, mmcPackText: string | null = null) => {
         sysLog(`[IMPORT PRISM] Démarrage import Prism/MultiMC : ${zipPath}`);
-        window.showLoading(translate("msg_extract", "Extraction..."), 0);
+        showLoading(translate("msg_extract", "Extraction..."), 0);
         await yieldUI();
         const tempExtractDir = path.join(store.dataDir, "temp_prism_import_" + Date.now());
         try {
@@ -84,13 +92,13 @@ export function setup(): void {
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction archive Prism.");
 
             let extractRoot = tempExtractDir;
-            if (!(await window.existsSafe(path.join(extractRoot, "mmc-pack.json")))) {
+            if (!(await existsSafe(path.join(extractRoot, "mmc-pack.json")))) {
                 const items = await fs.promises.readdir(tempExtractDir);
                 if (items.length === 1) {
                     const sub = path.join(tempExtractDir, items[0]);
                     const st = await fs.promises.stat(sub);
                     const isDir = typeof st.isDirectory === "function" ? st.isDirectory() : Boolean(st.isDirectory);
-                    if (isDir && (await window.existsSafe(path.join(sub, "mmc-pack.json")))) {
+                    if (isDir && (await existsSafe(path.join(sub, "mmc-pack.json")))) {
                         extractRoot = sub;
                     }
                 }
@@ -98,17 +106,17 @@ export function setup(): void {
 
             const packRaw = mmcPackText || (await fs.promises.readFile(path.join(extractRoot, "mmc-pack.json"), "utf8"));
             const cfgPath = path.join(extractRoot, "instance.cfg");
-            const cfgRaw = (await window.existsSafe(cfgPath)) ? await fs.promises.readFile(cfgPath, "utf8") : null;
+            const cfgRaw = (await existsSafe(cfgPath)) ? await fs.promises.readFile(cfgPath, "utf8") : null;
             const meta = parsePrismPackMetadata(packRaw, cfgRaw);
 
-            const finalName = window.nextAvailableInstanceName(meta.name);
-            const instDir = path.join(store.instancesRoot, window.safeDir(finalName));
+            const finalName = nextAvailableInstanceName(meta.name);
+            const instDir = path.join(store.instancesRoot, safeDir(finalName));
             await fs.promises.mkdir(instDir, { recursive: true });
 
             const mcSubCandidates = [path.join(extractRoot, ".minecraft"), path.join(extractRoot, "minecraft")];
             let contentSrc = extractRoot;
             for (const cand of mcSubCandidates) {
-                if (await window.existsSafe(cand)) {
+                if (await existsSafe(cand)) {
                     contentSrc = cand;
                     break;
                 }
@@ -123,9 +131,9 @@ export function setup(): void {
 
             const instData: any = {
                 name: finalName,
-                version: window.isValidVersionId(meta.version) ? meta.version : "1.20.4",
+                version: isValidVersionId(meta.version) ? meta.version : "1.20.4",
                 loader: meta.loader,
-                loaderVersion: meta.loaderVersion && window.isValidVersionId(meta.loaderVersion) ? meta.loaderVersion : "",
+                loaderVersion: meta.loaderVersion && isValidVersionId(meta.loaderVersion) ? meta.loaderVersion : "",
                 ram: meta.ram,
                 javaPath: "",
                 jvmArgs: "",
@@ -136,18 +144,18 @@ export function setup(): void {
             };
             await fs.promises.writeFile(path.join(instDir, "instance.json"), JSON.stringify(instData, null, 2));
             store.allInstances.push(instData);
-            await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            if (window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(instData, { preserveTimestamp: true });
+            await safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            await writeInstanceMetaForCloud(instData, { preserveTimestamp: true });
             store.selectedInstanceIdx = store.allInstances.length - 1;
-            window.showToast(translate("msg_prism_imported", "Instance Prism/MultiMC importée avec succès !"), "success");
+            showToast(translate("msg_prism_imported", "Instance Prism/MultiMC importée avec succès !"), "success");
         } catch (err: any) {
-            window.showToast(translate("msg_err_import_invalid", "Erreur import Prism/MultiMC : ") + (err?.message || err), "error");
+            showToast(translate("msg_err_import_invalid", "Erreur import Prism/MultiMC : ") + (err?.message || err), "error");
         } finally {
             try {
-                if (await window.existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
+                if (await existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
             } catch (_) {}
-            window.hideLoading();
-            if (window.renderUI) window.renderUI();
+            hideLoading();
+            renderUI();
         }
     };
 }

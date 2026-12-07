@@ -1,5 +1,6 @@
 import { store } from "./store";
 import { fsUtils, ipcSend, pathUtils } from "./tauri/client";
+import { existsSafe, safeDir, t } from "./utils";
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -8,8 +9,8 @@ async function _getModCount(inst: any): Promise<number> {
     if (inst.loader === "vanilla") return 0;
     if (inst._modCountCache !== undefined) return inst._modCountCache;
     try {
-        const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
-        if (!(await window.existsSafe(modsPath))) {
+        const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
+        if (!(await existsSafe(modsPath))) {
             inst._modCountCache = 0;
             return 0;
         }
@@ -21,15 +22,15 @@ async function _getModCount(inst: any): Promise<number> {
     return inst._modCountCache;
 }
 
-window.invalidateModCountCache = (inst: any) => {
+export function invalidateModCountCache(inst: any): void {
     if (inst) delete inst._modCountCache;
-};
+}
 
 async function updateRPC(inst?: any, customState?: string): Promise<void> {
     if (
         store.globalSettings.disableRPC ||
         store.globalSettings.offlineMode ||
-        !window.isTrulyOnline
+        !store.isTrulyOnline
     ) {
         ipcSend("update-discord", "clear");
         return;
@@ -82,7 +83,5 @@ function clearRPC(): void {
     ipcSend("update-discord", "clear");
 }
 
-window.updateRPC = updateRPC;
-window.clearRPC = clearRPC;
 const initRPC = updateRPC;
 export { initRPC, updateRPC, clearRPC };

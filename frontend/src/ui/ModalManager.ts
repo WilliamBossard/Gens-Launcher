@@ -1,6 +1,7 @@
+import { escapeHTML, t as defaultT } from "../utils";
 export function showJavaTypeModal(
     version: string | number,
-    t: (key: string, fallback?: string) => string = window.t
+    t: (key: string, fallback?: string) => string = defaultT
 ): Promise<"jre" | "jdk" | null> {
     return new Promise((resolve) => {
         const modal = document.createElement("div");
@@ -8,8 +9,8 @@ export function showJavaTypeModal(
         modal.className = "dynamic-modal-backdrop";
 
         const esc =
-            typeof window.escapeHTML === "function"
-                ? window.escapeHTML
+            typeof escapeHTML === "function"
+                ? escapeHTML
                 : (s: string) => String(s);
         modal.innerHTML = `
             <div class="u-s252">
@@ -93,14 +94,14 @@ export function showJavaTypeModal(
  */
 export function showE2EKeyPromptModal(
     reasonCode: string,
-    t: (key: string, fallback?: string) => string = window.t
+    t: (key: string, fallback?: string) => string = defaultT
 ): Promise<string | null> {
     return new Promise((resolve) => {
         const modal = document.createElement("div");
         modal.id = "modal-e2e-key-prompt";
         modal.className = "dynamic-modal-backdrop is-dark";
 
-        const esc = window.escapeHTML ? window.escapeHTML : (s: string) => String(s);
+        const esc = escapeHTML;
         const title = esc(t("horizon_e2e_modal_title", "Clé de déchiffrement E2E requise"));
         const desc =
             reasonCode === "E2E_KEY_MISMATCH"

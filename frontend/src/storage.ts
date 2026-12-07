@@ -1,8 +1,17 @@
 import { store } from "./store";
 import { fsMkdir, fsReadText, readSecureJson, tauriInvoke, writeSecureJson } from "./tauri/client";
+import { existsSafe, safeWriteJSONAsync } from "./utils";
+import { migrateSkins } from "./ui/AccountUI";
+import { updateIconCache } from "./ui/InstancesUI";
+
+let _loadStorage: (...args: any[]) => any = () => {};
+export function loadStorage(...args: any[]): any {
+    return _loadStorage(...args);
+}
+
 
 export function setupStorage(): void {
-    window.loadStorage = async () => {
+    _loadStorage = async () => {
         let boot: any = null;
         try {
             boot = await tauriInvoke("cmd_bootstrap_storage");
@@ -22,7 +31,7 @@ export function setupStorage(): void {
                     await writeSecureJson(store.cfApiKeyFile, {
                         cfApiKey: legacyPlainKey,
                     });
-                    await window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+                    await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
                 }
             }
             if (boot.cfApiKey && typeof boot.cfApiKey.cfApiKey === "string") {
@@ -33,11 +42,11 @@ export function setupStorage(): void {
                 store.allInstances = boot.instances.filter((inst: any) => inst.version !== "...");
                 await Promise.all(
                     store.allInstances.map(async (inst: any) => {
-                        if (window.updateIconCache) await window.updateIconCache(inst);
+                        await updateIconCache(inst);
                     }),
                 );
                 if (store.allInstances.length !== initialCount) {
-                    window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                    safeWriteJSONAsync(store.instanceFile, store.allInstances);
                     console.log("Nettoyage : Instances fantômes supprimées du fichier instances.json.");
                 }
             }
@@ -50,7 +59,7 @@ export function setupStorage(): void {
                         : store.allAccounts.length > 0
                           ? 0
                           : null;
-                if (window.migrateSkins) await window.migrateSkins();
+                await migrateSkins();
             }
 
             if (!store.globalSettings.theme) {
@@ -74,7 +83,7 @@ export function setupStorage(): void {
 
             if (store.globalSettings.defaultRam > store.maxSafeRam) {
                 store.globalSettings.defaultRam = store.maxSafeRam;
-                window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+                safeWriteJSONAsync(store.settingsFile, store.globalSettings);
             }
             return;
         }
@@ -87,7 +96,7 @@ export function setupStorage(): void {
 
         await Promise.all([
             (async () => {
-                if (await window.existsSafe(store.settingsFile)) {
+                if (await existsSafe(store.settingsFile)) {
                     try {
                         const settingsContent = await fsReadText(store.settingsFile);
                         if (settingsContent) {
@@ -97,7 +106,7 @@ export function setupStorage(): void {
                             } catch {
                                 parsed = await readSecureJson(store.settingsFile);
                                 if (parsed) {
-                                    window.safeWriteJSONAsync(store.settingsFile, parsed);
+                                    safeWriteJSONAsync(store.settingsFile, parsed);
                                     console.log("Settings migrés vers format clair.");
                                 }
                             }
@@ -109,7 +118,7 @@ export function setupStorage(): void {
                                     await writeSecureJson(store.cfApiKeyFile, {
                                         cfApiKey: legacyPlainKey,
                                     });
-                                    await window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+                                    await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
                                 }
                             }
                         }
@@ -117,7 +126,7 @@ export function setupStorage(): void {
                         console.error("Erreur critique lecture settings:", e);
                     }
                 }
-                if (store.cfApiKeyFile && (await window.existsSafe(store.cfApiKeyFile))) {
+                if (store.cfApiKeyFile && (await existsSafe(store.cfApiKeyFile))) {
                     try {
                         const sec = await readSecureJson<{ cfApiKey?: string }>(store.cfApiKeyFile);
                         if (sec && typeof sec.cfApiKey === "string") {
@@ -129,7 +138,7 @@ export function setupStorage(): void {
                 }
             })(),
             (async () => {
-                if (await window.existsSafe(store.instanceFile)) {
+                if (await existsSafe(store.instanceFile)) {
                     try {
                         const content = await fsReadText(store.instanceFile);
                         if (content) {
@@ -139,7 +148,7 @@ export function setupStorage(): void {
                             } catch {
                                 loadedInstances = await readSecureJson(store.instanceFile);
                                 if (loadedInstances) {
-                                    window.safeWriteJSONAsync(store.instanceFile, loadedInstances);
+                                    safeWriteJSONAsync(store.instanceFile, loadedInstances);
                                     console.log("Fichier instances.json déchiffré et remis en clair.");
                                 }
                             }
@@ -149,14 +158,14 @@ export function setupStorage(): void {
 
                                 await Promise.all(
                                     store.allInstances.map(async (inst: any) => {
-                                        if (window.updateIconCache) {
-                                            await window.updateIconCache(inst);
+                                        if (updateIconCache) {
+                                            await updateIconCache(inst);
                                         }
                                     }),
                                 );
 
                                 if (store.allInstances.length !== initialCount) {
-                                    window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                                    safeWriteJSONAsync(store.instanceFile, store.allInstances);
                                     console.log("Nettoyage : Instances fantômes supprimées du fichier instances.json.");
                                 }
                             }
@@ -167,7 +176,7 @@ export function setupStorage(): void {
                 }
             })(),
             (async () => {
-                if (store.accountFile && (await window.existsSafe(store.accountFile))) {
+                if (store.accountFile && (await existsSafe(store.accountFile))) {
                     try {
                         const parsed = await readSecureJson<{ list?: any[]; lastUsed?: number }>(store.accountFile);
                         if (parsed) {
@@ -179,7 +188,7 @@ export function setupStorage(): void {
                                     : store.allAccounts.length > 0
                                       ? 0
                                       : null;
-                            if (window.migrateSkins) await window.migrateSkins();
+                            await migrateSkins();
                         }
                     } catch (e) {
                         console.error("Erreur lecture comptes chiffrés:", e);
@@ -203,14 +212,14 @@ export function setupStorage(): void {
         if (store.globalSettings.disableTransparency === undefined) {
             store.globalSettings.disableTransparency = false;
         }
-        const hasSettingsFile = await window.existsSafe(store.settingsFile);
+        const hasSettingsFile = await existsSafe(store.settingsFile);
         if (!store.globalSettings.language && hasSettingsFile) {
             store.globalSettings.language = "fr";
         }
 
         if (store.globalSettings.defaultRam > store.maxSafeRam) {
             store.globalSettings.defaultRam = store.maxSafeRam;
-            window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+            safeWriteJSONAsync(store.settingsFile, store.globalSettings);
         }
     };
 }

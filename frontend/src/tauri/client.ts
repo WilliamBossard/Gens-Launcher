@@ -890,20 +890,27 @@ export function readSecureJson<T = any>(filePath: string): Promise<T | null> {
     return tauriInvoke<T | null>("cmd_read_secure_json", { filePath: resolved });
 }
 
+export function pathToFileUrl(p: string): string {
+    if (!p || typeof p !== "string") return "";
+    if (p.startsWith("data:") || p.startsWith("http://") || p.startsWith("https://") || p.startsWith("asset://")) {
+        return p;
+    }
+    const convertFileSrc = getTauri()?.core?.convertFileSrc;
+    if (typeof convertFileSrc === "function") {
+        return convertFileSrc(p);
+    }
+    const normalized = p.replace(/\\/g, "/");
+    const prefix = normalized.startsWith("/") ? "file://" : "file:///";
+    return prefix + encodeURI(normalized).replace(/#/g, "%23").replace(/\?/g, "%3F");
+}
+
 export function initPathToFileUrl(): void {
     const win = typeof window !== "undefined" ? (window as unknown as Record<string, unknown>) : null;
-    const convertFileSrc = getTauri()?.core?.convertFileSrc;
-    if (!win || typeof convertFileSrc !== "function") return;
+    if (!win) return;
     Object.defineProperty(win, "pathToFileUrl", {
         configurable: true,
         get() {
-            return (p: string) => {
-                if (!p || typeof p !== "string") return "";
-                if (p.startsWith("data:") || p.startsWith("http://") || p.startsWith("https://") || p.startsWith("asset://")) {
-                    return p;
-                }
-                return convertFileSrc(p);
-            };
+            return pathToFileUrl;
         },
         set() {},
     });

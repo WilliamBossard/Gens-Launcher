@@ -1,8 +1,15 @@
 import { store } from "../store";
 import { getBootInfo, pathUtils } from "../tauri/client";
+import { existsSafe, isPathInsideDir, pathToFileUrl } from "../utils";
+
+let _applyTheme: (...args: any[]) => any = () => {};
+export function applyTheme(...args: any[]): any {
+    return _applyTheme(...args);
+}
+
 
 export function setupTheme(): void {
-    window.applyTheme = async () => {
+    _applyTheme = async () => {
         const root = document.documentElement;
         const th = store.globalSettings.theme || {
             accent: "#007acc",
@@ -36,14 +43,14 @@ export function setupTheme(): void {
             const { appData } = getBootInfo();
             const safeDataDir = appData ? pathUtils.join(appData, "GensLauncher") : null;
             const isSandboxed = Boolean(
-                th.bg && safeDataDir && window.isPathInsideDir(th.bg, safeDataDir)
+                th.bg && safeDataDir && isPathInsideDir(th.bg, safeDataDir)
             );
-            if (isSandboxed && (await window.existsSafe(th.bg))) {
+            if (isSandboxed && (await existsSafe(th.bg))) {
                 const parsedDim = parseFloat(String(th.dim));
                 const parsedBlur = parseInt(String(th.blur), 10);
                 const dim = Math.max(0, Math.min(0.95, Number.isNaN(parsedDim) ? 0.5 : parsedDim));
                 const blur = Math.max(0, Math.min(50, Number.isNaN(parsedBlur) ? 5 : parsedBlur));
-                appBg.style.backgroundImage = `url("${window.pathToFileUrl(th.bg)}")`;
+                appBg.style.backgroundImage = `url("${pathToFileUrl(th.bg)}")`;
                 appBg.style.filter = disableTransp
                     ? "none"
                     : `brightness(${1 - dim}) blur(${blur}px)`;

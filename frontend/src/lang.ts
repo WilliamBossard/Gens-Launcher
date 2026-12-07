@@ -1,10 +1,38 @@
+import { checkAchievement } from "./achievements";
+import { updateRPC } from "./discord";
 import defaultEn from "./locales/en.json";
 import defaultFr from "./locales/fr.json";
 import { store } from "./store";
 import { fsMkdir, fsReaddir, fsReadText, fsWriteText, getBootInfo, pathUtils } from "./tauri/client";
+import { existsSafe, safeWriteJSONAsync } from "./utils";
+import { renderUI } from "./ui/InstancesUI";
+import { checkServerStatus } from "./ui/ServerUI";
+import { updateLaunchButton } from "./launch/launchUI";
+
+let _applyTranslations: () => void = () => {};
+let _loadLanguage: (code: string) => Promise<void> = async () => {};
+let _changeLanguage: (code: string) => Promise<void> = async () => {};
+let _saveFirstLaunch: () => Promise<void> = async () => {};
+let _populateLangDropdown: () => Promise<void> = async () => {};
+
+export function applyTranslations(): void {
+    _applyTranslations();
+}
+export function loadLanguage(code: string): Promise<void> {
+    return _loadLanguage(code);
+}
+export function changeLanguage(code: string): Promise<void> {
+    return _changeLanguage(code);
+}
+export function saveFirstLaunch(): Promise<void> {
+    return _saveFirstLaunch();
+}
+export function populateLangDropdown(): Promise<void> {
+    return _populateLangDropdown();
+}
 
 export async function setupLang(): Promise<void> {
-    window.applyTranslations = () => {
+    _applyTranslations = () => {
         document.querySelectorAll("[data-i18n]").forEach((element) => {
             const el = element as HTMLElement;
             const key = el.getAttribute("data-i18n");
@@ -31,14 +59,14 @@ export async function setupLang(): Promise<void> {
 
         const cv = document.getElementById("current-app-version");
         if (cv) cv.textContent = `v${getBootInfo().version}`;
-        if (window.updateLaunchButton) window.updateLaunchButton();
-        if (window.updateRPC) window.updateRPC();
+        updateLaunchButton();
+        updateRPC();
     };
 
     const syncReadyPromise = (async () => {
         async function syncLangFile(filePath: string, defaultObj: Record<string, any>) {
             let current: Record<string, any> = {};
-            if (await window.existsSafe(filePath)) {
+            if (await existsSafe(filePath)) {
                 try {
                     current = JSON.parse(await fsReadText(filePath));
                 } catch (e: any) {
@@ -47,7 +75,7 @@ export async function setupLang(): Promise<void> {
             }
             const merged = Object.assign({}, defaultObj, current);
             const dir = pathUtils.dirname(filePath);
-            if (!(await window.existsSafe(dir))) {
+            if (!(await existsSafe(dir))) {
                 await fsMkdir(dir, { recursive: true });
             }
             const mergedJson = JSON.stringify(merged, null, 2);
@@ -60,54 +88,44 @@ export async function setupLang(): Promise<void> {
         await syncLangFile(pathUtils.join(store.langDir, "en.json"), defaultEn);
     })();
 
-    window.loadLanguage = async (code: string) => {
+    _loadLanguage = async (code: string) => {
         await syncReadyPromise;
         const safeCode = typeof code === "string" && /^[a-zA-Z0-9_-]{1,32}$/.test(code.trim()) ? code.trim() : "fr";
         const p = pathUtils.join(store.langDir, `${safeCode}.json`);
-        if (await window.existsSafe(p)) {
+        if (await existsSafe(p)) {
             try {
                 const content = await fsReadText(p);
                 store.currentLangObj = JSON.parse(content);
-                window.applyTranslations();
+                applyTranslations();
             } catch (e) {
                 console.error("Erreur lecture fichier de langue:", e);
             }
         }
     };
 
-    window.changeLanguage = async (code: string) => {
+    _changeLanguage = async (code: string) => {
         store.globalSettings.language = code;
-        if (window.safeWriteJSONAsync) {
-            await window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-        } else {
-            await fsWriteText(store.settingsFile, JSON.stringify(store.globalSettings, null, 2));
+        await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        await loadLanguage(code);
+        renderUI();
+        if (checkServerStatus && store.globalSettings.serverIp?.trim()) {
+            checkServerStatus();
         }
-        await window.loadLanguage(code);
-        if (window.renderUI) window.renderUI();
-        if (window.checkServerStatus && store.globalSettings.serverIp?.trim()) {
-            window.checkServerStatus();
-        }
-        if (window.checkAchievement) {
-            window.checkAchievement("polyglot");
-        }
+        checkAchievement("polyglot");
     };
 
-    window.saveFirstLaunch = async () => {
+    _saveFirstLaunch = async () => {
         const input = document.getElementById("first-launch-lang") as HTMLSelectElement | HTMLInputElement | null;
         const code = input ? input.value : "fr";
         store.globalSettings.language = code;
-        if (window.safeWriteJSONAsync) {
-            await window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-        } else {
-            await fsWriteText(store.settingsFile, JSON.stringify(store.globalSettings, null, 2));
-        }
-        await window.loadLanguage(code);
-        if (window.populateLangDropdown) await window.populateLangDropdown();
+        await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        await loadLanguage(code);
+        await populateLangDropdown();
         const modal = document.getElementById("modal-first-launch");
         if (modal) modal.style.display = "none";
     };
 
-    window.populateLangDropdown = async () => {
+    _populateLangDropdown = async () => {
         await syncReadyPromise;
         const select = document.getElementById("global-lang") as HTMLSelectElement | null;
         if (!select) return;

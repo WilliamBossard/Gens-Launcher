@@ -1,5 +1,20 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { getBootInfo, ipcInvoke } from "../tauri/client";
+import { showToast, t } from "../utils";
+
+let _checkCloudAtStartup: (...args: any[]) => any = () => {};
+export function checkCloudAtStartup(...args: any[]): any {
+    return _checkCloudAtStartup(...args);
+}
+let _checkHorizonUpdateAtStartup: (...args: any[]) => any = () => {};
+export function checkHorizonUpdateAtStartup(...args: any[]): any {
+    return _checkHorizonUpdateAtStartup(...args);
+}
+let _invalidateCloudCache: (...args: any[]) => any = () => {};
+export function invalidateCloudCache(...args: any[]): any {
+    return _invalidateCloudCache(...args);
+}
+
 
 function asBool(value: unknown): boolean {
     return value === true || value === "true";
@@ -57,13 +72,13 @@ export function setupCloud(): void {
         return _sharedSettingsPromise;
     };
 
-    window.invalidateCloudCache = () => {
+    _invalidateCloudCache = () => {
         _sharedStatusPromise = null;
         _sharedSettingsPromise = null;
     };
 
-    window.checkCloudAtStartup = async () => {
-        if (store.globalSettings.offlineMode || !window.isTrulyOnline) return;
+    _checkCloudAtStartup = async () => {
+        if (store.globalSettings.offlineMode || !store.isTrulyOnline) return;
         try {
             const { exists, data: parsed } = await getCoalescedHorizonSettings();
             if (!exists) return;
@@ -81,8 +96,8 @@ export function setupCloud(): void {
         }
     };
 
-    window.checkHorizonUpdateAtStartup = async () => {
-        if (store.globalSettings.offlineMode || !window.isTrulyOnline) {
+    _checkHorizonUpdateAtStartup = async () => {
+        if (store.globalSettings.offlineMode || !store.isTrulyOnline) {
             store.horizonActive = false;
             return;
         }
@@ -106,13 +121,11 @@ export function setupCloud(): void {
             if (horizonBadge) horizonBadge.style.display = "block";
             const tabBadge = document.getElementById("horizon-tab-badge");
             if (tabBadge) tabBadge.style.display = "block";
-            const msg = window
-                .t(
-                    "horizon_update_toast",
-                    "Gens Horizon a une mise à jour disponible ({version}). Ouvrez les Paramètres → Horizon pour l'installer."
-                )
-                .replace("{version}", status.latestVersion || "");
-            window.showToast(msg, "info");
+            const msg = t(
+                "horizon_update_toast",
+                "Gens Horizon a une mise à jour disponible ({version}). Ouvrez les Paramètres → Horizon pour l'installer.",
+            ).replace("{version}", status.latestVersion || "");
+            showToast(msg, "info");
         } catch (e) {
             const message =
                 e && typeof e === "object" && "message" in e

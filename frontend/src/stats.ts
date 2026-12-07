@@ -1,6 +1,21 @@
-import { ACHIEVEMENTS } from "./achievements";
+import { ACHIEVEMENTS, checkAchievement } from "./achievements";
 import { store } from "./store";
 import { fsUtils, ipcInvoke, pathUtils } from "./tauri/client";
+import { existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t } from "./utils";
+
+let _openStatsModal: (...args: any[]) => any = () => {};
+export function openStatsModal(...args: any[]): any {
+    return _openStatsModal(...args);
+}
+let _closeStatsModal: (...args: any[]) => any = () => {};
+export function closeStatsModal(...args: any[]): any {
+    return _closeStatsModal(...args);
+}
+let _cleanCache: (...args: any[]) => any = () => {};
+export function cleanCache(...args: any[]): any {
+    return _cleanCache(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -12,7 +27,7 @@ export function setupStats(): void {
 
         const checkDir = async (dir: string, condition: (f: string) => boolean): Promise<void> => {
             try {
-                if (!(await window.existsSafe(dir))) return;
+                if (!(await existsSafe(dir))) return;
                 const files = await fs.promises.readdir(dir);
                 for (const file of files) {
                     const filePath = path.join(dir, file);
@@ -36,7 +51,7 @@ export function setupStats(): void {
         await checkDir(path.join(store.dataDir, "java"), (f) => f.endsWith(".zip") || f.endsWith(".tar.gz"));
         await checkDir(path.join(store.dataDir, "exports"), () => true);
         for (const inst of store.allInstances) {
-            const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+            const instDir = path.join(store.instancesRoot, safeDir(inst.name));
             await checkDir(path.join(instDir, "crash-reports"), () => true);
             await checkDir(path.join(instDir, "logs"), (f) => f.endsWith(".log.gz") || (f.endsWith(".log") && f !== "latest.log"));
         }
@@ -89,16 +104,16 @@ export function setupStats(): void {
         let totalJumps = 0;
         for (const inst of store.allInstances) {
             try {
-                const savesDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves");
-                if (!(await window.existsSafe(savesDir))) continue;
+                const savesDir = path.join(store.instancesRoot, safeDir(inst.name), "saves");
+                if (!(await existsSafe(savesDir))) continue;
                 const worlds = await fs.promises.readdir(savesDir);
                 for (const world of worlds) {
                     try {
                         const vanillaStatsDir = path.join(savesDir, world, "stats");
                         const moddedStatsDir = path.join(savesDir, world, "players", "stats");
                         let statsDirToUse: string | null = null;
-                        if (await window.existsSafe(vanillaStatsDir)) statsDirToUse = vanillaStatsDir;
-                        else if (await window.existsSafe(moddedStatsDir)) statsDirToUse = moddedStatsDir;
+                        if (await existsSafe(vanillaStatsDir)) statsDirToUse = vanillaStatsDir;
+                        else if (await existsSafe(moddedStatsDir)) statsDirToUse = moddedStatsDir;
                         if (!statsDirToUse) continue;
                         const statFiles = await fs.promises.readdir(statsDirToUse);
                         for (const file of statFiles) {
@@ -175,7 +190,7 @@ export function setupStats(): void {
         return size;
     }
 
-    window.openStatsModal = async () => {
+    _openStatsModal = async () => {
         const modalEl = document.getElementById("modal-stats");
         if (modalEl) modalEl.style.display = "flex";
 
@@ -232,8 +247,8 @@ export function setupStats(): void {
                 for (const s of sessions) {
                     if (s.ms > longestSessionMs) longestSessionMs = s.ms;
                 }
-                const modsPath = path.join(store.instancesRoot, window.safeDir(inst.name), "mods");
-                if (await window.existsSafe(modsPath)) {
+                const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
+                if (await existsSafe(modsPath)) {
                     const files = await fs.promises.readdir(modsPath);
                     totalMods += files.filter((f: string) => f.endsWith(".jar") || f.endsWith(".jar.disabled")).length;
                 }
@@ -360,21 +375,21 @@ export function setupStats(): void {
                 if (diskEl) diskEl.textContent = t("msg_err_ping", "Erreur");
             }
         }
-        if (window.checkAchievement) {
-            if (totalTimeMs >= 360000000) window.checkAchievement("veteran");
-            if (store.allInstances.length >= 5) window.checkAchievement("architect");
-            if (totalMods >= 50) window.checkAchievement("collector");
-            if (igStats.kills >= 1000) window.checkAchievement("killer");
-            if (igStats.walkCm >= 10000000) window.checkAchievement("explorer");
-            if (igStats.jumps >= 10000) window.checkAchievement("kangaroo");
+        if (checkAchievement) {
+            if (totalTimeMs >= 360000000) checkAchievement("veteran");
+            if (store.allInstances.length >= 5) checkAchievement("architect");
+            if (totalMods >= 50) checkAchievement("collector");
+            if (igStats.kills >= 1000) checkAchievement("killer");
+            if (igStats.walkCm >= 10000000) checkAchievement("explorer");
+            if (igStats.jumps >= 10000) checkAchievement("kangaroo");
             renderAchievements();
         }
     };
 
-    window.cleanCache = async () => {
+    _cleanCache = async () => {
         const cacheInfo = await getCacheInfoAsync();
         if (cacheInfo.files.length === 0) {
-            if (window.showToast) window.showToast(t("msg_cache_empty", "Le cache est déjà vide !"), "info");
+            showToast(t("msg_cache_empty", "Le cache est déjà vide !"), "info");
             return;
         }
 
@@ -386,8 +401,8 @@ export function setupStats(): void {
         const confirmMsg =
             t("msg_cache_clean_confirm", "Voulez-vous supprimer définitivement les fichiers temporaires ?") + "\n\n" + fileNames.join("\n");
 
-        if (await window.showCustomConfirm(confirmMsg, true)) {
-            if (window.showLoading) window.showLoading(t("msg_cache_cleaning", "Nettoyage en cours..."));
+        if (await showCustomConfirm(confirmMsg, true)) {
+            showLoading(t("msg_cache_cleaning", "Nettoyage en cours..."));
             for (const file of cacheInfo.files) {
                 try {
                     await fs.promises.rm(file, { recursive: true, force: true });
@@ -395,15 +410,15 @@ export function setupStats(): void {
                     console.error(e);
                 }
             }
-            if (window.hideLoading) window.hideLoading();
-            if (window.showToast) window.showToast(t("msg_cache_clean_success", "Nettoyage terminé !"), "success");
-            if (window.checkAchievement) window.checkAchievement("cleaner");
+            hideLoading();
+            showToast(t("msg_cache_clean_success", "Nettoyage terminé !"), "success");
+            checkAchievement("cleaner");
             store._diskSizeCache = null;
-            window.openStatsModal();
+            openStatsModal();
         }
     };
 
-    window.closeStatsModal = () => {
+    _closeStatsModal = () => {
         const modal = document.getElementById("modal-stats");
         if (modal) modal.style.display = "none";
     };

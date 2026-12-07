@@ -1,6 +1,7 @@
-import { store } from "../store.js";
-import { sysLog, yieldUI } from "../utils.js";
+import { store } from "../store";
+import { existsSafe, safeDir, safeWriteJSONAsync, showToast, sysLog, t, yieldUI } from "../utils";
 import { fsUtils, getBootInfo, ipcInvoke, ipcOn, osUtils, pathUtils } from "../tauri/client";
+import { renderUI } from "../ui/InstancesUI";
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -89,7 +90,7 @@ export async function writeInstanceMetaForCloud(
 ): Promise<void> {
     if (!inst) return;
     try {
-        const instFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instFolder = path.join(store.instancesRoot, safeDir(inst.name));
         const metaDir = path.join(instFolder, CLOUD_META_SUBPATH[0]);
         const metaPath = path.join(metaDir, CLOUD_META_SUBPATH[1]);
 
@@ -109,9 +110,9 @@ export async function writeInstanceMetaForCloud(
         config._cloudExportedAt = ts;
         config._localConfigUpdatedAt = ts;
 
-        await window.safeWriteJSONAsync(metaPath, config);
+        await safeWriteJSONAsync(metaPath, config);
         try {
-            await window.safeWriteJSONAsync(path.join(instFolder, "instance.json"), inst);
+            await safeWriteJSONAsync(path.join(instFolder, "instance.json"), inst);
         } catch (_) {}
         sysLog(`[HORIZON] Métadonnées d'instance écrites pour upload : "${inst.name}"`);
     } catch (e: any) {
@@ -123,11 +124,11 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
     try {
         let changed = false;
         const targets = instanceSafeName
-            ? store.allInstances.filter((inst: any) => window.safeDir(inst.name) === instanceSafeName)
+            ? store.allInstances.filter((inst: any) => safeDir(inst.name) === instanceSafeName)
             : store.allInstances;
 
         for (const inst of targets) {
-            const instFolder = path.join(store.instancesRoot, window.safeDir(inst.name));
+            const instFolder = path.join(store.instancesRoot, safeDir(inst.name));
             const metaPath = path.join(instFolder, ...CLOUD_META_SUBPATH);
             try {
                 const raw = await fs.promises.readFile(metaPath, "utf8");
@@ -169,7 +170,7 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
                                 sysLog(`[HORIZON] Bloqué javaPath du cloud dans un répertoire non fiable : "${cloudConfig.javaPath}"`, true);
                                 continue;
                             }
-                            const exists = await window.existsSafe(cloudConfig.javaPath);
+                            const exists = await existsSafe(cloudConfig.javaPath);
                             if (!exists) {
                                 sysLog(`[HORIZON] Ignoré javaPath du cloud introuvable sur cette machine : "${cloudConfig.javaPath}"`);
                                 continue;
@@ -203,13 +204,12 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
                             `(exportée le ${new Date(cloudTs).toLocaleString()}).`,
                     );
                     try {
-                        await window.safeWriteJSONAsync(path.join(instFolder, "instance.json"), inst);
+                        await safeWriteJSONAsync(path.join(instFolder, "instance.json"), inst);
                     } catch (_) {}
-                    if (loaderOrVerChanged && typeof window !== "undefined" && window.showToast && window.t) {
-                        const msg = window
-                            .t("msg_cloud_config_updated", `Configuration de "{name}" mise à jour depuis le Cloud.`)
+                    if (loaderOrVerChanged && typeof window !== "undefined") {
+                        const msg = t("msg_cloud_config_updated", `Configuration de "{name}" mise à jour depuis le Cloud.`)
                             .replace("{name}", inst.name);
-                        window.showToast(msg, "info");
+                        showToast(msg, "info");
                     }
                 }
             } catch (e: any) {
@@ -220,9 +220,9 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
         }
 
         if (changed) {
-            await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            await safeWriteJSONAsync(store.instanceFile, store.allInstances);
             sysLog("[HORIZON] instances.json mis à jour avec la config venue du cloud.");
-            if (window.renderUI) window.renderUI();
+            renderUI();
         }
         return changed;
     } catch (e: any) {
@@ -252,16 +252,16 @@ export async function performAutoBackup(inst: any, mode: string, ui?: any): Prom
         return;
     }
     inst._backupRunning = true;
-    const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+    const instDir = path.join(store.instancesRoot, safeDir(inst.name));
     const limit = inst.backupLimit || 5;
 
-    if (ui?.showLoading) ui.showLoading(window.t("msg_autobackup_running", "Auto-Backup en cours..."));
+    if (ui?.showLoading) ui.showLoading(t("msg_autobackup_running", "Auto-Backup en cours..."));
     await yieldUI();
     const onProg = (eventOrData: any, maybeData?: any) => {
         const data = maybeData !== undefined ? maybeData : eventOrData;
         if (!data || typeof data.percent !== "number") return;
         if (ui?.showLoading) {
-            ui.showLoading(window.t("msg_autobackup_running", "Auto-Backup en cours...") + ` ${data.percent}%`);
+            ui.showLoading(t("msg_autobackup_running", "Auto-Backup en cours...") + ` ${data.percent}%`);
         }
     };
     const cleanupProgress = ipcOn("zip-progress", onProg);
@@ -310,7 +310,7 @@ export async function detectRequiredJavaVersion(inst: any, instancePath: string)
     const fallback = getRequiredJavaVersion(mcVersion);
     if (!mcVersion || !instancePath) return fallback;
 
-    const isOffline = store.globalSettings?.offlineMode || (typeof window !== "undefined" && window.isTrulyOnline === false);
+    const isOffline = store.globalSettings?.offlineMode || (typeof window !== "undefined" && store.isTrulyOnline === false);
     try {
         const major = await ipcInvoke("detect-required-java-version", {
             instanceDir: instancePath,
@@ -336,10 +336,10 @@ export interface CrashAnalysisResult {
 export async function analyzeCrash(instanceName: string, exitCode: number | null = null): Promise<CrashAnalysisResult> {
     await new Promise((resolve) => setTimeout(resolve, 500));
 
-    const instDir = path.join(store.instancesRoot, window.safeDir(instanceName));
+    const instDir = path.join(store.instancesRoot, safeDir(instanceName));
     const result: CrashAnalysisResult = {
-        cause: window.t("cause_unknown", "Raison inconnue"),
-        action: window.t("action_unknown", "Aucune action spécifique recommandée. Vérifiez les logs complets."),
+        cause: t("cause_unknown", "Raison inconnue"),
+        action: t("action_unknown", "Aucune action spécifique recommandée. Vérifiez les logs complets."),
         logExcerpt: "",
         mod: null,
     };
@@ -351,8 +351,8 @@ export async function analyzeCrash(instanceName: string, exitCode: number | null
             exitCode: typeof exitCode === "number" ? exitCode : null,
         });
         if (analyzed) {
-            let cause = window.t(analyzed.causeKey, analyzed.causeFallback);
-            let action = window.t(analyzed.actionKey, analyzed.actionFallback);
+            let cause = t(analyzed.causeKey, analyzed.causeFallback);
+            let action = t(analyzed.actionKey, analyzed.actionFallback);
             if (analyzed.params && typeof analyzed.params === "object") {
                 for (const [k, v] of Object.entries(analyzed.params)) {
                     cause = cause.replaceAll(`{${k}}`, String(v));

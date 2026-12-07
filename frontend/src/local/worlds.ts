@@ -1,6 +1,44 @@
 import { store } from "../store.js";
-import { yieldUI } from "../utils.js";
+import { escapeHTML, existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t, yieldUI } from "../utils";
 import { fsUtils, getBootInfo, ipcInvoke, nbtUtils, osUtils, pathUtils } from "../tauri/client";
+
+let _backupSingleWorld: (...args: any[]) => any = () => {};
+export function backupSingleWorld(...args: any[]): any {
+    return _backupSingleWorld(...args);
+}
+let _closeWorldsModal: (...args: any[]) => any = () => {};
+export function closeWorldsModal(...args: any[]): any {
+    return _closeWorldsModal(...args);
+}
+let _copySingleWorld: (...args: any[]) => any = () => {};
+export function copySingleWorld(...args: any[]): any {
+    return _copySingleWorld(...args);
+}
+let _deleteSingleWorld: (...args: any[]) => any = () => {};
+export function deleteSingleWorld(...args: any[]): any {
+    return _deleteSingleWorld(...args);
+}
+let _importOfficialWorld: (...args: any[]) => any = () => {};
+export function importOfficialWorld(...args: any[]): any {
+    return _importOfficialWorld(...args);
+}
+let _openImportMCWorldsModal: (...args: any[]) => any = () => {};
+export function openImportMCWorldsModal(...args: any[]): any {
+    return _openImportMCWorldsModal(...args);
+}
+let _openRestoreModal: (...args: any[]) => any = () => {};
+export function openRestoreModal(...args: any[]): any {
+    return _openRestoreModal(...args);
+}
+let _openWorldsModal: (...args: any[]) => any = () => {};
+export function openWorldsModal(...args: any[]): any {
+    return _openWorldsModal(...args);
+}
+let _restoreWorldBackup: (...args: any[]) => any = () => {};
+export function restoreWorldBackup(...args: any[]): any {
+    return _restoreWorldBackup(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -24,14 +62,14 @@ export function setup(): void {
         return path.join(os.userInfo().homedir || path.join(getBootInfo().appData, ".."), ".minecraft", "saves");
     }
 
-    window.openImportMCWorldsModal = async () => {
+    _openImportMCWorldsModal = async () => {
         const mcDir = getMinecraftSavesDir();
         const listDiv = document.getElementById("mc-worlds-list");
         if (!listDiv) return;
         listDiv.innerHTML = "";
         const modal = document.getElementById("modal-import-mc");
         if (modal) modal.style.display = "flex";
-        if (!(await window.existsSafe(mcDir))) {
+        if (!(await existsSafe(mcDir))) {
             listDiv.innerHTML = `<div class="u-s230">${t("msg_no_mc_worlds", "Aucun monde trouvé dans .minecraft")}</div>`;
             return;
         }
@@ -48,7 +86,7 @@ export function setup(): void {
         }
         let html = "";
         folders.forEach((f) => {
-            const safeF = window.escapeHTML(f);
+            const safeF = escapeHTML(f);
             html += `
             <div class="u-s231">
                 <div class="u-s090">${safeF}</div>
@@ -59,7 +97,7 @@ export function setup(): void {
         listDiv.querySelectorAll(".btn-import-world").forEach((btn) => {
             const htmlBtn = btn as HTMLElement;
             htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) window.importOfficialWorld(htmlBtn.dataset.folder);
+                if (htmlBtn.dataset.folder) importOfficialWorld(htmlBtn.dataset.folder);
             });
         });
     };
@@ -71,42 +109,42 @@ export function setup(): void {
         return base;
     };
 
-    window.importOfficialWorld = async (folderName: string) => {
+    _importOfficialWorld = async (folderName: string) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const safeFolder = safeSegment(folderName);
         if (!safeFolder) return;
         const mcDir = path.join(getMinecraftSavesDir(), safeFolder);
-        const targetDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves", safeFolder);
-        window.showLoading(t("msg_copy", "Copie en cours..."));
+        const targetDir = path.join(store.instancesRoot, safeDir(inst.name), "saves", safeFolder);
+        showLoading(t("msg_copy", "Copie en cours..."));
         await yieldUI();
         try {
-            if (!(await window.existsSafe(path.dirname(targetDir)))) {
+            if (!(await existsSafe(path.dirname(targetDir)))) {
                 await fs.promises.mkdir(path.dirname(targetDir), { recursive: true });
             }
             await fs.promises.cp(mcDir, targetDir, { recursive: true });
-            window.showToast(t("msg_world_imported", "Monde importé avec succès !"), "success");
+            showToast(t("msg_world_imported", "Monde importé avec succès !"), "success");
             const modal = document.getElementById("modal-import-mc");
             if (modal) modal.style.display = "none";
-            window.openWorldsModal();
+            openWorldsModal();
         } catch (e: any) {
-            window.showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
+            showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
         }
-        window.hideLoading();
+        hideLoading();
     };
 
-    window.openWorldsModal = async () => {
+    _openWorldsModal = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const savesDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves");
+        const savesDir = path.join(store.instancesRoot, safeDir(inst.name), "saves");
         const listDiv = document.getElementById("worlds-list");
         if (!listDiv) return;
         listDiv.innerHTML = `<div class="u-s233">${t("msg_loading", "Chargement...")}</div>`;
         const modal = document.getElementById("modal-worlds");
         if (modal) modal.style.display = "flex";
-        if (!(await window.existsSafe(savesDir))) {
+        if (!(await existsSafe(savesDir))) {
             listDiv.innerHTML = `<div class="u-s233">${t("msg_no_worlds", "Aucun monde trouvé.")}</div>`;
             return;
         }
@@ -143,7 +181,7 @@ export function setup(): void {
                     let worldName = f;
                     try {
                         const levelDat = path.join(folderPath, "level.dat");
-                        if (await window.existsSafe(levelDat)) {
+                        if (await existsSafe(levelDat)) {
                             const buffer = await fs.promises.readFile(levelDat);
                             const { parsed } = await nbtUtils.parse(buffer);
                             if (parsed?.value?.Data?.value?.LevelName) {
@@ -161,8 +199,8 @@ export function setup(): void {
                         stats.mtime.toLocaleDateString() +
                         " " +
                         stats.mtime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-                    const safeWorldName = window.escapeHTML(worldName);
-                    const safeF = window.escapeHTML(f);
+                    const safeWorldName = escapeHTML(worldName);
+                    const safeF = escapeHTML(f);
                     return `
             <div class="u-s234">
                 <div class="u-s235">
@@ -187,130 +225,130 @@ export function setup(): void {
         listDiv.querySelectorAll(".btn-restore-world").forEach((btn) => {
             const htmlBtn = btn as HTMLElement;
             htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) window.openRestoreModal(htmlBtn.dataset.folder);
+                if (htmlBtn.dataset.folder) openRestoreModal(htmlBtn.dataset.folder);
             });
         });
         listDiv.querySelectorAll(".btn-backup-world").forEach((btn) => {
             const htmlBtn = btn as HTMLElement;
             htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) window.backupSingleWorld(htmlBtn.dataset.folder);
+                if (htmlBtn.dataset.folder) backupSingleWorld(htmlBtn.dataset.folder);
             });
         });
         listDiv.querySelectorAll(".btn-copy-world").forEach((btn) => {
             const htmlBtn = btn as HTMLElement;
             htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) window.copySingleWorld(htmlBtn.dataset.folder);
+                if (htmlBtn.dataset.folder) copySingleWorld(htmlBtn.dataset.folder);
             });
         });
         listDiv.querySelectorAll(".btn-delete-world").forEach((btn) => {
             const htmlBtn = btn as HTMLElement;
             htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) window.deleteSingleWorld(htmlBtn.dataset.folder);
+                if (htmlBtn.dataset.folder) deleteSingleWorld(htmlBtn.dataset.folder);
             });
         });
     };
 
-    window.closeWorldsModal = () => {
+    _closeWorldsModal = () => {
         const modal = document.getElementById("modal-worlds");
         if (modal) modal.style.display = "none";
     };
 
-    window.copySingleWorld = async (folderName: string) => {
+    _copySingleWorld = async (folderName: string) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const safeFolder = safeSegment(folderName);
         if (!safeFolder) return;
-        const savesDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves");
+        const savesDir = path.join(store.instancesRoot, safeDir(inst.name), "saves");
         const src = path.join(savesDir, safeFolder);
         let destName = safeFolder + t("lbl_copy_suffix", " - Copie");
         let counter = 2;
-        while (await window.existsSafe(path.join(savesDir, destName))) {
+        while (await existsSafe(path.join(savesDir, destName))) {
             destName = `${safeFolder}${t("lbl_copy_suffix", " - Copie")} (${counter})`;
             counter++;
         }
         const dest = path.join(savesDir, destName);
-        window.showLoading(t("msg_copy_world_loading", "Copie du monde en cours..."));
+        showLoading(t("msg_copy_world_loading", "Copie du monde en cours..."));
         await yieldUI();
         try {
             await fs.promises.cp(src, dest, { recursive: true });
-            window.showToast(t("msg_world_copied", "Monde copié avec succès !"), "success");
+            showToast(t("msg_world_copied", "Monde copié avec succès !"), "success");
         } catch (e: any) {
-            window.showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
+            showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
         }
-        window.hideLoading();
-        window.openWorldsModal();
+        hideLoading();
+        openWorldsModal();
     };
 
-    window.deleteSingleWorld = async (folderName: string) => {
+    _deleteSingleWorld = async (folderName: string) => {
         if (store.selectedInstanceIdx === null) return;
         const instCheck = store.allInstances[store.selectedInstanceIdx];
         if (!instCheck) return;
         if (store.activeInstances.has(instCheck.name)) {
-            window.showToast(t("msg_err_world_running", "Impossible de modifier les mondes pendant que l'instance est en cours d'exécution."), "error");
+            showToast(t("msg_err_world_running", "Impossible de modifier les mondes pendant que l'instance est en cours d'exécution."), "error");
             return;
         }
-        if (await window.showCustomConfirm(t("msg_delete_world_confirm", "Voulez-vous vraiment supprimer ce monde définitivement ?"), true)) {
+        if (await showCustomConfirm(t("msg_delete_world_confirm", "Voulez-vous vraiment supprimer ce monde définitivement ?"), true)) {
             if (store.selectedInstanceIdx === null) return;
             const inst = store.allInstances[store.selectedInstanceIdx];
             if (!inst) return;
             const safeFolder = safeSegment(folderName);
             if (!safeFolder) return;
-            const savesDir = path.join(store.instancesRoot, window.safeDir(inst.name), "saves");
+            const savesDir = path.join(store.instancesRoot, safeDir(inst.name), "saves");
             const src = path.join(savesDir, safeFolder);
-            window.showLoading(t("msg_deleting", "Suppression en cours..."));
+            showLoading(t("msg_deleting", "Suppression en cours..."));
             await yieldUI();
             try {
                 await fs.promises.rm(src, { recursive: true, force: true });
-                window.showToast(t("msg_world_deleted", "Monde supprimé !"), "success");
+                showToast(t("msg_world_deleted", "Monde supprimé !"), "success");
             } catch (e: any) {
-                window.showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
+                showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
             }
-            window.hideLoading();
-            window.openWorldsModal();
+            hideLoading();
+            openWorldsModal();
         }
     };
 
-    window.backupSingleWorld = async (folderName: string) => {
+    _backupSingleWorld = async (folderName: string) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         if (store.activeInstances.has(inst.name)) {
-            window.showToast(t("msg_err_world_running", "Impossible de sauvegarder un monde pendant que l'instance est en cours d'exécution."), "error");
+            showToast(t("msg_err_world_running", "Impossible de sauvegarder un monde pendant que l'instance est en cours d'exécution."), "error");
             return;
         }
-        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instDir = path.join(store.instancesRoot, safeDir(inst.name));
         const safeFolder = safeSegment(folderName);
         if (!safeFolder) return;
         const savesDir = path.join(instDir, "saves");
         const backupDir = path.join(instDir, "backups");
         const src = path.join(savesDir, safeFolder);
-        if (!(await window.existsSafe(backupDir))) await fs.promises.mkdir(backupDir, { recursive: true });
+        if (!(await existsSafe(backupDir))) await fs.promises.mkdir(backupDir, { recursive: true });
         const zipPath = path.join(backupDir, `${safeFolder}_backup_${new Date().toISOString().replace(/[:.]/g, "-")}.zip`);
-        window.showLoading(t("msg_backup", "Création de la sauvegarde..."));
+        showLoading(t("msg_backup", "Création de la sauvegarde..."));
         await yieldUI();
         try {
             const res = await ipcInvoke("compress-folder", { src, dest: zipPath });
             if (res && !res.success) throw new Error(res.error || "Erreur de compression inconnue");
-            window.showToast(t("msg_world_backedup", "Sauvegarde créée dans le dossier 'backups' !"), "success");
+            showToast(t("msg_world_backedup", "Sauvegarde créée dans le dossier 'backups' !"), "success");
         } catch (e: any) {
-            window.showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
+            showToast(t("msg_err_sys", "Erreur système : ") + e.message, "error");
         }
-        window.hideLoading();
+        hideLoading();
     };
 
-    window.openRestoreModal = async (folderName: string) => {
+    _openRestoreModal = async (folderName: string) => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
-        const backupDir = path.join(store.instancesRoot, window.safeDir(inst.name), "backups");
+        const backupDir = path.join(store.instancesRoot, safeDir(inst.name), "backups");
         const listDiv = document.getElementById("restore-list");
         const titleEl = document.getElementById("restore-world-name");
         if (titleEl) titleEl.textContent = folderName;
         if (!listDiv) return;
         listDiv.innerHTML = "";
         const modal = document.getElementById("modal-restore");
-        if (!(await window.existsSafe(backupDir))) {
+        if (!(await existsSafe(backupDir))) {
             listDiv.innerHTML = `<div class="u-s233">${t("msg_no_backups", "Aucune sauvegarde trouvée.")}</div>`;
             if (modal) modal.style.display = "flex";
             return;
@@ -334,14 +372,14 @@ export function setup(): void {
                     " " +
                     b.mtimeDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
                 const sizeMB = (b.size / (1024 * 1024)).toFixed(1);
-                const safeB = window.escapeHTML(b.name);
+                const safeB = escapeHTML(b.name);
                 backupsHtml += `
                 <div class="u-s241">
                     <div>
                         <div class="u-s242">${safeB}</div>
                         <div class="u-s036">${dateStr} &nbsp;|&nbsp; ${sizeMB} ${t("lbl_mb", "Mo")}</div>
                     </div>
-                    <button class="btn-primary btn-restore-backup u-s232" data-zip="${safeB}" data-folder="${window.escapeHTML(folderName)}">${t("btn_restore", "Restaurer")}</button>
+                    <button class="btn-primary btn-restore-backup u-s232" data-zip="${safeB}" data-folder="${escapeHTML(folderName)}">${t("btn_restore", "Restaurer")}</button>
                 </div>`;
             }
             listDiv.innerHTML = backupsHtml;
@@ -351,37 +389,37 @@ export function setup(): void {
             const htmlBtn = btn as HTMLElement;
             htmlBtn.addEventListener("click", () => {
                 if (htmlBtn.dataset.zip && htmlBtn.dataset.folder) {
-                    window.restoreWorldBackup(htmlBtn.dataset.zip, htmlBtn.dataset.folder);
+                    restoreWorldBackup(htmlBtn.dataset.zip, htmlBtn.dataset.folder);
                 }
             });
         });
     };
 
-    window.restoreWorldBackup = async (zipName: string, folderName: string) => {
+    _restoreWorldBackup = async (zipName: string, folderName: string) => {
         if (store.selectedInstanceIdx === null) return;
         const instCheck = store.allInstances[store.selectedInstanceIdx];
         if (!instCheck) return;
         if (store.activeInstances.has(instCheck.name)) {
-            window.showToast(t("msg_err_world_running", "Impossible de restaurer un monde pendant que l'instance est en cours d'exécution."), "error");
+            showToast(t("msg_err_world_running", "Impossible de restaurer un monde pendant que l'instance est en cours d'exécution."), "error");
             return;
         }
         const confirmMsg = t(
             "msg_restore_confirm",
             'Voulez-vous vraiment restaurer "{name}" ?\n\n⚠️ Le monde actuel sera supprimé et remplacé !',
         ).replace("{name}", zipName);
-        if (await window.showCustomConfirm(confirmMsg, true)) {
+        if (await showCustomConfirm(confirmMsg, true)) {
             if (store.selectedInstanceIdx === null) return;
             const inst = store.allInstances[store.selectedInstanceIdx];
             if (!inst) return;
             const safeFolder = safeSegment(folderName);
             const safeZip = safeSegment(zipName);
             if (!safeFolder || !safeZip) return;
-            const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+            const instDir = path.join(store.instancesRoot, safeDir(inst.name));
             const savesDir = path.join(instDir, "saves");
             const backupDir = path.join(instDir, "backups");
             const targetWorldDir = path.join(savesDir, safeFolder);
             const zipPath = path.join(backupDir, safeZip);
-            window.showLoading(t("msg_restore_loading", "Restauration de la sauvegarde..."));
+            showLoading(t("msg_restore_loading", "Restauration de la sauvegarde..."));
             await yieldUI();
             const stamp = Date.now();
             const tmpExtractDir = path.join(savesDir, "_restore_tmp_" + stamp);
@@ -392,17 +430,17 @@ export function setup(): void {
                 let extractedWorld = path.join(tmpExtractDir, folderName);
                 let isDirect = false;
 
-                if (await window.existsSafe(path.join(tmpExtractDir, "level.dat"))) {
+                if (await existsSafe(path.join(tmpExtractDir, "level.dat"))) {
                     extractedWorld = tmpExtractDir;
                     isDirect = true;
-                } else if (!(await window.existsSafe(extractedWorld))) {
+                } else if (!(await existsSafe(extractedWorld))) {
                     const items = await fs.promises.readdir(tmpExtractDir);
                     let foundFolder: string | null = null;
                     for (const item of items) {
                         const itemPath = path.join(tmpExtractDir, item);
                         const stat = await fs.promises.stat(itemPath);
                         const isDir = typeof stat.isDirectory === "function" ? stat.isDirectory() : Boolean(stat.isDirectory);
-                        if (isDir && (await window.existsSafe(path.join(itemPath, "level.dat")))) {
+                        if (isDir && (await existsSafe(path.join(itemPath, "level.dat")))) {
                             foundFolder = itemPath;
                             break;
                         }
@@ -413,41 +451,41 @@ export function setup(): void {
                         throw new Error(t("msg_err_invalid_backup", "L'archive ne contient pas le monde attendu."));
                     }
                 }
-                const hadTarget = await window.existsSafe(targetWorldDir);
+                const hadTarget = await existsSafe(targetWorldDir);
                 if (hadTarget) {
                     await fs.promises.rename(targetWorldDir, oldBackupDir);
                 }
                 try {
                     await fs.promises.rename(extractedWorld, targetWorldDir);
                 } catch (swapErr) {
-                    if (hadTarget && (await window.existsSafe(oldBackupDir)) && !(await window.existsSafe(targetWorldDir))) {
+                    if (hadTarget && (await existsSafe(oldBackupDir)) && !(await existsSafe(targetWorldDir))) {
                         try {
                             await fs.promises.rename(oldBackupDir, targetWorldDir);
                         } catch (_) {}
                     }
                     throw swapErr;
                 }
-                if (hadTarget && (await window.existsSafe(oldBackupDir))) {
+                if (hadTarget && (await existsSafe(oldBackupDir))) {
                     try {
                         await fs.promises.rm(oldBackupDir, { recursive: true, force: true });
                     } catch (_) {}
                 }
-                if (!isDirect && (await window.existsSafe(tmpExtractDir))) {
+                if (!isDirect && (await existsSafe(tmpExtractDir))) {
                     await fs.promises.rm(tmpExtractDir, { recursive: true, force: true });
                 }
-                window.showToast(t("msg_restore_success", "Monde restauré avec succès !"), "success");
+                showToast(t("msg_restore_success", "Monde restauré avec succès !"), "success");
                 const modal = document.getElementById("modal-restore");
                 if (modal) modal.style.display = "none";
-                window.openWorldsModal();
+                openWorldsModal();
             } catch (e: any) {
-                if (await window.existsSafe(tmpExtractDir)) {
+                if (await existsSafe(tmpExtractDir)) {
                     try {
                         await fs.promises.rm(tmpExtractDir, { recursive: true, force: true });
                     } catch (_) {}
                 }
-                window.showToast(t("msg_restore_err", "Erreur lors de la restauration : ") + e.message, "error");
+                showToast(t("msg_restore_err", "Erreur lors de la restauration : ") + e.message, "error");
             }
-            window.hideLoading();
+            hideLoading();
         }
     };
 }

@@ -1,5 +1,6 @@
 import type { MinecraftInstance } from "../../types/models";
 import { fsUtils, pathUtils } from "../../tauri/client";
+import { safeDir } from "../../utils";
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -11,25 +12,25 @@ export async function getCachedScreenshot(
     inst: Pick<MinecraftInstance, "name">,
     instancesRoot: string
 ): Promise<string | null> {
-    const safeDir = path.join(instancesRoot, window.safeDir(inst.name), "screenshots");
+    const screenshotsDir = path.join(instancesRoot, safeDir(inst.name), "screenshots");
     const cached = _screenshotCache.get(inst.name);
-    if (cached && cached.dir === safeDir && Date.now() - cached.ts < SCREENSHOT_CACHE_TTL) {
+    if (cached && cached.dir === screenshotsDir && Date.now() - cached.ts < SCREENSHOT_CACHE_TTL) {
         return cached.file;
     }
     let file: string | null = null;
     try {
-        if (await fs.promises.exists(safeDir)) {
-            const files = (await fs.promises.readdir(safeDir)).filter(
+        if (await fs.promises.exists(screenshotsDir)) {
+            const files = (await fs.promises.readdir(screenshotsDir)).filter(
                 (f: string) => f.endsWith(".png") || f.endsWith(".jpg")
             );
             if (files.length > 0) {
-                file = path.join(safeDir, files[Math.floor(Math.random() * files.length)]);
+                file = path.join(screenshotsDir, files[Math.floor(Math.random() * files.length)]);
             }
         }
     } catch (e: any) {
         if (e && e.code !== "ENOENT") console.warn("Ignored error in InstanceHelpers.ts:", e);
     }
-    _screenshotCache.set(inst.name, { dir: safeDir, file, ts: Date.now() });
+    _screenshotCache.set(inst.name, { dir: screenshotsDir, file, ts: Date.now() });
     return file;
 }
 

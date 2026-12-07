@@ -1,6 +1,24 @@
 import { store } from "../store.js";
-import { sysLog, yieldUI } from "../utils.js";
+import { existsSafe, hideLoading, isPathInsideDir, isSafeIconDataUri, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
 import { fsUtils, getBootInfo, ipcInvoke, ipcOn, pathUtils } from "../tauri/client";
+import { checkAchievement } from "../achievements";
+import { renderUI, updateIconCache } from "../ui/InstancesUI";
+import { writeInstanceMetaForCloud } from "../launch/launchUI";
+import { handlePrismImport } from "./prism";
+
+let _doCurseForgeUpdate: (...args: any[]) => any = () => {};
+export function doCurseForgeUpdate(...args: any[]): any {
+    return _doCurseForgeUpdate(...args);
+}
+let _handleCurseForgeImport: (...args: any[]) => any = () => {};
+export function handleCurseForgeImport(...args: any[]): any {
+    return _handleCurseForgeImport(...args);
+}
+let _handleZipImport: (...args: any[]) => any = () => {};
+export function handleZipImport(...args: any[]): any {
+    return _handleZipImport(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -108,18 +126,18 @@ async function downloadCurseForgeFiles({
 }
 
 export function setup(): void {
-    window.doCurseForgeUpdate = async (zipPath: string, inst: any) => {
+    _doCurseForgeUpdate = async (zipPath: string, inst: any) => {
         const apiKey = store.globalSettings.cfApiKey;
         if (!apiKey || apiKey.trim() === "") {
-            window.showToast(t("msg_cf_api_req", "Clé API CurseForge manquante."), "error");
+            showToast(t("msg_cf_api_req", "Clé API CurseForge manquante."), "error");
             return;
         }
-        window.showLoading(t("msg_analyze_cf", "Analyse du Modpack CurseForge..."), 0);
+        showLoading(t("msg_analyze_cf", "Analyse du Modpack CurseForge..."), 0);
         await yieldUI();
         let sandboxZip: string | null = null;
         let wasCopied = false;
         const tempExtractDir = path.join(store.dataDir, "temp_cf_" + Date.now());
-        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instDir = path.join(store.instancesRoot, safeDir(inst.name));
         try {
             ({ sandboxPath: sandboxZip, wasCopied } = await ensureZipInSandbox(zipPath));
             const exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip, destDir: tempExtractDir });
@@ -127,7 +145,7 @@ export function setup(): void {
             const manifestText = await fs.promises.readFile(path.join(tempExtractDir, "manifest.json"), "utf8");
             const manifest = JSON.parse(manifestText);
             const cfMcVer = String(manifest?.minecraft?.version || "").trim();
-            if (!window.isValidVersionId(cfMcVer)) {
+            if (!isValidVersionId(cfMcVer)) {
                 throw new Error(t("msg_err_import_invalid", "Version Minecraft invalide dans manifest.json."));
             }
             let cfLoader = "vanilla";
@@ -139,7 +157,7 @@ export function setup(): void {
                 else if (loaderString.startsWith("neoforge-")) { cfLoader = "neoforge"; cfLoaderVer = loaderString.replace("neoforge-", ""); }
                 else if (loaderString.startsWith("quilt-")) { cfLoader = "quilt"; cfLoaderVer = loaderString.replace("quilt-", ""); }
             }
-            if (cfLoaderVer && !window.isValidVersionId(cfLoaderVer)) {
+            if (cfLoaderVer && !isValidVersionId(cfLoaderVer)) {
                 throw new Error(t("msg_err_import_invalid", "Version de loader invalide dans manifest.json."));
             }
             const prevCfVer = inst.version;
@@ -151,7 +169,7 @@ export function setup(): void {
             const modsDir = path.join(instDir, "mods");
             const modsBackupDir = path.join(instDir, `.mods_backup_${Date.now()}`);
             let hasModsBackup = false;
-            if (await window.existsSafe(modsDir)) {
+            if (await existsSafe(modsDir)) {
                 await fs.promises.rename(modsDir, modsBackupDir);
                 hasModsBackup = true;
             }
@@ -161,7 +179,7 @@ export function setup(): void {
                 const overridesDir = manifest.overrides || "overrides";
                 const resolvedTempExtract = path.resolve(tempExtractDir);
                 const srcOverrides = path.resolve(resolvedTempExtract, overridesDir);
-                if (!window.isPathInsideDir(srcOverrides, resolvedTempExtract)) {
+                if (!isPathInsideDir(srcOverrides, resolvedTempExtract)) {
                     throw new Error("Chemin overrides invalide dans manifest.json (traversée bloquée).");
                 }
                 await ipcInvoke("copy-filtered-overrides", {
@@ -171,7 +189,7 @@ export function setup(): void {
                 });
                 const filesToDownload = Array.isArray(manifest.files) ? manifest.files : [];
                 const total = filesToDownload.length;
-                window.showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
+                showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
                 await downloadCurseForgeFiles({
                     filesToDownload,
                     apiKey,
@@ -179,7 +197,7 @@ export function setup(): void {
                     mcVersion: inst.version,
                     loaderType: inst.loader,
                     onProgress: (count, tot) => {
-                        window.updateLoadingPercent(
+                        updateLoadingPercent(
                             tot > 0 ? Math.round((count / tot) * 100) : 0,
                             t("msg_dl_mods_pack", "Téléchargement des mods") + ` (${count}/${tot})...`,
                         );
@@ -192,7 +210,7 @@ export function setup(): void {
                 inst.version = prevCfVer;
                 inst.loader = prevCfLoader;
                 inst.loaderVersion = prevCfLoaderVer;
-                if (hasModsBackup && (await window.existsSafe(modsBackupDir))) {
+                if (hasModsBackup && (await existsSafe(modsBackupDir))) {
                     await fs.promises.rm(modsDir, { recursive: true, force: true }).catch(() => {});
                     await fs.promises.rename(modsBackupDir, modsDir).catch(() => {});
                 }
@@ -204,35 +222,35 @@ export function setup(): void {
             } catch (e: any) {
                 if (e && e.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", e);
             }
-            await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            if (window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(inst, { preserveTimestamp: true });
-            window.showToast(window.t("msg_modpack_updated", "Modpack mis à jour avec succès !"), "success");
+            await safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            await writeInstanceMetaForCloud(inst, { preserveTimestamp: true });
+            showToast(t("msg_modpack_updated", "Modpack mis à jour avec succès !"), "success");
         } catch (err: any) {
-            window.showToast(t("msg_err_cf_install", "Erreur Modpack CurseForge : ") + err.message, "error");
+            showToast(t("msg_err_cf_install", "Erreur Modpack CurseForge : ") + err.message, "error");
         } finally {
             try {
-                if (wasCopied && sandboxZip && (await window.existsSafe(sandboxZip))) await fs.promises.unlink(sandboxZip);
+                if (wasCopied && sandboxZip && (await existsSafe(sandboxZip))) await fs.promises.unlink(sandboxZip);
             } catch (_: any) {
                 if (_ && _.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", _);
             }
             try {
-                if (await window.existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
+                if (await existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
             } catch (_: any) {
                 if (_ && _.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", _);
             }
-            window.hideLoading();
-            window.renderUI();
+            hideLoading();
+            renderUI();
         }
     };
 
-    window.handleCurseForgeImport = async (zipPath: string, manifestText: string | null = null) => {
+    _handleCurseForgeImport = async (zipPath: string, manifestText: string | null = null) => {
         sysLog(`[IMPORT CF] Démarrage import Modpack CurseForge : ${zipPath}`);
         const apiKey = store.globalSettings.cfApiKey;
         if (!apiKey || apiKey.trim() === "") {
-            window.showToast(t("msg_cf_api_req", "Clé API CurseForge manquante. Configurez-la dans les paramètres pour importer des modpacks CurseForge."), "error");
+            showToast(t("msg_cf_api_req", "Clé API CurseForge manquante. Configurez-la dans les paramètres pour importer des modpacks CurseForge."), "error");
             return;
         }
-        window.showLoading(t("msg_analyze_cf", "Analyse du Modpack CurseForge..."), 0);
+        showLoading(t("msg_analyze_cf", "Analyse du Modpack CurseForge..."), 0);
         await yieldUI();
         let sandboxZip: string | null = null;
         let wasCopied = false;
@@ -245,7 +263,7 @@ export function setup(): void {
                     manifest = JSON.parse(manifestText);
                 } catch (_) {}
             }
-            window.showLoading(t("msg_extract", "Extraction..."), 0);
+            showLoading(t("msg_extract", "Extraction..."), 0);
             await yieldUI();
             const exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip, destDir: tempExtractDir });
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction ZIP");
@@ -255,7 +273,7 @@ export function setup(): void {
             }
             if (!manifest?.minecraft) throw new Error(t("msg_err_import_invalid", "manifest.json invalide ou corrompu."));
             const mcVersion = String(manifest.minecraft.version || "").trim();
-            if (!window.isValidVersionId(mcVersion)) {
+            if (!isValidVersionId(mcVersion)) {
                 throw new Error(t("msg_err_import_invalid", "Version Minecraft invalide dans manifest.json."));
             }
             let loaderType = "vanilla";
@@ -267,17 +285,17 @@ export function setup(): void {
                 else if (loaderStr.startsWith("neoforge-")) { loaderType = "neoforge"; loaderVersion = loaderStr.replace("neoforge-", ""); }
                 else if (loaderStr.startsWith("quilt-")) { loaderType = "quilt"; loaderVersion = loaderStr.replace("quilt-", ""); }
             }
-            if (loaderVersion && !window.isValidVersionId(loaderVersion)) {
+            if (loaderVersion && !isValidVersionId(loaderVersion)) {
                 throw new Error(t("msg_err_import_invalid", "Version de loader invalide dans manifest.json."));
             }
             const packName = String(manifest.name || t("lbl_modpack_imported", "Modpack Importé")).substring(0, 128);
-            const finalName = window.nextAvailableInstanceName(packName);
-            const instDir = path.join(store.instancesRoot, window.safeDir(finalName));
-            if (!(await window.existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
+            const finalName = nextAvailableInstanceName(packName);
+            const instDir = path.join(store.instancesRoot, safeDir(finalName));
+            if (!(await existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
             const overridesDir = manifest.overrides || "overrides";
             const resolvedTempExtract = path.resolve(tempExtractDir);
             const srcOverrides = path.resolve(resolvedTempExtract, overridesDir);
-            if (!window.isPathInsideDir(srcOverrides, resolvedTempExtract)) {
+            if (!isPathInsideDir(srcOverrides, resolvedTempExtract)) {
                 throw new Error("Chemin overrides invalide dans manifest.json (traversée bloquée).");
             }
             const BLOCKED_CF_IMPORT_OVERRIDES = ["manifest.json", "instance.json", "instance.lock", "gens"];
@@ -288,7 +306,7 @@ export function setup(): void {
             });
             const filesToDownload = Array.isArray(manifest.files) ? manifest.files : [];
             const total = filesToDownload.length;
-            window.showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
+            showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
             await yieldUI();
             await downloadCurseForgeFiles({
                 filesToDownload,
@@ -297,7 +315,7 @@ export function setup(): void {
                 mcVersion,
                 loaderType,
                 onProgress: (count, tot) => {
-                    window.updateLoadingPercent(
+                    updateLoadingPercent(
                         tot > 0 ? Math.round((count / tot) * 100) : 0,
                         t("msg_dl_mods_pack", "Téléchargement des mods") + ` (${count}/${tot})...`,
                     );
@@ -332,40 +350,40 @@ export function setup(): void {
                 overwrite: false,
                 includeServers: false,
             }).catch(() => false);
-            if (window.updateIconCache) await window.updateIconCache(newInst);
+            await updateIconCache(newInst);
             try {
                 await fs.promises.writeFile(path.join(instDir, "instance.json"), JSON.stringify(newInst, null, 2));
             } catch (e: any) {
                 if (e && e.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", e);
             }
             store.globalSettings.totalInstancesCreated = (store.globalSettings.totalInstancesCreated || 0) + 1;
-            window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-            await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            if (window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(newInst, { preserveTimestamp: true });
-            if (store.allInstances.length >= 5 && window.checkAchievement) window.checkAchievement("architect");
-            window.showToast(t("msg_install_success", "Installation réussie !"), "success");
+            safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+            await safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            await writeInstanceMetaForCloud(newInst, { preserveTimestamp: true });
+            if (store.allInstances.length >= 5 && checkAchievement) checkAchievement("architect");
+            showToast(t("msg_install_success", "Installation réussie !"), "success");
         } catch (err: any) {
             sysLog("Erreur Import CurseForge : " + err.message, true);
-            window.showToast(t("msg_err_cf_install", "Erreur Modpack CurseForge : ") + err.message, "error");
+            showToast(t("msg_err_cf_install", "Erreur Modpack CurseForge : ") + err.message, "error");
         } finally {
             try {
-                if (wasCopied && sandboxZip && (await window.existsSafe(sandboxZip))) await fs.promises.unlink(sandboxZip);
+                if (wasCopied && sandboxZip && (await existsSafe(sandboxZip))) await fs.promises.unlink(sandboxZip);
             } catch (_: any) {
                 if (_ && _.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", _);
             }
             try {
-                if (await window.existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
+                if (await existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
             } catch (_: any) {
                 if (_ && _.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", _);
             }
-            window.hideLoading();
-            window.renderUI();
+            hideLoading();
+            renderUI();
         }
     };
 
-    window.handleZipImport = async (zipPath: string) => {
+    _handleZipImport = async (zipPath: string) => {
         sysLog(`[IMPORT] Démarrage import ZIP : ${zipPath}`);
-        window.showLoading(t("msg_extract", "Extraction..."), 0);
+        showLoading(t("msg_extract", "Extraction..."), 0);
         await yieldUI();
         let sandboxZip: string | null = null;
         let wasCopied = false;
@@ -379,20 +397,20 @@ export function setup(): void {
             }).catch(() => null);
             if (probe?.success && probe.file === "manifest.json" && typeof probe.text === "string") {
                 sysLog("[IMPORT] Modpack CurseForge détecté avant extraction — redirection directe.");
-                window.hideLoading();
-                return await window.handleCurseForgeImport(sandboxZip, probe.text);
+                hideLoading();
+                return await handleCurseForgeImport(sandboxZip, probe.text);
             }
-            if (probe?.success && probe.file === "mmc-pack.json" && typeof probe.text === "string" && window.handlePrismImport) {
+            if (probe?.success && probe.file === "mmc-pack.json" && typeof probe.text === "string" && handlePrismImport) {
                 sysLog("[IMPORT] Instance Prism/MultiMC détectée avant extraction — redirection directe.");
-                window.hideLoading();
-                return await window.handlePrismImport(sandboxZip, probe.text);
+                hideLoading();
+                return await handlePrismImport(sandboxZip, probe.text);
             }
             const exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip, destDir: tempExtractDir });
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction ZIP");
 
             let extractRoot = tempExtractDir;
             let instanceJsonPath = path.join(extractRoot, "instance.json");
-            if (!(await window.existsSafe(instanceJsonPath))) {
+            if (!(await existsSafe(instanceJsonPath))) {
                 const items = await fs.promises.readdir(tempExtractDir);
                 if (items.length === 1) {
                     const subDir = path.join(tempExtractDir, items[0]);
@@ -404,25 +422,25 @@ export function setup(): void {
                     }
                 }
             }
-            if (!(await window.existsSafe(instanceJsonPath))) {
+            if (!(await existsSafe(instanceJsonPath))) {
                 const manifestPath = path.join(extractRoot, "manifest.json");
-                if (await window.existsSafe(manifestPath)) {
+                if (await existsSafe(manifestPath)) {
                     const manifestText = await fs.promises.readFile(manifestPath, "utf8");
                     sysLog("[IMPORT] Redirection vers l'importateur CurseForge.");
-                    window.hideLoading();
-                    return await window.handleCurseForgeImport(sandboxZip, manifestText);
+                    hideLoading();
+                    return await handleCurseForgeImport(sandboxZip, manifestText);
                 }
                 throw new Error(t("msg_err_import_invalid", "Fichier instance.json introuvable. Ce n'est pas une sauvegarde valide du launcher."));
             }
             const rawData = JSON.parse(await fs.promises.readFile(instanceJsonPath, "utf8"));
             const originalName = String(rawData.name || t("lbl_instance_imported", "Instance Importée")).substring(0, 128);
-            const finalName = window.nextAvailableInstanceName(originalName);
+            const finalName = nextAvailableInstanceName(originalName);
             const SAFE_LOADERS = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
             let detectedLoader = SAFE_LOADERS.includes(rawData.loader) ? rawData.loader : "vanilla";
             const rawLoaderVer = typeof rawData.loaderVersion === "string" ? rawData.loaderVersion.trim() : "";
-            let detectedLoaderVersion = rawLoaderVer && window.isValidVersionId(rawLoaderVer) ? rawLoaderVer : "";
+            let detectedLoaderVersion = rawLoaderVer && isValidVersionId(rawLoaderVer) ? rawLoaderVer : "";
             if (detectedLoader === "vanilla" && !rawData.loader) {
-                const filesDirFallback = (await window.existsSafe(path.join(extractRoot, "files")))
+                const filesDirFallback = (await existsSafe(path.join(extractRoot, "files")))
                     ? path.join(extractRoot, "files")
                     : extractRoot;
                 const detected = await detectLoaderFromFolder(filesDirFallback);
@@ -430,13 +448,13 @@ export function setup(): void {
                     detectedLoader = detected.loader;
                     detectedLoaderVersion = detected.loaderVersion;
                     sysLog(`[IMPORT] Loader détecté automatiquement : ${detectedLoader} ${detectedLoaderVersion}`);
-                    window.showToast(`${t("msg_loader_detected", "Loader détecté automatiquement :")} ${detectedLoader}`, "success");
+                    showToast(`${t("msg_loader_detected", "Loader détecté automatiquement :")} ${detectedLoader}`, "success");
                 }
             }
             const rawMcVer = typeof rawData.version === "string" ? rawData.version.trim() : "";
             const instData: any = {
                 name: finalName,
-                version: rawMcVer && window.isValidVersionId(rawMcVer) ? rawMcVer : "1.20.4",
+                version: rawMcVer && isValidVersionId(rawMcVer) ? rawMcVer : "1.20.4",
                 loader: detectedLoader,
                 loaderVersion: detectedLoaderVersion,
                 ram: String(Math.max(1024, Math.min(65536, parseInt(rawData.ram, 10) || 4096))),
@@ -444,7 +462,7 @@ export function setup(): void {
                 jvmArgs: "",
                 jvmProfile: typeof rawData.jvmProfile === "string" ? rawData.jvmProfile : "none",
                 notes: String(rawData.notes || "").substring(0, 1000),
-                icon: typeof rawData.icon === "string" && typeof window.isSafeIconDataUri === "function" && window.isSafeIconDataUri(rawData.icon) ? rawData.icon : "",
+                icon: typeof rawData.icon === "string" && typeof isSafeIconDataUri === "function" && isSafeIconDataUri(rawData.icon) ? rawData.icon : "",
                 resW: String(rawData.resW || "").replace(/[^0-9]/g, ""),
                 resH: String(rawData.resH || "").replace(/[^0-9]/g, ""),
                 group: String(rawData.group || "").substring(0, 64),
@@ -456,18 +474,18 @@ export function setup(): void {
                 backupLimit: Math.max(1, Math.min(50, parseInt(rawData.backupLimit, 10) || 5)),
                 _localConfigUpdatedAt: 0,
             };
-            const instDir = path.join(store.instancesRoot, window.safeDir(finalName));
-            if (!(await window.existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
+            const instDir = path.join(store.instancesRoot, safeDir(finalName));
+            if (!(await existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
             const BLOCKED_ZIP_IMPORT_ITEMS = new Set(["instance.json", "instance.lock", "gens"]);
             const filesDir = path.join(extractRoot, "files");
             const resolvedInstDir = path.resolve(instDir);
-            if (await window.existsSafe(filesDir)) {
+            if (await existsSafe(filesDir)) {
                 const items = await fs.promises.readdir(filesDir);
                 for (const item of items) {
                     if (BLOCKED_ZIP_IMPORT_ITEMS.has(item.toLowerCase())) continue;
                     const destPath = path.resolve(resolvedInstDir, item);
-                    if (!window.isPathInsideDir(destPath, resolvedInstDir)) continue;
-                    if (await window.existsSafe(destPath)) await fs.promises.rm(destPath, { recursive: true, force: true });
+                    if (!isPathInsideDir(destPath, resolvedInstDir)) continue;
+                    if (await existsSafe(destPath)) await fs.promises.rm(destPath, { recursive: true, force: true });
                     await fs.promises.rename(path.join(filesDir, item), destPath);
                 }
             } else {
@@ -475,41 +493,41 @@ export function setup(): void {
                 for (const item of items) {
                     if (BLOCKED_ZIP_IMPORT_ITEMS.has(item.toLowerCase())) continue;
                     const destPath = path.resolve(resolvedInstDir, item);
-                    if (!window.isPathInsideDir(destPath, resolvedInstDir)) continue;
-                    if (await window.existsSafe(destPath)) await fs.promises.rm(destPath, { recursive: true, force: true });
+                    if (!isPathInsideDir(destPath, resolvedInstDir)) continue;
+                    if (await existsSafe(destPath)) await fs.promises.rm(destPath, { recursive: true, force: true });
                     await fs.promises.rename(path.join(extractRoot, item), destPath);
                 }
             }
             instData._localConfigUpdatedAt = Date.now();
             store.allInstances.push(instData);
-            if (window.updateIconCache) await window.updateIconCache(instData);
+            await updateIconCache(instData);
             try {
                 await fs.promises.writeFile(path.join(instDir, "instance.json"), JSON.stringify(instData, null, 2));
             } catch (e: any) {
                 if (e && e.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", e);
             }
             store.globalSettings.totalInstancesCreated = (store.globalSettings.totalInstancesCreated || 0) + 1;
-            window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
-            await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-            if (window.writeInstanceMetaForCloud) await window.writeInstanceMetaForCloud(instData, { preserveTimestamp: true });
-            if (store.allInstances.length >= 5 && window.checkAchievement) window.checkAchievement("architect");
-            window.showToast(t("msg_install_success", "Installation réussie !"), "success");
+            safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+            await safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            await writeInstanceMetaForCloud(instData, { preserveTimestamp: true });
+            if (store.allInstances.length >= 5 && checkAchievement) checkAchievement("architect");
+            showToast(t("msg_install_success", "Installation réussie !"), "success");
         } catch (err: any) {
             sysLog("Erreur Import ZIP : " + err.message, true);
-            window.showToast(t("msg_err_import", "Erreur Import : ") + err.message, "error");
+            showToast(t("msg_err_import", "Erreur Import : ") + err.message, "error");
         } finally {
             try {
-                if (wasCopied && sandboxZip && (await window.existsSafe(sandboxZip))) await fs.promises.unlink(sandboxZip);
+                if (wasCopied && sandboxZip && (await existsSafe(sandboxZip))) await fs.promises.unlink(sandboxZip);
             } catch (_: any) {
                 if (_ && _.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", _);
             }
             try {
-                if (await window.existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
+                if (await existsSafe(tempExtractDir)) await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
             } catch (_: any) {
                 if (_ && _.code !== "ENOENT") console.warn("Ignored error in curseforge.ts:", _);
             }
-            window.hideLoading();
-            window.renderUI();
+            hideLoading();
+            renderUI();
         }
     };
 }

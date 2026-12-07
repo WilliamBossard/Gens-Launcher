@@ -1,15 +1,22 @@
 import { store } from "../store";
 import { tauriInvoke } from "../tauri/client";
+import { escapeHTML, et, showToast, t } from "../utils";
+
+let _checkServerStatus: (...args: any[]) => any = () => {};
+export function checkServerStatus(...args: any[]): any {
+    return _checkServerStatus(...args);
+}
+
 
 export function setupServer(): void {
     let _isCheckingServer = false;
-    window.checkServerStatus = async () => {
+    _checkServerStatus = async () => {
         if (_isCheckingServer) return;
 
         const ip = store.globalSettings.serverIp ? store.globalSettings.serverIp.trim() : "";
         const banner = document.getElementById("server-banner-container");
         if (!banner) return;
-        if (!ip || store.globalSettings.offlineMode || !window.isTrulyOnline) {
+        if (!ip || store.globalSettings.offlineMode || !store.isTrulyOnline) {
             banner.style.display = "none";
             return;
         }
@@ -17,7 +24,7 @@ export function setupServer(): void {
         _isCheckingServer = true;
         banner.style.display = "flex";
         if (banner.innerHTML === "") {
-            banner.innerHTML = `<div class="u-s292">${window.t("msg_server_search", "Recherche du serveur")} ${window.escapeHTML(ip)}...</div>`;
+            banner.innerHTML = `<div class="u-s292">${t("msg_server_search", "Recherche du serveur")} ${escapeHTML(ip)}...</div>`;
         }
         try {
             const res = (await tauriInvoke("cmd_ping_server", { ip })) as {
@@ -37,7 +44,7 @@ export function setupServer(): void {
                         ? data.icon
                         : "";
                 const iconHtml = safeIcon
-                    ? `<img src="${window.escapeHTML(safeIcon)}" class="u-s293">`
+                    ? `<img src="${escapeHTML(safeIcon)}" class="u-s293">`
                     : `<div class="u-s294"></div>`;
                 let motdNode: DocumentFragment | null = null;
                 if (data.motd?.html) {
@@ -84,20 +91,20 @@ export function setupServer(): void {
                 banner.innerHTML = `
                 ${iconHtml}
                 <div class="server-banner-info">
-                    <div class="server-banner-ip">${window.escapeHTML(ip)}</div>
+                    <div class="server-banner-ip">${escapeHTML(ip)}</div>
                     <div class="server-banner-motd"></div>
                 </div>
                 <div class="server-banner-status">
-                    <div class="server-banner-online">[+] ${window.et("msg_online", "En ligne")}</div>
-                    <div class="server-banner-players">${safePlayerCount(data.players?.online)} / ${safePlayerCount(data.players?.max)} ${window.et("lbl_players", "joueurs")}</div>
-                    <button id="btn-server-quickplay" class="btn-primary server-join-btn">${window.et("btn_join_server", "Rejoindre")}</button>
+                    <div class="server-banner-online">[+] ${et("msg_online", "En ligne")}</div>
+                    <div class="server-banner-players">${safePlayerCount(data.players?.online)} / ${safePlayerCount(data.players?.max)} ${et("lbl_players", "joueurs")}</div>
+                    <button id="btn-server-quickplay" class="btn-primary server-join-btn">${et("btn_join_server", "Rejoindre")}</button>
                 </div>`;
                 const qpBtn = banner.querySelector("#btn-server-quickplay");
                 if (qpBtn) {
                     qpBtn.addEventListener("click", () => {
                         if (store.selectedInstanceIdx === null) {
-                            window.showToast(
-                                window.t("msg_select_inst", "Sélectionnez une instance d'abord !"),
+                            showToast(
+                                t("msg_select_inst", "Sélectionnez une instance d'abord !"),
                                 "error"
                             );
                             return;
@@ -106,8 +113,8 @@ export function setupServer(): void {
                             store.selectedAccountIdx === null ||
                             !store.allAccounts[store.selectedAccountIdx]
                         ) {
-                            window.showToast(
-                                window.t(
+                            showToast(
+                                t(
                                     "msg_err_no_account",
                                     "Veuillez ajouter un compte dans l'onglet Compte pour pouvoir jouer."
                                 ),
@@ -120,7 +127,7 @@ export function setupServer(): void {
                         const verParts = String(inst.version || "").split(".");
                         const minor = verParts[0] === "1" ? parseInt(verParts[1], 10) || 20 : 99;
                         const qpType = minor < 20 ? "legacy" : "multiplayer";
-                        window._pendingQuickPlay = { type: qpType, identifier: ip };
+                        store._pendingQuickPlay = { type: qpType, identifier: ip };
                         document.getElementById("launch-btn")?.click();
                     });
                 }
@@ -133,12 +140,12 @@ export function setupServer(): void {
                 banner.innerHTML = `
                 <div class="u-s295">[X]</div>
                 <div class="u-s296">
-                    <div class="u-s297">${window.escapeHTML(ip)}</div>
-                    <div class="u-s298">${window.t("msg_server_offline_desc", "Le serveur est actuellement hors-ligne.")}</div>
+                    <div class="u-s297">${escapeHTML(ip)}</div>
+                    <div class="u-s298">${t("msg_server_offline_desc", "Le serveur est actuellement hors-ligne.")}</div>
                 </div>`;
             }
         } catch {
-            banner.innerHTML = `<div class="u-s299">${window.t("msg_server_error", "Erreur de connexion à")} ${window.escapeHTML(ip)}</div>`;
+            banner.innerHTML = `<div class="u-s299">${t("msg_server_error", "Erreur de connexion à")} ${escapeHTML(ip)}</div>`;
         } finally {
             _isCheckingServer = false;
         }

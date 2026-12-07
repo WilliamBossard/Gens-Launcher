@@ -1,8 +1,8 @@
 import { closeMicrosoftDeviceModal } from "../auth.js";
 import { updateRPC } from "../discord";
-import { store } from "../store.js";
+import { store } from "../store";
 import type { MinecraftInstance } from "../types/models";
-import { sysLog } from "../utils.js";
+import { appendLog, escapeHTML, existsSafe, hideLoading, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t } from "../utils";
 import {
     analyzeCrash,
     getCloudSettings,
@@ -13,6 +13,29 @@ import {
 } from "./launchCore";
 import { launchInstance } from "./LaunchManager";
 import { fsUtils, ipcInvoke, ipcOn, ipcSend, nbtUtils, pathUtils } from "../tauri/client";
+import { checkAchievement } from "../achievements";
+import { applyConsoleFilters, isConsoleAutoScrollPaused } from "../ui/console";
+import { abortAutoLaunch, openEditModal, renderUI, selectInstance } from "../ui/InstancesUI";
+import { downloadJavaAuto, scanJavaVersions } from "../ui/SettingsUI";
+
+let _cancelAutoLaunch: (...args: any[]) => any = () => {};
+export function cancelAutoLaunch(...args: any[]): any {
+    return _cancelAutoLaunch(...args);
+}
+export { analyzeCrash, getRequiredJavaVersion, mergeInstanceConfigFromDisk, writeInstanceMetaForCloud };
+let _openLastCrashReport: (...args: any[]) => any = () => {};
+export function openLastCrashReport(...args: any[]): any {
+    return _openLastCrashReport(...args);
+}
+let _setUIState: (...args: any[]) => any = () => {};
+export function setUIState(...args: any[]): any {
+    return _setUIState(...args);
+}
+let _updateLaunchButton: (...args: any[]) => any = () => {};
+export function updateLaunchButton(...args: any[]): any {
+    return _updateLaunchButton(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -34,7 +57,7 @@ export function clearConsoleLogBuffer(): void {
 }
 
 export function setupLauncher(): void {
-    window.updateLaunchButton = () => {
+    _updateLaunchButton = () => {
         const btn = document.getElementById("launch-btn") as HTMLButtonElement | null;
         if (!btn) return;
         if (store.selectedInstanceIdx === null) return;
@@ -75,16 +98,11 @@ export function setupLauncher(): void {
         }
     };
 
-    window.setUIState = () => {
+    _setUIState = () => {
         const isAnyRunning = store.activeInstances.size > 0;
         store.isGameRunning = isAnyRunning;
-        window.updateLaunchButton();
+        updateLaunchButton();
     };
-
-    window.getRequiredJavaVersion = getRequiredJavaVersion;
-    window.analyzeCrash = analyzeCrash;
-    window.writeInstanceMetaForCloud = writeInstanceMetaForCloud;
-    window.mergeInstanceConfigFromDisk = mergeInstanceConfigFromDisk;
 
     let lastLogPerc = -1;
     let lastProgressPerc = -1;
@@ -105,8 +123,8 @@ export function setupLauncher(): void {
                 store.activeInstances.delete(instanceId);
             }
         }
-        window.setUIState();
-        if (window.renderUI) window.renderUI();
+        setUIState();
+        renderUI();
         const statusText = document.getElementById("status-text");
         if (statusText) {
             statusText.textContent = store.activeInstances.has(instanceId)
@@ -114,7 +132,7 @@ export function setupLauncher(): void {
                 : t("status_ready", "Prêt");
         }
         sysLog(`Lancement rejeté pour [${instanceId}] : instance déjà en cours.`, true);
-        window.showToast(t("msg_already_running", "Cette instance est déjà en cours d'exécution."), "info");
+        showToast(t("msg_already_running", "Cette instance est déjà en cours d'exécution."), "info");
     });
 
     ipcOn("mc-progress", (payload: any) => {
@@ -138,7 +156,7 @@ export function setupLauncher(): void {
             if (perc % 10 === 0 && perc !== lastLogPerc) {
                 lastLogPerc = perc;
                 if (document.getElementById("log-output")) {
-                    window.appendLog(`<div class="log-line u-s215">[SYSTEM] ${t("msg_dl", "Téléchargement :")} ${perc}%</div>`);
+                    appendLog(`<div class="log-line u-s215">[SYSTEM] ${t("msg_dl", "Téléchargement :")} ${perc}%</div>`);
                 }
             }
         }
@@ -152,18 +170,18 @@ export function setupLauncher(): void {
             startedInst._tempSessionStart = Date.now();
             startedInst.launchCount = (startedInst.launchCount || 0) + 1;
             store.sessionStartTime = Date.now();
-            window.safeWriteJSONAsync(store.instanceFile, store.allInstances).catch((writeErr: any) => {
+            safeWriteJSONAsync(store.instanceFile, store.allInstances).catch((writeErr: any) => {
                 sysLog("Erreur sauvegarde stats lancement instance: " + (writeErr?.message || writeErr), true);
             });
-            if (window.checkAchievement) {
-                window.checkAchievement("first_launch");
+            if (checkAchievement) {
+                checkAchievement("first_launch");
                 const ramToVerify = parseInt(String(startedInst.ram || store.globalSettings.defaultRam || 0), 10);
-                if (ramToVerify > 8192) window.checkAchievement("war_machine");
+                if (ramToVerify > 8192) checkAchievement("war_machine");
                 const hour = new Date().getHours();
-                if (hour >= 0 && hour < 5) window.checkAchievement("night_owl");
+                if (hour >= 0 && hour < 5) checkAchievement("night_owl");
             }
         }
-        if (window._isAutoLaunch) {
+        if (store._isAutoLaunch) {
             ipcSend("hide-window");
         } else if (store.globalSettings.launcherVisibility === "hide") {
             ipcSend("hide-window");
@@ -189,7 +207,7 @@ export function setupLauncher(): void {
         const instanceId = payload.instanceId;
         const dStr = payload.data.toString().trim();
         if (!dStr) return;
-        if (!(window._gameLogFiles?.[instanceId])) {
+        if (!(store._gameLogFiles?.[instanceId])) {
             sysLog(`GAME [${instanceId}]: ` + dStr);
         }
 
@@ -209,15 +227,15 @@ export function setupLauncher(): void {
                     if (logBuffer.length >= 500) {
                         logBuffer.splice(0, logBuffer.length - 499);
                     }
-                    logBuffer.push(`<div class="log-line${colorClass}${hiddenClass}">[GAME] ${window.escapeHTML(line)}</div>`);
+                    logBuffer.push(`<div class="log-line${colorClass}${hiddenClass}">[GAME] ${escapeHTML(line)}</div>`);
                 }
                 if (!logTimer) {
                     logTimer = setTimeout(() => {
                         if (logBuffer.length > 0) {
-                            window.appendLog(logBuffer.join(""));
+                            appendLog(logBuffer.join(""));
                             logBuffer = [];
-                            window.applyConsoleFilters?.();
-                            if (!window.isConsoleAutoScrollPaused?.()) {
+                            applyConsoleFilters();
+                            if (!isConsoleAutoScrollPaused()) {
                                 const out = document.getElementById("log-output");
                                 if (out) out.scrollTop = out.scrollHeight;
                             }
@@ -296,11 +314,11 @@ export function setupLauncher(): void {
             delete menuTimers[instanceId];
         }
         delete currentServerIPs[instanceId];
-        window.setUIState();
-        if (window.renderUI) window.renderUI();
+        setUIState();
+        renderUI();
         sysLog(`Le jeu [${instanceId}] s'est arrêté avec le code ${code}`, code !== 0);
         const isLastInstance = store.activeInstances.size === 0;
-        let isAutoClose = window._isAutoLaunch && isLastInstance;
+        let isAutoClose = store._isAutoLaunch && isLastInstance;
         let shouldAutoClose = isAutoClose;
 
         function setAutoStatus(text: string): void {
@@ -345,7 +363,7 @@ export function setupLauncher(): void {
                 else closedInst.sessionHistory.push({ date: today, ms: sessionDuration });
                 closedInst.sessionHistory = closedInst.sessionHistory.slice(-30);
                 try {
-                    const instDir = path.join(store.instancesRoot, window.safeDir(closedInst.name));
+                    const instDir = path.join(store.instancesRoot, safeDir(closedInst.name));
                     const datPath = path.join(instDir, "servers.dat");
                     if (await fs.promises.access(datPath).then(() => true).catch(() => false)) {
                         const { parsed } = await nbtUtils.parse(await fs.promises.readFile(datPath));
@@ -358,18 +376,18 @@ export function setupLauncher(): void {
                 } catch (e: any) {
                     sysLog("Erreur relecture servers.dat après fermeture : " + e.message, true);
                 }
-                window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                safeWriteJSONAsync(store.instanceFile, store.allInstances);
             }
             if (!isAutoClose && store.selectedInstanceIdx === closedInstIndex) {
                 if (document.getElementById("log-output")) {
                     const exitClass = code === 0 ? "log-success" : "log-error";
-                    window.appendLog(`<br><div class="log-line ${exitClass}">[SYSTEM] ${t("msg_game_stop", "Le jeu s'est arrêté")} (Code: ${code})</div><br>`);
+                    appendLog(`<br><div class="log-line ${exitClass}">[SYSTEM] ${t("msg_game_stop", "Le jeu s'est arrêté")} (Code: ${code})</div><br>`);
                 }
                 const statusEl = document.getElementById("status-text");
                 if (statusEl) statusEl.textContent = t("status_ready", "Prêt");
                 const pBar = document.getElementById("progress-bar") as HTMLProgressElement | null;
                 if (pBar) pBar.value = 0;
-                window.selectInstance(store.selectedInstanceIdx);
+                selectInstance(store.selectedInstanceIdx);
             }
         }
         if (
@@ -382,7 +400,7 @@ export function setupLauncher(): void {
         if (isAutoClose && (code === 0 || code === -1)) {
             if (!shouldAutoClose) {
                 isAutoClose = false;
-                window._isAutoLaunch = false;
+                store._isAutoLaunch = false;
                 document.body.classList.remove("is-auto-launch");
                 const overlay = document.getElementById("auto-launch-overlay");
                 if (overlay) overlay.style.display = "none";
@@ -395,32 +413,31 @@ export function setupLauncher(): void {
             if (isAutoClose) {
                 shouldAutoClose = false;
                 isAutoClose = false;
-                window._isAutoLaunch = false;
+                store._isAutoLaunch = false;
                 document.body.classList.remove("is-auto-launch");
                 const overlay = document.getElementById("auto-launch-overlay");
                 if (overlay) overlay.style.display = "none";
                 ipcSend("restore-main-window");
-                window.selectInstance(closedInstIndex);
+                selectInstance(closedInstIndex);
             }
             if (store.selectedInstanceIdx === closedInstIndex) {
                 const logOutputText = document.getElementById("log-output")?.textContent || "";
                 if (logOutputText.match(/spawn java\w* ENOENT/i) || logOutputText.match(/Couldn't start Minecraft due to.*ENOENT.*java/i)) {
-                    window
-                        .showCustomConfirm(
-                            t(
-                                "msg_java_missing_prompt",
-                                "Java est introuvable sur votre système (ou le chemin est incorrect).\nCeci est indispensable pour lancer le jeu.\nVoulez-vous le télécharger et l'installer automatiquement ?",
-                            ),
-                        )
-                        .then(async (res) => {
+                    showCustomConfirm(
+                        t(
+                            "msg_java_missing_prompt",
+                            "Java est introuvable sur votre système (ou le chemin est incorrect).\nCeci est indispensable pour lancer le jeu.\nVoulez-vous le télécharger et l'installer automatiquement ?",
+                        ),
+                    )
+                        .then(async (res: boolean) => {
                             if (res) {
-                                const newJava = await window.downloadJavaAuto(closedInst?.javaVersion || 17);
+                                const newJava = await downloadJavaAuto(closedInst?.javaVersion || 17);
                                 if (newJava && closedInst) {
                                     closedInst.javaPath = newJava;
                                     closedInst._localConfigUpdatedAt = Date.now();
-                                    await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                                    await safeWriteJSONAsync(store.instanceFile, store.allInstances);
                                     await writeInstanceMetaForCloud(closedInst, { preserveTimestamp: true });
-                                    window.showToast(
+                                    showToast(
                                         t("msg_java_updated", "L'instance utilise maintenant Java {0}").replace("{0}", String(closedInst.javaVersion || 17)),
                                         "success",
                                     );
@@ -430,7 +447,7 @@ export function setupLauncher(): void {
                 } else {
                     const consoleContainer = document.getElementById("console-container");
                     if (consoleContainer) consoleContainer.style.display = "block";
-                    const analysis = await window.analyzeCrash(instanceId, code);
+                    const analysis = await analyzeCrash(instanceId, code);
                     const crashSummary = document.getElementById("crash-summary");
                     if (crashSummary) {
                         crashSummary.textContent = t("msg_game_closed_error", "Le jeu s'est arrêté avec une erreur (code {code}).").replace(
@@ -440,11 +457,11 @@ export function setupLauncher(): void {
                     }
                     const crashCause = document.getElementById("crash-cause");
                     if (crashCause) crashCause.textContent = analysis.cause || t("cause_unknown", "Raison inconnue");
-                    let actionHtml = window.escapeHTML(analysis.action || "Aucune action spécifique recommandée.");
+                    let actionHtml = escapeHTML(analysis.action || "Aucune action spécifique recommandée.");
                     if (analysis.mod) {
-                        const safeModLabel = window.escapeHTML(analysis.mod);
-                        const safeDisableLabel = window.escapeHTML(t("btn_crash_disable_mod", "Désactiver le mod {mod}")).replace("{mod}", safeModLabel);
-                        const safeOpenModsLabel = window.escapeHTML(t("btn_open_mods", "Ouvrir le gestionnaire de mods"));
+                        const safeModLabel = escapeHTML(analysis.mod);
+                        const safeDisableLabel = escapeHTML(t("btn_crash_disable_mod", "Désactiver le mod {mod}")).replace("{mod}", safeModLabel);
+                        const safeOpenModsLabel = escapeHTML(t("btn_open_mods", "Ouvrir le gestionnaire de mods"));
                         actionHtml += `<br><button id="btn-crash-disable-mod" class="btn-primary u-s216">${safeDisableLabel}</button>`;
                         actionHtml += `<button id="btn-crash-open-mods" class="btn-primary u-s217">${safeOpenModsLabel}</button>`;
                     }
@@ -453,8 +470,8 @@ export function setupLauncher(): void {
                     if (analysis.javaNeeded) {
                         targetVerStr = analysis.javaNeeded === "auto" ? (closedInst?.javaVersion || 25).toString() : analysis.javaNeeded;
 
-                        if (window.scanJavaVersions) {
-                            await window.scanJavaVersions("global-java", true, true);
+                        if (scanJavaVersions) {
+                            await scanJavaVersions("global-java", true, true);
                         }
 
                         const javaSelect = document.getElementById("global-java") as HTMLSelectElement | null;
@@ -468,10 +485,10 @@ export function setupLauncher(): void {
                         }
 
                         if (existingJavaPath) {
-                            const btnText = window.escapeHTML(t("btn_auto_use_java", "Utiliser automatiquement Java {0}").replace("{0}", targetVerStr || ""));
+                            const btnText = escapeHTML(t("btn_auto_use_java", "Utiliser automatiquement Java {0}").replace("{0}", targetVerStr || ""));
                             actionHtml += `<br><button id="btn-crash-use-java" class="btn-primary u-s217">${btnText}</button>`;
                         } else {
-                            const btnText = window.escapeHTML(
+                            const btnText = escapeHTML(
                                 analysis.javaNeeded === "auto"
                                     ? t("btn_auto_install_java_generic", "Installer la bonne version de Java automatiquement")
                                     : t("btn_auto_install_java", "Installer automatiquement Java {0}").replace("{0}", analysis.javaNeeded || ""),
@@ -484,9 +501,9 @@ export function setupLauncher(): void {
                         crashAction.innerHTML = actionHtml;
                         crashAction.querySelector("#btn-crash-disable-mod")?.addEventListener("click", async () => {
                             try {
-                                const instDir = path.join(store.instancesRoot, window.safeDir(instanceId));
+                                const instDir = path.join(store.instancesRoot, safeDir(instanceId));
                                 const modsDir = path.join(instDir, "mods");
-                                if ((await window.existsSafe(modsDir)) && analysis.mod) {
+                                if ((await existsSafe(modsDir)) && analysis.mod) {
                                     const files = await fs.promises.readdir(modsDir);
                                     const targetMod = analysis.mod.toLowerCase().replace(/[^a-z0-9]/g, "");
                                     let disabledCount = 0;
@@ -508,23 +525,23 @@ export function setupLauncher(): void {
                                     const crashModal = document.getElementById("modal-crash");
                                     if (crashModal) crashModal.style.display = "none";
                                     if (disabledCount > 0) {
-                                        window.showToast(
+                                        showToast(
                                             t("msg_mod_disabled_success", "Le mod {mod} a été désactivé avec succès !").replace("{mod}", analysis.mod || ""),
                                             "success",
                                         );
                                     } else {
-                                        window.openEditModal("tab-mods");
+                                        openEditModal("tab-mods");
                                     }
                                 }
                             } catch (e: any) {
-                                window.showToast(t("msg_err_disable_mod", "Erreur lors de la désactivation du mod : ") + e.message, "error");
+                                showToast(t("msg_err_disable_mod", "Erreur lors de la désactivation du mod : ") + e.message, "error");
                             }
                         });
 
                         crashAction.querySelector("#btn-crash-open-mods")?.addEventListener("click", () => {
                             const crashModal = document.getElementById("modal-crash");
                             if (crashModal) crashModal.style.display = "none";
-                            window.openEditModal("tab-mods");
+                            openEditModal("tab-mods");
                         });
 
                         crashAction.querySelector("#btn-crash-use-java")?.addEventListener("click", async () => {
@@ -533,9 +550,9 @@ export function setupLauncher(): void {
                             if (closedInst && existingJavaPath && targetVerStr) {
                                 closedInst.javaPath = existingJavaPath;
                                 closedInst._localConfigUpdatedAt = Date.now();
-                                await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                                await safeWriteJSONAsync(store.instanceFile, store.allInstances);
                                 await writeInstanceMetaForCloud(closedInst, { preserveTimestamp: true });
-                                window.showToast(t("msg_java_updated", "L'instance utilise maintenant Java {0}").replace("{0}", targetVerStr), "success");
+                                showToast(t("msg_java_updated", "L'instance utilise maintenant Java {0}").replace("{0}", targetVerStr), "success");
                             }
                         });
 
@@ -544,24 +561,24 @@ export function setupLauncher(): void {
                             if (crashModal) crashModal.style.display = "none";
                             let targetVer = parseInt(String(analysis.javaNeeded), 10);
                             if (Number.isNaN(targetVer)) targetVer = Number(closedInst?.javaVersion) || 17;
-                            const newJava = await window.downloadJavaAuto(targetVer);
+                            const newJava = await downloadJavaAuto(targetVer);
                             if (newJava && closedInst) {
                                 closedInst.javaPath = newJava;
                                 closedInst._localConfigUpdatedAt = Date.now();
-                                await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                                await safeWriteJSONAsync(store.instanceFile, store.allInstances);
                                 await writeInstanceMetaForCloud(closedInst, { preserveTimestamp: true });
-                                window.showToast(t("msg_java_updated", "L'instance utilise maintenant Java {0}").replace("{0}", String(targetVer)), "success");
+                                showToast(t("msg_java_updated", "L'instance utilise maintenant Java {0}").replace("{0}", String(targetVer)), "success");
                             }
                         });
                     }
                     const excerptEl = document.getElementById("crash-log-excerpt");
                     if (excerptEl) excerptEl.textContent = analysis.logExcerpt || "Aucun log disponible.";
-                    window._currentCrashLog = analysis.logExcerpt;
+                    store._currentCrashLog = analysis.logExcerpt;
                     const crashModal = document.getElementById("modal-crash");
                     if (crashModal) crashModal.style.display = "flex";
                 }
             } else {
-                window.showToast(
+                showToast(
                     t("msg_crash_bg", `L'instance "${instanceId}" a planté (code ${code}).`)
                         .replace("{name}", instanceId)
                         .replace("{code}", String(code)),
@@ -571,7 +588,7 @@ export function setupLauncher(): void {
         }
         try {
             if (closedInst && hadStartedSession) {
-                await performAutoBackup(closedInst, "on_close", { showLoading: window.showLoading, hideLoading: window.hideLoading });
+                await performAutoBackup(closedInst, "on_close", { showLoading: showLoading, hideLoading: hideLoading });
                 const horizonStatus = await ipcInvoke("check-horizon-status");
                 const cloudPrefs = await getCloudSettings();
                 if (horizonStatus.installed && horizonStatus.linked && cloudPrefs.systemEnabled) {
@@ -590,12 +607,12 @@ export function setupLauncher(): void {
                             const statusEl = document.getElementById("status-text");
                             if (statusEl) statusEl.textContent = t("msg_cloud_up", "Sauvegarde sur le Cloud en cours...");
                         }
-                        const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
+                        const isOffline = store.globalSettings.offlineMode || !store.isTrulyOnline;
                         if (!isOffline) {
-                            window._isManualHorizon = false;
+                            store._isManualHorizon = false;
                             await writeInstanceMetaForCloud(closedInst);
-                            await window.safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                            const hRes = await ipcInvoke("call-horizon", ["--upload", window.safeDir(instanceId)]);
+                            await safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                            const hRes = await ipcInvoke("call-horizon", ["--upload", safeDir(instanceId)]);
                             if (hRes?.lastJson && hRes.lastJson.type === "ERROR") {
                                 let msg = hRes.lastJson.message;
                                 if (msg === "fetch failed") msg = t("err_fetch_failed", "Impossible de se connecter au serveur Horizon.");
@@ -617,7 +634,7 @@ export function setupLauncher(): void {
             }
         } finally {
             if (store.busyInstances) store.busyInstances.delete(instanceId);
-            window.setUIState();
+            setUIState();
         }
         if (shouldAutoClose) {
             setAutoStatus(t("msg_auto_closing", "Fermeture..."));
@@ -634,12 +651,12 @@ export function setupLauncher(): void {
         if (store.selectedAccountIdx === null) return;
         const acc = store.allAccounts[store.selectedAccountIdx];
         if (!acc) {
-            window.showToast(t("msg_err_no_account", "Veuillez ajouter un compte dans l'onglet Compte pour pouvoir jouer."), "error");
+            showToast(t("msg_err_no_account", "Veuillez ajouter un compte dans l'onglet Compte pour pouvoir jouer."), "error");
             return;
         }
         if (!inst) return;
         if (store.busyInstances?.has(inst.name)) {
-            window.showToast(t("msg_cloud_up", "Sauvegarde en cours pour cette instance, patientez..."), "info");
+            showToast(t("msg_cloud_up", "Sauvegarde en cours pour cette instance, patientez..."), "info");
             return;
         }
 
@@ -662,9 +679,9 @@ export function setupLauncher(): void {
                 if (autoBar) autoBar.value = clamped;
                 ipcSend("set-taskbar-progress", perc);
             },
-            showToast: (msg: string, type: any) => window.showToast(msg, type),
-            showCustomConfirm: async (msg: string) => await window.showCustomConfirm(msg),
-            downloadJavaAuto: async (version: number) => await window.downloadJavaAuto(version),
+            showToast: (msg: string, type: any) => showToast(msg, type),
+            showCustomConfirm: async (msg: string) => await showCustomConfirm(msg),
+            downloadJavaAuto: async (version: number) => await downloadJavaAuto(version),
             showMsModal: () => {
                 const msModal = document.getElementById("modal-ms-device");
                 if (msModal) {
@@ -678,10 +695,10 @@ export function setupLauncher(): void {
             hideMsModal: () => {
                 closeMicrosoftDeviceModal();
             },
-            showLoading: (msg: string) => window.showLoading(msg),
-            hideLoading: () => window.hideLoading(),
+            showLoading: (msg: string) => showLoading(msg),
+            hideLoading: () => hideLoading(),
             abortAutoLaunch: () => {
-                if (window.abortAutoLaunch) window.abortAutoLaunch();
+                abortAutoLaunch();
             },
             prepareConsole: () => {
                 clearConsoleLogBuffer();
@@ -691,24 +708,24 @@ export function setupLauncher(): void {
                 resetLogLineCount();
             },
             addSystemLog: (htmlMsg: string) => {
-                window.appendLog(`<div class="log-line log-sys">[SYSTEM] ${htmlMsg}</div>`);
+                appendLog(`<div class="log-line log-sys">[SYSTEM] ${htmlMsg}</div>`);
             },
         };
 
-        const pendingQuickPlay = window._pendingQuickPlay || null;
-        window._pendingQuickPlay = null;
+        const pendingQuickPlay = store._pendingQuickPlay || null;
+        store._pendingQuickPlay = null;
         await launchInstance(inst, acc, uiCallbacks, pendingQuickPlay ? { quickPlay: pendingQuickPlay } : {});
     });
 
-    window.cancelAutoLaunch = () => {
-        if (window.abortAutoLaunch) window.abortAutoLaunch();
-        window._isAutoLaunch = false;
+    _cancelAutoLaunch = () => {
+        abortAutoLaunch();
+        store._isAutoLaunch = false;
         const overlay = document.getElementById("auto-launch-overlay");
         if (overlay) overlay.style.display = "none";
         ipcSend("restore-main-window");
     };
 
-    window.openLastCrashReport = () => {
+    _openLastCrashReport = () => {
         const crashModal = document.getElementById("modal-crash");
         if (crashModal) {
             crashModal.style.display = "flex";

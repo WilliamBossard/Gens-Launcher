@@ -1,7 +1,5 @@
 import { renderProgressiveList } from "../components/VirtualList";
-
-const t = (k: string, fallback = ""): string =>
-    window.t ? window.t(k, fallback) : fallback || k;
+import { escapeHTML, t } from "../../utils";
 
 /**
  * Crée une carte de mod CurseForge pour le constructeur de modpack.
@@ -11,10 +9,10 @@ export function createCurseForgeBuilderCard(
     builderSelectedMods: Array<{ id: string }>
 ): HTMLElement | null {
     if (!mod?.id) return null;
-    const safeId = window.escapeHTML(mod.id.toString());
-    const safeTitle = window.escapeHTML(mod.name);
-    const safeDesc = window.escapeHTML(mod.summary || "");
-    const safeAuthor = window.escapeHTML(
+    const safeId = escapeHTML(mod.id.toString());
+    const safeTitle = escapeHTML(mod.name);
+    const safeDesc = escapeHTML(mod.summary || "");
+    const safeAuthor = escapeHTML(
         mod.authors?.[0] ? mod.authors[0].name : ""
     );
     const downloads =
@@ -29,7 +27,7 @@ export function createCurseForgeBuilderCard(
         : `<button class="btn-primary builder-add-btn u-s274">${t("btn_add_to_pack", "Ajouter")}</button>`;
     const rawThumb =
         mod.logo?.thumbnailUrl ? String(mod.logo.thumbnailUrl) : "";
-    const iconUrl = /^https:\/\//i.test(rawThumb) ? window.escapeHTML(rawThumb) : "";
+    const iconUrl = /^https:\/\//i.test(rawThumb) ? escapeHTML(rawThumb) : "";
     const iconHtml = iconUrl
         ? `<img src="${iconUrl}" alt="" loading="lazy" class="u-s276">`
         : `<div class="u-s277"></div>`;

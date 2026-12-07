@@ -127,7 +127,7 @@ export function findModCompatibilityIssues(
     const candId = candidate.id.toLowerCase();
     const tr = (k: string, fb: string): string =>
         typeof globalThis !== "undefined" && (globalThis as any).window?.t
-            ? (globalThis as any).window.t(k, fb)
+            ? (globalThis as any).t(k, fb)
             : fb;
 
     for (const existing of installedMods) {

@@ -1,5 +1,26 @@
 import { store } from "./store";
 import { ipcSend, openExternalUrl, tauriInvoke, tauriListen, writeSecureJson } from "./tauri/client";
+import { copyToClipboard, showToast, t } from "./utils";
+import { checkAchievement } from "./achievements";
+import { closeAccountModal, renderAccountManager, updateAccountDropdown } from "./ui/AccountUI";
+
+let _loginMicrosoft: (...args: any[]) => any = () => {};
+export function loginMicrosoft(...args: any[]): any {
+    return _loginMicrosoft(...args);
+}
+let _copyMsDeviceCode: (...args: any[]) => any = () => {};
+export function copyMsDeviceCode(...args: any[]): any {
+    return _copyMsDeviceCode(...args);
+}
+let _cancelMsDeviceLogin: (...args: any[]) => any = () => {};
+export function cancelMsDeviceLogin(...args: any[]): any {
+    return _cancelMsDeviceLogin(...args);
+}
+let _openMsDevicePage: (...args: any[]) => any = () => {};
+export function openMsDevicePage(...args: any[]): any {
+    return _openMsDevicePage(...args);
+}
+
 
 let isLoginSessionActive = false;
 let _msDeviceVerificationUri = "";
@@ -51,16 +72,16 @@ export function setupAuth(): void {
     if (_authSetupDone) return;
     _authSetupDone = true;
     tauriListen("microsoft-device-code", (data: any) => {
-        if (!isLoginSessionActive && !window._msLoginSessionActive) return;
+        if (!isLoginSessionActive && !store._msLoginSessionActive) return;
         openMicrosoftDeviceModal(data);
     });
 
-    window.copyMsDeviceCode = async () => {
+    _copyMsDeviceCode = async () => {
         const code = _msDeviceUserCode;
         if (!code) return;
         let success = false;
-        if (window.copyToClipboard) {
-            success = await window.copyToClipboard(code);
+        if (copyToClipboard) {
+            success = await copyToClipboard(code);
         } else {
             try {
                 await tauriInvoke("cmd_write_clipboard", { text: code });
@@ -70,25 +91,25 @@ export function setupAuth(): void {
             }
         }
         if (success) {
-            if (window.showToast) window.showToast(t("ms_device_copied", "Code copié dans le presse-papiers."), "success");
-        } else if (window.showToast) {
-            window.showToast(t("msg_err_sys", "Erreur : ") + "clipboard", "error");
+            showToast(t("ms_device_copied", "Code copié dans le presse-papiers."), "success");
+        } else if (showToast) {
+            showToast(t("msg_err_sys", "Erreur : ") + "clipboard", "error");
         }
     };
 
-    window.openMsDevicePage = () => {
+    _openMsDevicePage = () => {
         const uri = _msDeviceVerificationUri;
         const code = _msDeviceUserCode;
         if (uri && /^https?:\/\//i.test(uri)) openExternalUrl(uri);
         else if (code) openExternalUrl(`https://www.microsoft.com/link?otc=${encodeURIComponent(code)}`);
     };
 
-    window.cancelMsDeviceLogin = () => {
+    _cancelMsDeviceLogin = () => {
         ipcSend("cancel-login-microsoft");
         closeMicrosoftDeviceModal();
     };
 
-    window.loginMicrosoft = async () => {
+    _loginMicrosoft = async () => {
         const btn = document.getElementById("btn-ms-login") as HTMLButtonElement | null;
         if (!btn) return;
         const originalText = btn.textContent;
@@ -125,13 +146,13 @@ export function setupAuth(): void {
                     list: store.allAccounts,
                     lastUsed: store.selectedAccountIdx,
                 });
-                if (window.renderAccountManager) window.renderAccountManager();
-                if (window.updateAccountDropdown) window.updateAccountDropdown();
-                if (window.closeAccountModal) window.closeAccountModal();
-                if (window.showToast) window.showToast(t("msg_login_success", "Connexion réussie !"), "success");
-                if (window.checkAchievement) window.checkAchievement("vip");
+                renderAccountManager();
+                updateAccountDropdown();
+                closeAccountModal();
+                showToast(t("msg_login_success", "Connexion réussie !"), "success");
+                checkAchievement("vip");
             } else if (result.cancelled) {
-                if (window.showToast) window.showToast(t("ms_device_cancelled", "Connexion Microsoft annulée."), "info");
+                showToast(t("ms_device_cancelled", "Connexion Microsoft annulée."), "info");
             } else {
                 let errMsg = result.error || "";
                 if (result.errorCode === "ERR_AUTH_RUNNING") {
@@ -141,10 +162,10 @@ export function setupAuth(): void {
                 } else if (result.errorCode === "ERR_NO_MC_PROFILE") {
                     errMsg = t("msg_err_no_mc_profile", "Aucun profil Minecraft trouvé sur ce compte. Lancez le launcher officiel au moins une fois.");
                 }
-                if (window.showToast) window.showToast(t("msg_err_ms", "Erreur Microsoft : ") + errMsg, "error");
+                showToast(t("msg_err_ms", "Erreur Microsoft : ") + errMsg, "error");
             }
         } catch (e) {
-            if (window.showToast) window.showToast(t("msg_err_sys", "Erreur système : ") + e, "error");
+            showToast(t("msg_err_sys", "Erreur système : ") + e, "error");
         } finally {
             isLoginSessionActive = false;
             closeMicrosoftDeviceModal();

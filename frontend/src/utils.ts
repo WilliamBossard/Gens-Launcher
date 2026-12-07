@@ -1,13 +1,20 @@
+import { updateRPC } from "./discord";
 import { store } from "./store";
-import { clipboardUtils, fsUtils, getBootInfo, ipcInvoke, ipcOn, pathUtils, shellUtils } from "./tauri/client";
+import { clipboardUtils, fsUtils, getBootInfo, ipcInvoke, ipcOn, pathToFileUrl, pathUtils, shellUtils } from "./tauri/client";
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
 const shell = shellUtils;
 
-window.existsSafe = async (p: string) => {
+let _abortAutoLaunchHandler: (() => void) | null = null;
+export function setAbortAutoLaunchHandler(fn: () => void): void {
+    _abortAutoLaunchHandler = fn;
+}
+
+export { pathToFileUrl };
+
+export const existsSafe = async (p: string): Promise<boolean> => {
     try {
-        if (typeof window.enforceReadSandbox !== "undefined") p = window.enforceReadSandbox(p, true);
         await fs.promises.access(p);
         return true;
     } catch {
@@ -15,13 +22,7 @@ window.existsSafe = async (p: string) => {
     }
 };
 
-window.pathToFileUrl = (p: string) => {
-    const normalized = p.replace(/\\/g, "/");
-    const prefix = normalized.startsWith("/") ? "file://" : "file:///";
-    return prefix + encodeURI(normalized).replace(/#/g, "%23").replace(/\?/g, "%3F");
-};
-
-window.escapeHTML = (str: unknown) => {
+export const escapeHTML = (str: unknown): string => {
     if (!str) return "";
     return str
         .toString()
@@ -32,18 +33,30 @@ window.escapeHTML = (str: unknown) => {
         .replace(/'/g, "&#039;");
 };
 
-window.et = (key: string, fallback = "") => {
-    const raw = typeof window.t === "function" ? window.t(key, fallback) : fallback || key;
-    return window.escapeHTML(raw);
+export const et = (key: string, fallback = ""): string => {
+    const raw = t(key, fallback) || fallback || key;
+    return escapeHTML(raw);
 };
 
-window.isValidVersionId = (val: unknown): val is string => {
+export const isValidVersionId = (val: unknown): val is string => {
     if (typeof val !== "string") return false;
     const trimmed = val.trim();
     return /^[A-Za-z0-9._+-]{1,64}$/.test(trimmed) && !trimmed.includes("..") && trimmed !== ".";
 };
 
-window.openSystemPath = (p: string) => {
+export const checkOffline = (e?: Event): boolean => {
+    if (store.globalSettings.offlineMode || !store.isTrulyOnline) {
+        showToast(t("msg_err_offline", "Cette fonctionnalité nécessite une connexion internet."), "error");
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        return true;
+    }
+    return false;
+};
+
+export const openSystemPath = (p: string): void => {
     if (typeof p !== "string" || !p.trim()) return;
     const trimmed = p.trim();
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
@@ -58,31 +71,31 @@ window.openSystemPath = (p: string) => {
     shell.openPath(trimmed);
 };
 
-window.getHorizonDir = () => path.join(store.dataDir, "Horizon");
-window.getHorizonLegacyBinDir = () => path.join(store.dataDir, "bin");
+export const getHorizonDir = (): string => path.join(store.dataDir, "Horizon");
+export const getHorizonLegacyBinDir = (): string => path.join(store.dataDir, "bin");
 
-window.resolveHorizonFilePath = async (category, fileName) => {
+export const resolveHorizonFilePath = async (category: any, fileName: string): Promise<string> => {
     const sub = category === "root" ? "" : category;
     const newPath = sub ? path.join(store.dataDir, "Horizon", sub, fileName) : path.join(store.dataDir, "Horizon", fileName);
-    if (await window.existsSafe(newPath)) return newPath;
+    if (await existsSafe(newPath)) return newPath;
 
     const rootPath = path.join(store.dataDir, "Horizon", fileName);
-    if (await window.existsSafe(rootPath)) return rootPath;
+    if (await existsSafe(rootPath)) return rootPath;
 
     const legacyPath = path.join(store.dataDir, "bin", fileName);
-    if (await window.existsSafe(legacyPath)) return legacyPath;
+    if (await existsSafe(legacyPath)) return legacyPath;
 
     return newPath;
 };
 
-window.getHorizonWritePath = (category, fileName) => {
+export const getHorizonWritePath = (category: any, fileName: string): string => {
     const sub = category === "root" ? "" : category;
     return sub ? path.join(store.dataDir, "Horizon", sub, fileName) : path.join(store.dataDir, "Horizon", fileName);
 };
 
 const _logsDirReady = (async () => {
     try {
-        if (!(await window.existsSafe(store.logsDir))) {
+        if (!(await existsSafe(store.logsDir))) {
             await fs.promises.mkdir(store.logsDir, { recursive: true });
         }
         const files = await fs.promises.readdir(store.logsDir);
@@ -128,7 +141,7 @@ const MAX_LOG_QUEUE_CHARS = 256 * 1024;
 let logQueue = `=== Gens Launcher Log - ${new Date().toLocaleString()} ===\n`;
 let isWriting = false;
 
-window.safeUnlink = async (filePath: string) => {
+export const safeUnlink = async (filePath: string): Promise<void> => {
     try {
         await fs.promises.unlink(filePath);
     } catch (err: any) {
@@ -136,7 +149,7 @@ window.safeUnlink = async (filePath: string) => {
     }
 };
 
-window.safeRm = async (targetPath: string, options = { recursive: true, force: true }) => {
+export const safeRm = async (targetPath: string, options = { recursive: true, force: true }): Promise<void> => {
     try {
         await fs.promises.rm(targetPath, options);
     } catch (err: any) {
@@ -252,7 +265,7 @@ console.error = (...args: any[]) => {
     sysLog(args.map(sanitizeLogArg).join(" "), true);
 };
 
-window.appendLog = (html: string) => {
+export const appendLog = (html: string): void => {
     const logOutput = document.getElementById("log-output");
     if (!logOutput) return;
     logOutput.insertAdjacentHTML("beforeend", html);
@@ -266,7 +279,7 @@ window.appendLog = (html: string) => {
     }
 };
 
-window.copyToClipboard = async (text: string) => {
+export const copyToClipboard = async (text: string): Promise<boolean> => {
     if (typeof text !== "string") text = String(text || "");
     if (!text) return false;
 
@@ -318,32 +331,32 @@ window.copyToClipboard = async (text: string) => {
     return false;
 };
 
-window.copyLogs = async () => {
+export const copyLogs = async (): Promise<void> => {
     const logOutput = document.getElementById("log-output");
     if (!logOutput) {
-        window.showToast(t("msg_no_logs", "Aucun log à copier."), "info");
+        showToast(t("msg_no_logs", "Aucun log à copier."), "info");
         return;
     }
 
-    const text = (logOutput.textContent || logOutput.textContent || "").trim();
+    const text = (logOutput.textContent || "").trim();
     if (!text) {
-        window.showToast(t("msg_no_logs", "Aucun log à copier."), "info");
+        showToast(t("msg_no_logs", "Aucun log à copier."), "info");
         return;
     }
 
-    const success = await window.copyToClipboard(text);
+    const success = await copyToClipboard(text);
     if (success) {
-        window.showToast(t("msg_logs_copied", "Logs copiés dans le presse-papier !"), "success");
+        showToast(t("msg_logs_copied", "Logs copiés dans le presse-papier !"), "success");
     } else {
-        window.showToast(t("msg_err_copy_logs", "Erreur lors de la copie des logs."), "error");
+        showToast(t("msg_err_copy_logs", "Erreur lors de la copie des logs."), "error");
     }
 };
 
-window.safeWriteJSON = (filePath: string, data: any) => window.safeWriteJSONAsync(filePath, data);
+export const safeWriteJSON = (filePath: string, data: any): Promise<any> => safeWriteJSONAsync(filePath, data);
 
 const _writeQueues: Record<string, Promise<any>> = {};
 
-window.safeWriteJSONAsync = (filePath: string, data: any) => {
+export const safeWriteJSONAsync = (filePath: string, data: any): Promise<any> => {
     if (!_writeQueues[filePath]) {
         _writeQueues[filePath] = Promise.resolve();
     }
@@ -388,14 +401,14 @@ window.safeWriteJSONAsync = (filePath: string, data: any) => {
 let _lastToastMsg = "";
 let _lastToastTime = 0;
 
-window.showToast = (msg: string, type = "info") => {
+export const showToast = (msg: string, type = "info"): void => {
     if (!msg) msg = "Erreur inconnue";
     if (typeof msg !== "string") msg = String(msg);
-    if (msg.startsWith("Erreur système : ")) msg = window.t("msg_err_sys_base", "Erreur système : ") + msg.substring(17);
-    else if (msg.startsWith("Erreur système :")) msg = window.t("msg_err_sys_base", "Erreur système : ") + msg.substring(16);
-    else if (msg.startsWith("Erreur : ")) msg = window.t("msg_err_base", "Erreur : ") + msg.substring(9);
-    else if (msg.startsWith("Erreur :")) msg = window.t("msg_err_base", "Erreur : ") + msg.substring(8);
-    if (type === "error" && window.abortAutoLaunch) window.abortAutoLaunch();
+    if (msg.startsWith("Erreur système : ")) msg = t("msg_err_sys_base", "Erreur système : ") + msg.substring(17);
+    else if (msg.startsWith("Erreur système :")) msg = t("msg_err_sys_base", "Erreur système : ") + msg.substring(16);
+    else if (msg.startsWith("Erreur : ")) msg = t("msg_err_base", "Erreur : ") + msg.substring(9);
+    else if (msg.startsWith("Erreur :")) msg = t("msg_err_base", "Erreur : ") + msg.substring(8);
+    if (type === "error" && _abortAutoLaunchHandler) _abortAutoLaunchHandler();
     const now = Date.now();
     if (msg === _lastToastMsg && now - _lastToastTime < 1500) return;
     _lastToastMsg = msg;
@@ -416,7 +429,7 @@ window.showToast = (msg: string, type = "info") => {
 
 let _confirmQueue: Promise<any> = Promise.resolve();
 
-window.showCustomConfirm = (msg: string, isDestructive = false) => {
+export const showCustomConfirm = (msg: string, isDestructive = false): Promise<boolean> => {
     const runConfirm = (): Promise<boolean> =>
         new Promise((resolve) => {
             const modal = document.getElementById("modal-confirm");
@@ -461,7 +474,7 @@ window.showCustomConfirm = (msg: string, isDestructive = false) => {
     return next;
 };
 
-window.showLoading = (text = "", percent: number | null = null) => {
+export const showLoading = (text = "", percent: number | null = null): void => {
     const txtEl = document.getElementById("loading-text");
     if (txtEl) txtEl.textContent = text;
     const pctEl = document.getElementById("loading-percent");
@@ -474,7 +487,7 @@ window.showLoading = (text = "", percent: number | null = null) => {
     if (autoBar && percent !== null) autoBar.value = Math.max(0, Math.min(100, percent));
 };
 
-window.updateLoadingPercent = (percent: number | null, text: string | null = null) => {
+export const updateLoadingPercent = (percent: number | null, text: string | null = null): void => {
     const pctEl = document.getElementById("loading-percent");
     if (percent !== null && pctEl) pctEl.textContent = percent + "%";
     if (text !== null) {
@@ -487,7 +500,7 @@ window.updateLoadingPercent = (percent: number | null, text: string | null = nul
     if (autoBar && percent !== null) autoBar.value = Math.max(0, Math.min(100, percent));
 };
 
-window.hideLoading = () => {
+export const hideLoading = (): void => {
     const overlay = document.getElementById("loading-overlay");
     if (overlay) overlay.style.display = "none";
 };
@@ -495,54 +508,54 @@ window.hideLoading = () => {
 if (ipcOn) {
     ipcOn("zip-progress", (data: any) => {
         if (data && typeof data.percent === "number") {
-            window.updateLoadingPercent(data.percent);
+            updateLoadingPercent(data.percent);
         }
     });
 }
 
-window.t = (key: string, fallback = "") => store.currentLangObj[key] || fallback;
+export const t = (key: string, fallback = ""): string => store.currentLangObj[key] || fallback;
 
-window.safeDir = (name: string) => {
+export const safeDir = (name: string): string => {
     if (!name) return "";
     return name.replace(/[^a-z0-9]/gi, "_");
 };
 
-window.sameFolderSlug = (a: string, b: string) => {
+export const sameFolderSlug = (a: string, b: string): boolean => {
     const sa = String(a || "");
     const sb = String(b || "");
     if (getBootInfo().platform === "win32") return sa.toLowerCase() === sb.toLowerCase();
     return sa === sb;
 };
 
-window.sameFsPath = (a: string, b: string) => {
+export const sameFsPath = (a: string, b: string): boolean => {
     if (!a || !b) return false;
-    return window.sameFolderSlug(path.resolve(String(a)), path.resolve(String(b)));
+    return sameFolderSlug(path.resolve(String(a)), path.resolve(String(b)));
 };
 
-window.instanceNameTaken = (name: string, exceptIdx = -1) => {
-    const slug = window.safeDir(name);
-    return store.allInstances.some((i, idx) => idx !== exceptIdx && window.sameFolderSlug(window.safeDir(i.name), slug));
+export const instanceNameTaken = (name: string, exceptIdx = -1): boolean => {
+    const slug = safeDir(name);
+    return store.allInstances.some((i, idx) => idx !== exceptIdx && sameFolderSlug(safeDir(i.name), slug));
 };
 
-window.nextAvailableInstanceName = (baseName: string) => {
+export const nextAvailableInstanceName = (baseName: string): string => {
     const name = String(baseName || "").trim() || "Instance";
     let candidate = name;
     let counter = 1;
-    while (window.instanceNameTaken(candidate) && counter < 10000) {
+    while (instanceNameTaken(candidate) && counter < 10000) {
         candidate = `${name} (${counter++})`;
     }
     return candidate;
 };
 
-window.resolveInstanceFolder = (nameOrFolder: string) => {
-    const slug = window.safeDir(nameOrFolder);
-    const inst = store.allInstances.find((i) => i.name === nameOrFolder || window.sameFolderSlug(window.safeDir(i.name), slug));
-    return inst ? window.safeDir(inst.name) : slug;
+export const resolveInstanceFolder = (nameOrFolder: string): string => {
+    const slug = safeDir(nameOrFolder);
+    const inst = store.allInstances.find((i) => i.name === nameOrFolder || sameFolderSlug(safeDir(i.name), slug));
+    return inst ? safeDir(inst.name) : slug;
 };
 
-window.resolveInstanceName = (nameOrFolder: string) => {
+export const resolveInstanceName = (nameOrFolder: string): string => {
     const inst = store.allInstances.find(
-        (i) => i.name === nameOrFolder || window.sameFolderSlug(window.safeDir(i.name), window.safeDir(nameOrFolder)),
+        (i) => i.name === nameOrFolder || sameFolderSlug(safeDir(i.name), safeDir(nameOrFolder)),
     );
     return inst ? inst.name : nameOrFolder;
 };
@@ -556,14 +569,14 @@ const yieldUI = (): Promise<void> =>
         }
     });
 
-window.sanitizeHTML = (str: string) => {
+export const sanitizeHTML = (str: string): string => {
     if (!str) return "";
     const temp = document.createElement("div");
     temp.textContent = str;
     return temp.innerHTML;
 };
 
-window.fetchWithTimeout = async (resource: string | URL | Request, options: any = {}) => {
+export const fetchWithTimeout = async (resource: string | URL | Request, options: any = {}): Promise<Response> => {
     const { timeout = 30000 } = options;
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeout);
@@ -579,22 +592,22 @@ window.fetchWithTimeout = async (resource: string | URL | Request, options: any 
 
 export { sysLog, yieldUI };
 
-window.reconnectDiscord = async () => {
-    if (store.globalSettings.offlineMode || !window.isTrulyOnline) {
-        window.showToast(window.t("msg_err_offline", "Cette fonctionnalité nécessite une connexion internet."), "error");
+export const reconnectDiscord = async (): Promise<void> => {
+    if (store.globalSettings.offlineMode || !store.isTrulyOnline) {
+        showToast(t("msg_err_offline", "Cette fonctionnalité nécessite une connexion internet."), "error");
         return;
     }
-    window.showToast(t("msg_rpc_connecting", "Connexion à Discord en cours..."));
+    showToast(t("msg_rpc_connecting", "Connexion à Discord en cours..."));
     try {
         const res = await ipcInvoke("reconnect-discord");
         if (res?.success) {
-            window.showToast(t("msg_rpc_success", "Discord RPC reconnecté avec succès !"), "success");
-            if (window.updateRPC) window.updateRPC();
+            showToast(t("msg_rpc_success", "Discord RPC reconnecté avec succès !"), "success");
+            updateRPC();
         } else {
-            window.showToast(t("msg_rpc_error", "Erreur RPC : " + (res?.error || "Impossible de se connecter")), "error");
+            showToast(t("msg_rpc_error", "Erreur RPC : " + (res?.error || "Impossible de se connecter")), "error");
         }
     } catch (e: any) {
-        window.showToast(t("msg_rpc_error", "Erreur RPC : " + e.message), "error");
+        showToast(t("msg_rpc_error", "Erreur RPC : " + e.message), "error");
     }
 };
 
@@ -606,7 +619,7 @@ const BUILTIN_GALLERY_SVGS = new Set([
     "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2300aaaa'/%3E%3Ccircle cx='6' cy='6' r='2' fill='%23aaffff'/%3E%3C/svg%3E",
 ]);
 
-window.isSafeIconDataUri = (raw: string) => {
+export const isSafeIconDataUri = (raw: string): boolean => {
     if (typeof raw !== "string" || raw.length === 0 || raw.length > 3 * 1024 * 1024) return false;
     if (/["<>]/.test(raw)) return false;
     if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp);base64,[A-Za-z0-9+/=]+$/.test(raw)) return true;
@@ -615,7 +628,7 @@ window.isSafeIconDataUri = (raw: string) => {
     return false;
 };
 
-window.isPathInsideDir = (targetPath: string, parentDir: string) => {
+export const isPathInsideDir = (targetPath: string, parentDir: string): boolean => {
     if (typeof targetPath !== "string" || typeof parentDir !== "string" || !targetPath || !parentDir) return false;
     const resolveFn = pathUtils.resolve;
     let resolvedTarget = resolveFn ? resolveFn(targetPath) : targetPath;

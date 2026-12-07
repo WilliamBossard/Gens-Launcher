@@ -1,22 +1,131 @@
 import { mergeInstanceConfigFromDisk, writeInstanceMetaForCloud } from "../launch/launchCore";
-import { store } from "../store.js";
-import { sysLog, yieldUI } from "../utils.js";
+import { store } from "../store";
+import { checkOffline, escapeHTML, et, existsSafe, getHorizonWritePath, hideLoading, isPathInsideDir, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
 import { showJavaTypeModal } from "./ModalManager";
 import { hasSystemJavaForVersion } from "./settings/JavaScanner";
 import { clipboardUtils, copyImageToSandbox, fsUtils, getBootInfo, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils, writeSecureJson } from "../tauri/client";
+import { applyTranslations, populateLangDropdown } from "../lang";
+import { applyTheme } from "./theme";
+import { loadNews } from "./news";
+import { checkRealInternet, updateOfflineUIState } from "../uiCore";
+import { clearHorizonUpdateBadges, horizonScheduleCloudRefresh } from "./cloudActions";
+import { invalidateCloudCache } from "./CloudUI";
+import { selectInstance } from "./InstancesUI";
+import { checkServerStatus } from "./ServerUI";
+
+let _addCustomJava: (...args: any[]) => any = () => {};
+export function addCustomJava(...args: any[]): any {
+    return _addCustomJava(...args);
+}
+let _changeHorizonProvider: (...args: any[]) => any = () => {};
+export function changeHorizonProvider(...args: any[]): any {
+    return _changeHorizonProvider(...args);
+}
+let _checkLauncherUpdates: (...args: any[]) => any = () => {};
+export function checkLauncherUpdates(...args: any[]): any {
+    return _checkLauncherUpdates(...args);
+}
+let _cleanHorizonCloud: (...args: any[]) => any = () => {};
+export function cleanHorizonCloud(...args: any[]): any {
+    return _cleanHorizonCloud(...args);
+}
+let _closeGlobalSettings: (...args: any[]) => any = () => {};
+export function closeGlobalSettings(...args: any[]): any {
+    return _closeGlobalSettings(...args);
+}
+let _deleteJava: (...args: any[]) => any = () => {};
+export function deleteJava(...args: any[]): any {
+    return _deleteJava(...args);
+}
+let _disconnectHorizon: (...args: any[]) => any = () => {};
+export function disconnectHorizon(...args: any[]): any {
+    return _disconnectHorizon(...args);
+}
+let _downloadJavaAuto: (...args: any[]) => any = () => {};
+export function downloadJavaAuto(...args: any[]): any {
+    return _downloadJavaAuto(...args);
+}
+let _exportDiagnosticReport: (...args: any[]) => any = () => {};
+export function exportDiagnosticReport(...args: any[]): any {
+    return _exportDiagnosticReport(...args);
+}
+let _getFriendlyJavaName: (...args: any[]) => any = () => {};
+export function getFriendlyJavaName(...args: any[]): any {
+    return _getFriendlyJavaName(...args);
+}
+let _handleHorizonInstall: (...args: any[]) => any = () => {};
+export function handleHorizonInstall(...args: any[]): any {
+    return _handleHorizonInstall(...args);
+}
+let _openGlobalSettings: (...args: any[]) => any = () => {};
+export function openGlobalSettings(...args: any[]): any {
+    return _openGlobalSettings(...args);
+}
+let _refreshHorizonUI: (...args: any[]) => any = () => {};
+export function refreshHorizonUI(...args: any[]): any {
+    return _refreshHorizonUI(...args);
+}
+let _renderUpdateTab: (...args: any[]) => any = () => {};
+export function renderUpdateTab(...args: any[]): any {
+    return _renderUpdateTab(...args);
+}
+let _runHorizon: (...args: any[]) => any = () => {};
+export function runHorizon(...args: any[]): any {
+    return _runHorizon(...args);
+}
+let _runHorizonLogin: (...args: any[]) => any = () => {};
+export function runHorizonLogin(...args: any[]): any {
+    return _runHorizonLogin(...args);
+}
+let _saveDefaultOptions: (...args: any[]) => any = () => {};
+export function saveDefaultOptions(...args: any[]): any {
+    return _saveDefaultOptions(...args);
+}
+let _saveDefaultServers: (...args: any[]) => any = () => {};
+export function saveDefaultServers(...args: any[]): any {
+    return _saveDefaultServers(...args);
+}
+let _saveGlobalSettings: (...args: any[]) => any = () => {};
+export function saveGlobalSettings(...args: any[]): any {
+    return _saveGlobalSettings(...args);
+}
+let _saveHorizonConfig: (...args: any[]) => any = () => {};
+export function saveHorizonConfig(...args: any[]): any {
+    return _saveHorizonConfig(...args);
+}
+let _scanJavaVersions: (...args: any[]) => any = () => {};
+export function scanJavaVersions(...args: any[]): any {
+    return _scanJavaVersions(...args);
+}
+let _startLauncherUpdate: (...args: any[]) => any = () => {};
+export function startLauncherUpdate(...args: any[]): any {
+    return _startLauncherUpdate(...args);
+}
+let _switchTabGlob: (...args: any[]) => any = () => {};
+export function switchTabGlob(...args: any[]): any {
+    return _switchTabGlob(...args);
+}
+let _toggleDeltaThresholdRow: (...args: any[]) => any = () => {};
+export function toggleDeltaThresholdRow(...args: any[]): any {
+    return _toggleDeltaThresholdRow(...args);
+}
+let _updateJavaButtonsDisplay: (...args: any[]) => any = () => {};
+export function updateJavaButtonsDisplay(...args: any[]): any {
+    return _updateJavaButtonsDisplay(...args);
+}
+
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
 const $ = (id: string): any => document.getElementById(id);
-const translate = (k: string, fallback = ""): string => (window.t ? window.t(k, fallback) : fallback || k);
+const translate = (k: string, fallback = ""): string => (t ? t(k, fallback) : fallback || k);
 
 export function setupSettings(): void {
     let _javaScanDone = false;
     let _javaScanInProgress = false;
 
-    window.showJavaTypeModal = (version: any) => showJavaTypeModal(version, window.t);
 
-    window.updateJavaButtonsDisplay = async () => {
+    _updateJavaButtonsDisplay = async () => {
         let cachedScanRes: any = null;
         const javaVersions = [25, 21, 17, 8];
         const managedStatus: Record<string, boolean> = await ipcInvoke("get-managed-java-status", { versions: javaVersions })
@@ -38,7 +147,7 @@ export function setupSettings(): void {
                 }
             }
             btn.onclick = null;
-            const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
+            const isOffline = store.globalSettings.offlineMode || !store.isTrulyOnline;
 
             if (isLauncherInstalled) {
                 btn.setAttribute("data-i18n", "btn_java_delete");
@@ -48,7 +157,7 @@ export function setupSettings(): void {
                 btn.disabled = false;
                 btn.style.cursor = "pointer";
                 btn.classList.remove("offline-disabled");
-                btn.onclick = () => window.deleteJava(v);
+                btn.onclick = () => deleteJava(v);
             } else if (isSystemInstalled) {
                 btn.setAttribute("data-i18n", "btn_java_installed");
                 btn.textContent = translate("btn_java_installed", "Installé (Système)");
@@ -67,21 +176,21 @@ export function setupSettings(): void {
                 if (isOffline) {
                     btn.classList.add("offline-disabled");
                     btn.onclick = () => {
-                        if (window.showToast) window.showToast(window.t("msg_err_offline", "Cette fonctionnalité nécessite une connexion internet."), "error");
+                        showToast(t("msg_err_offline", "Cette fonctionnalité nécessite une connexion internet."), "error");
                     };
                 } else {
                     btn.classList.remove("offline-disabled");
-                    btn.onclick = () => window.downloadJavaAuto(v);
+                    btn.onclick = () => downloadJavaAuto(v);
                 }
             }
         }
     };
 
-    window.openGlobalSettings = () => {
+    _openGlobalSettings = () => {
         $("modal-settings").style.display = "flex";
         $("current-app-version").textContent = getBootInfo().version || "1.0.0";
-        window.renderUpdateTab();
-        if (window.populateLangDropdown) window.populateLangDropdown();
+        renderUpdateTab();
+        populateLangDropdown();
         $("global-ram-input").value = store.globalSettings.defaultRam;
         $("global-ram-slider").value = store.globalSettings.defaultRam;
         $("global-cf-api").value = store.globalSettings.cfApiKey || "";
@@ -127,17 +236,17 @@ export function setupSettings(): void {
             });
             srvSelect.appendChild(frag);
         }
-        window.switchTabGlob("tab-glob-gen");
+        switchTabGlob("tab-glob-gen");
         document.querySelectorAll("#modal-settings .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
         setTimeout(() => {
-            window.scanJavaVersions("global-java", true, false, store.globalSettings.defaultJavaPath);
-            window.updateJavaButtonsDisplay();
+            scanJavaVersions("global-java", true, false, store.globalSettings.defaultJavaPath);
+            updateJavaButtonsDisplay();
         }, 0);
     };
 
-    window.closeGlobalSettings = () => {
+    _closeGlobalSettings = () => {
         document.querySelectorAll("#modal-settings .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
@@ -149,17 +258,17 @@ export function setupSettings(): void {
             try {
                 if (store.globalSettings.cfApiKey) {
                     await writeSecureJson(store.cfApiKeyFile, { cfApiKey: store.globalSettings.cfApiKey });
-                } else if (await window.existsSafe(store.cfApiKeyFile)) {
+                } else if (await existsSafe(store.cfApiKeyFile)) {
                     await fs.promises.rm(store.cfApiKeyFile, { force: true });
                 }
             } catch (secErr: any) {
                 console.warn("Impossible de chiffrer la clé API CurseForge:", secErr?.message || secErr);
             }
         }
-        await window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
     };
 
-    window.saveGlobalSettings = async () => {
+    _saveGlobalSettings = async () => {
         let rawRam = parseInt($("global-ram-input").value, 10) || 4096;
         if (rawRam < 128) rawRam = rawRam * 1024;
         store.globalSettings.defaultRam = Math.max(1024, rawRam);
@@ -177,21 +286,21 @@ export function setupSettings(): void {
         if ($("global-fast-verify")) store.globalSettings.fastSizeOnly = $("global-fast-verify").value === "true";
         ipcSend("set-auto-download", store.globalSettings.autoDownloadUpdates);
         ipcSend("set-offline-mode", store.globalSettings.offlineMode);
-        if (window.updateOfflineUIState) window.updateOfflineUIState();
-        if (!store.globalSettings.offlineMode && window.checkRealInternet) window.checkRealInternet();
-        if (window.checkServerStatus) window.checkServerStatus();
+        updateOfflineUIState();
+        if (!store.globalSettings.offlineMode && checkRealInternet) checkRealInternet();
+        checkServerStatus();
 
         const newsContainer = $("news-container");
         if (newsContainer) {
             if (store.globalSettings.enableNewsBanner === false) {
                 newsContainer.style.display = "none";
-            } else if (window.loadNews) {
-                window.loadNews();
+            } else if (loadNews) {
+                loadNews();
             }
         }
 
         const isManagedBgFile = (candidatePath: string): boolean => {
-            if (!candidatePath || !window.isPathInsideDir(candidatePath, store.dataDir)) return false;
+            if (!candidatePath || !isPathInsideDir(candidatePath, store.dataDir)) return false;
             const resolvedCand = path.resolve(candidatePath);
             const resolvedRoot = path.resolve(store.dataDir);
             const sameDir =
@@ -204,7 +313,7 @@ export function setupSettings(): void {
         let bgPath = $("global-bg-path").value.trim();
         const prevBg = store.globalSettings.theme?.bg || "";
         if (bgPath) {
-            if (!window.isPathInsideDir(bgPath, store.dataDir)) {
+            if (!isPathInsideDir(bgPath, store.dataDir)) {
                 const result = await copyImageToSandbox(bgPath, "background_copy");
                 if (result.success) {
                     if (prevBg && isManagedBgFile(prevBg) && prevBg !== result.destPath) {
@@ -216,7 +325,7 @@ export function setupSettings(): void {
                     }
                     bgPath = result.destPath;
                 } else {
-                    window.showToast(translate("msg_err_bg_type", "Format d'image non supporté ou invalide."), "error");
+                    showToast(translate("msg_err_bg_type", "Format d'image non supporté ou invalide."), "error");
                     bgPath = prevBg;
                 }
             }
@@ -240,58 +349,57 @@ export function setupSettings(): void {
             panelOpacity: Math.max(0.1, Math.min(1, Number.isNaN(rawOp) ? 0.6 : rawOp)),
         };
         await persistSettingsAndCfKey();
-        if (window.updateNetworkUI) window.updateNetworkUI();
-        if (store.selectedInstanceIdx !== null) window.selectInstance(store.selectedInstanceIdx);
-        else if (window.applyTheme) window.applyTheme();
-        window.closeGlobalSettings();
+        if (store.selectedInstanceIdx !== null) selectInstance(store.selectedInstanceIdx);
+        else applyTheme();
+        closeGlobalSettings();
     };
 
-    window.saveDefaultOptions = async () => {
+    _saveDefaultOptions = async () => {
         const idx = $("global-options-source").value;
         if (idx === "none") {
             await ipcInvoke("set-default-instance-profile", { kind: "options", instanceDir: null });
             store.globalSettings.defaultOptionsInstance = null;
             await persistSettingsAndCfKey();
-            window.showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
+            showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
             return;
         }
         if (idx === "") return;
         const inst = store.allInstances[idx];
-        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instDir = path.join(store.instancesRoot, safeDir(inst.name));
         const ok = await ipcInvoke("set-default-instance-profile", { kind: "options", instanceDir: instDir });
         if (ok) {
             store.globalSettings.defaultOptionsInstance = inst.name;
             await persistSettingsAndCfKey();
-            window.showToast(translate("msg_options_saved", "Options sauvegardées avec succès"), "success");
+            showToast(translate("msg_options_saved", "Options sauvegardées avec succès"), "success");
         } else {
-            window.showToast(translate("msg_no_options_found", "Aucun options.txt trouvé. Lancez le jeu au moins une fois !"), "error");
+            showToast(translate("msg_no_options_found", "Aucun options.txt trouvé. Lancez le jeu au moins une fois !"), "error");
         }
     };
 
-    window.saveDefaultServers = async () => {
+    _saveDefaultServers = async () => {
         const idx = $("global-servers-source").value;
         if (idx === "none") {
             await ipcInvoke("set-default-instance-profile", { kind: "servers", instanceDir: null });
             store.globalSettings.defaultServersInstance = null;
             await persistSettingsAndCfKey();
-            window.showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
+            showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
             return;
         }
         if (idx === "") return;
         const inst = store.allInstances[parseInt(idx, 10)];
         if (!inst) return;
-        const instDir = path.join(store.instancesRoot, window.safeDir(inst.name));
+        const instDir = path.join(store.instancesRoot, safeDir(inst.name));
         const ok = await ipcInvoke("set-default-instance-profile", { kind: "servers", instanceDir: instDir });
         if (ok) {
             store.globalSettings.defaultServersInstance = inst.name;
             await persistSettingsAndCfKey();
-            window.showToast(translate("msg_profile_saved", "Profil sauvegardé !"), "success");
+            showToast(translate("msg_profile_saved", "Profil sauvegardé !"), "success");
         } else {
-            window.showToast(translate("msg_no_options_found", "Aucun servers.dat trouvé. Lancez le jeu au moins une fois !"), "error");
+            showToast(translate("msg_no_options_found", "Aucun servers.dat trouvé. Lancez le jeu au moins une fois !"), "error");
         }
     };
 
-    window.addCustomJava = (input: HTMLInputElement, selectId: string) => {
+    _addCustomJava = (input: HTMLInputElement, selectId: string) => {
         const file = input.files?.[0];
         if (!file) return;
         const filePath = typeof file === "string" ? file : getFilePath(file);
@@ -299,7 +407,7 @@ export function setupSettings(): void {
         const baseName = pathUtils.basename(filePath).toLowerCase();
         const validNames = ["java", "javaw", "java.exe", "javaw.exe"];
         if (!validNames.includes(baseName)) {
-            window.showToast(translate("msg_err_java", "Erreur Java") + ` : "${baseName}" n'est pas un exécutable Java valide.`, "error");
+            showToast(translate("msg_err_java", "Erreur Java") + ` : "${baseName}" n'est pas un exécutable Java valide.`, "error");
             return;
         }
         const selectEl = $(selectId) as HTMLSelectElement | null;
@@ -308,13 +416,13 @@ export function setupSettings(): void {
         if (!exists) {
             const opt = document.createElement("option");
             opt.value = filePath;
-            opt.textContent = window.getFriendlyJavaName(filePath) + translate("lbl_manual", " (Manuel)");
+            opt.textContent = getFriendlyJavaName(filePath) + translate("lbl_manual", " (Manuel)");
             selectEl.appendChild(opt);
         }
         selectEl.value = filePath;
     };
 
-    window.getFriendlyJavaName = (jPath: string) => {
+    _getFriendlyJavaName = (jPath: string) => {
         if (!jPath || jPath === "javaw") return translate("opt_java_sys_default");
         let name = "Java";
         const jPathLower = jPath.toLowerCase();
@@ -337,7 +445,7 @@ export function setupSettings(): void {
         return `${name} (${source})`;
     };
 
-    window.scanJavaVersions = async (targetSelectId = null, silent = false, forceRescan = true, targetValue = null) => {
+    _scanJavaVersions = async (targetSelectId = null, silent = false, forceRescan = true, targetValue = null) => {
         if (_javaScanInProgress) return;
         _javaScanInProgress = true;
         try {
@@ -352,8 +460,8 @@ export function setupSettings(): void {
             }
             selectEl.innerHTML =
                 selectId === "global-java"
-                    ? `<option value="javaw">${window.et("opt_java_sys")}</option>`
-                    : `<option value="">${window.et("opt_java_global")}</option><option value="javaw">${window.et("opt_java_sys")}</option>`;
+                    ? `<option value="javaw">${et("opt_java_sys")}</option>`
+                    : `<option value="">${et("opt_java_global")}</option><option value="javaw">${et("opt_java_sys")}</option>`;
 
             let found = 0;
             try {
@@ -362,7 +470,7 @@ export function setupSettings(): void {
                     for (const full of result.paths) {
                         const opt = document.createElement("option");
                         opt.value = full;
-                        opt.textContent = window.getFriendlyJavaName(full);
+                        opt.textContent = getFriendlyJavaName(full);
                         selectEl.appendChild(opt);
                         found++;
                     }
@@ -376,14 +484,14 @@ export function setupSettings(): void {
                 if (!exists) {
                     const opt = document.createElement("option");
                     opt.value = savedValue;
-                    opt.textContent = window.getFriendlyJavaName(savedValue) + window.t("lbl_manual", " (Manuel)");
+                    opt.textContent = getFriendlyJavaName(savedValue) + t("lbl_manual", " (Manuel)");
                     selectEl.appendChild(opt);
                 }
             }
 
             selectEl.value = savedValue || selectEl.value;
             _javaScanDone = true;
-            if (!silent) window.showToast(`${found} ${translate("msg_java_found")}`, "info");
+            if (!silent) showToast(`${found} ${translate("msg_java_found")}`, "info");
             $("status-text").textContent = translate("status_ready", "Prêt");
         } finally {
             _javaScanInProgress = false;
@@ -392,13 +500,13 @@ export function setupSettings(): void {
 
     let _downloadJavaInProgress = false;
 
-    window.deleteJava = async (version: any) => {
+    _deleteJava = async (version: any) => {
         const confirmMsg = translate("msg_delete_java_confirm", "Voulez-vous vraiment supprimer Java {version} de votre PC ?").replace(
             "{version}",
             String(version),
         );
-        if (await window.showCustomConfirm(confirmMsg, true)) {
-            window.showLoading(translate("msg_deleting", "Suppression en cours..."));
+        if (await showCustomConfirm(confirmMsg, true)) {
+            showLoading(translate("msg_deleting", "Suppression en cours..."));
             await yieldUI();
             try {
                 const delRes = await ipcInvoke("java:delete", { version: Number(version) });
@@ -413,26 +521,26 @@ export function setupSettings(): void {
                     store.globalSettings.defaultJavaPath = "javaw";
                     await persistSettingsAndCfKey();
                 }
-                window.showToast(translate("msg_java_deleted", "Java {version} a été supprimé.").replace("{version}", String(version)), "success");
-                window.updateJavaButtonsDisplay();
-                if (window.scanJavaVersions) window.scanJavaVersions("global-java", true, true);
+                showToast(translate("msg_java_deleted", "Java {version} a été supprimé.").replace("{version}", String(version)), "success");
+                updateJavaButtonsDisplay();
+                scanJavaVersions("global-java", true, true);
             } catch (e: any) {
-                window.showToast(translate("msg_err_delete", "Erreur : ") + e.message, "error");
+                showToast(translate("msg_err_delete", "Erreur : ") + e.message, "error");
             } finally {
-                window.hideLoading();
+                hideLoading();
             }
         }
     };
 
-    window.downloadJavaAuto = async (version = 21) => {
+    _downloadJavaAuto = async (version = 21) => {
         if (_downloadJavaInProgress) {
-            window.showToast(translate("msg_java_already_installing", "Une installation Java est déjà en cours."), "info");
+            showToast(translate("msg_java_already_installing", "Une installation Java est déjà en cours."), "info");
             return null;
         }
-        const type = await window.showJavaTypeModal(version);
+        const type = await showJavaTypeModal(version);
         if (!type) return null;
         _downloadJavaInProgress = true;
-        window.showLoading(translate("msg_dl_java", "Téléchargement de Java") + ` ${version} (${type.toUpperCase()})...`);
+        showLoading(translate("msg_dl_java", "Téléchargement de Java") + ` ${version} (${type.toUpperCase()})...`);
         await yieldUI();
         const progressId = `java-${type}-${version}-${Date.now()}`;
         const unsubscribeDl = ipcOn("download-progress", (p: any) => {
@@ -452,28 +560,28 @@ export function setupSettings(): void {
                 throw new Error(installRes?.error || translate("msg_err_java_not_found", "Exécutable Java introuvable."));
             }
             const exePath = installRes.exePath;
-            window.showToast(translate("msg_java_installed_success", "Java installé avec succès !"), "success");
-            window.updateJavaButtonsDisplay();
-            if (window.scanJavaVersions) {
-                window.scanJavaVersions("global-java", true, true).then(() => {
+            showToast(translate("msg_java_installed_success", "Java installé avec succès !"), "success");
+            updateJavaButtonsDisplay();
+            if (scanJavaVersions) {
+                scanJavaVersions("global-java", true, true).then(() => {
                     const javaSelect = $("global-java");
                     if (javaSelect) javaSelect.value = exePath;
                 });
             }
             return exePath;
         } catch (e: any) {
-            window.showToast(translate("msg_err_java", "Erreur Java") + " : " + e.message, "error");
+            showToast(translate("msg_err_java", "Erreur Java") + " : " + e.message, "error");
             return null;
         } finally {
             if (unsubscribeDl) unsubscribeDl();
             const percentElement = $("loading-percent");
             if (percentElement) percentElement.textContent = "";
             _downloadJavaInProgress = false;
-            window.hideLoading();
+            hideLoading();
         }
     };
 
-    window.checkLauncherUpdates = async () => {
+    _checkLauncherUpdates = async () => {
         const statusDiv = $("update-status");
         if (statusDiv) statusDiv.textContent = translate("msg_check_updates");
         try {
@@ -484,25 +592,25 @@ export function setupSettings(): void {
         }
     };
 
-    window.exportDiagnosticReport = async () => {
+    _exportDiagnosticReport = async () => {
         const btn = $("btn-export-diagnostic");
         if (btn) btn.disabled = true;
         try {
             const res = await ipcInvoke("system:export-diagnostic");
             if (res?.canceled) return;
             if (res?.success) {
-                window.showToast(translate("msg_diagnostic_exported", "Rapport de diagnostic exporté avec succès."), "success");
+                showToast(translate("msg_diagnostic_exported", "Rapport de diagnostic exporté avec succès."), "success");
             } else {
-                window.showToast(res?.error || translate("msg_diagnostic_error", "Impossible d'exporter le diagnostic."), "error");
+                showToast(res?.error || translate("msg_diagnostic_error", "Impossible d'exporter le diagnostic."), "error");
             }
         } catch (e: any) {
-            window.showToast(e?.message || "Erreur export diagnostic", "error");
+            showToast(e?.message || "Erreur export diagnostic", "error");
         } finally {
             if (btn) btn.disabled = false;
         }
     };
 
-    window.renderUpdateTab = () => {
+    _renderUpdateTab = () => {
         const container = $("update-available-container");
         const tabBadge = $("updates-tab-badge");
         const checkBtn = $("btn-check-launcher");
@@ -520,7 +628,7 @@ export function setupSettings(): void {
         }
     };
 
-    window.startLauncherUpdate = async () => {
+    _startLauncherUpdate = async () => {
         const btn = $("btn-start-update");
         const statusDiv = $("update-status");
         if (btn) btn.disabled = true;
@@ -529,7 +637,7 @@ export function setupSettings(): void {
             return;
         }
 
-        const isLinuxDeb = getBootInfo().platform === "linux" && !window._isAppImage;
+        const isLinuxDeb = getBootInfo().platform === "linux" && !store._isAppImage;
         if (isLinuxDeb) {
             if (statusDiv) statusDiv.textContent = translate("msg_update_apt_starting", "Installation APT en cours...");
             try {
@@ -547,7 +655,7 @@ export function setupSettings(): void {
                     const errMsg = result?.error ? result.error : "Erreur inconnue";
                     if (statusDiv) statusDiv.textContent = translate("msg_update_apt_error", "Erreur APT : ") + errMsg;
                     if (btn) btn.disabled = false;
-                    window.showToast(translate("msg_update_apt_error", "Erreur lors de la mise à jour APT"), "error");
+                    showToast(translate("msg_update_apt_error", "Erreur lors de la mise à jour APT"), "error");
                 }
             } catch (e: any) {
                 if (statusDiv) statusDiv.textContent = "Erreur : " + e.message;
@@ -593,8 +701,8 @@ export function setupHorizonSettings(): void {
             });
             return doc.body.innerHTML;
         } catch (_) {
-            return typeof window !== "undefined" && typeof window.escapeHTML === "function"
-                ? window.escapeHTML(html)
+            return typeof window !== "undefined" && typeof escapeHTML === "function"
+                ? escapeHTML(html)
                 : String(html).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] || ch));
         }
     };
@@ -613,7 +721,7 @@ export function setupHorizonSettings(): void {
 
     let _horizonUiSeq = 0;
 
-    window.refreshHorizonUI = async () => {
+    _refreshHorizonUI = async () => {
         const container = $("horizon-container");
         if (!container) return;
         const seq = ++_horizonUiSeq;
@@ -626,32 +734,32 @@ export function setupHorizonSettings(): void {
                     <p class="u-s302">${translate("horizon_install_desc", "Installez Gens Horizon pour sauvegarder automatiquement vos mondes.")}</p>
                     <button id="btn-horizon-install-cta" class="btn-primary u-s303">${translate("btn_install_horizon", "Installer Horizon")}</button>
                 </div>`;
-            container.querySelector("#btn-horizon-install-cta")?.addEventListener("click", () => window.handleHorizonInstall());
+            container.querySelector("#btn-horizon-install-cta")?.addEventListener("click", () => handleHorizonInstall());
             return;
         }
         const hSettings = await ipcInvoke("get-horizon-settings");
         if (seq !== _horizonUiSeq) return;
 
-        window.saveHorizonConfig = async (key: string, value: any) => {
+        _saveHorizonConfig = async (key: string, value: any) => {
             let val = value;
             if (value === "true") val = true;
             if (value === "false") val = false;
             hSettings[key] = val;
             const res = await ipcInvoke("save-horizon-settings", hSettings);
             if (res.success) {
-                window.invalidateCloudCache?.();
+                invalidateCloudCache();
                 if (key === "systemEnabled") {
                     store.horizonActive = val === true;
-                    window.refreshHorizonUI();
+                    refreshHorizonUI();
                 } else if (key === "provider") {
-                    window.refreshHorizonUI();
+                    refreshHorizonUI();
                 } else {
-                    window.showToast(translate("horizon_setting_saved", "Paramètre enregistré"), "success");
+                    showToast(translate("horizon_setting_saved", "Paramètre enregistré"), "success");
                 }
             }
         };
 
-        window.toggleDeltaThresholdRow = () => {
+        _toggleDeltaThresholdRow = () => {
             const modeSelect = $("select-horizon-sync-mode");
             const row = $("delta-threshold-row");
             if (modeSelect && row) {
@@ -660,15 +768,15 @@ export function setupHorizonSettings(): void {
         };
 
         const isEnabled = hSettings.systemEnabled === true || hSettings.systemEnabled === "true";
-        const isOffline = store.globalSettings.offlineMode || !window.isTrulyOnline;
+        const isOffline = store.globalSettings.offlineMode || !store.isTrulyOnline;
         const statusText = isOffline
             ? translate("horizon_offline", "Désactivé (Hors-Ligne)")
             : isEnabled
               ? translate("horizon_active", "Service Horizon Actif")
               : translate("horizon_inactive", "Service Horizon Inactif");
-        const safeStatusText = window.escapeHTML(statusText);
-        const safeLocalVer = window.escapeHTML(status.localVersion || "?");
-        const safeLatestVer = window.escapeHTML(status.latestVersion || "");
+        const safeStatusText = escapeHTML(statusText);
+        const safeLocalVer = escapeHTML(status.localVersion || "?");
+        const safeLatestVer = escapeHTML(status.latestVersion || "");
         const currentProvider = status.provider || "google";
         let linkBtnHTML = "";
         if (status.linked) {
@@ -687,25 +795,25 @@ export function setupHorizonSettings(): void {
             `;
         }
 
-        window.disconnectHorizon = async () => {
+        _disconnectHorizon = async () => {
             const confirmMsg = translate(
                 "msg_disconnect_horizon",
                 "Voulez-vous vraiment déconnecter votre compte Cloud ?\n\n(Le jeton d'accès sera supprimé de votre PC).",
             );
-            if (await window.showCustomConfirm(confirmMsg, true)) {
+            if (await showCustomConfirm(confirmMsg, true)) {
                 try {
                     const provider = currentProvider || "google";
                     const res = await ipcInvoke("horizon:disconnect", { provider });
                     if (!res?.success) {
                         throw new Error(res?.error || "Échec de la déconnexion Horizon.");
                     }
-                    window._lastQuotaHtml = "";
-                    window._lastCloudGridHtml = "";
-                    window._cloudRichData = [];
-                    window.showToast(translate("horizon_disconnected_success", "Compte Cloud déconnecté avec succès."), "success");
-                    await window.refreshHorizonUI();
+                    store._lastQuotaHtml = "";
+                    store._lastCloudGridHtml = "";
+                    store._cloudRichData = [];
+                    showToast(translate("horizon_disconnected_success", "Compte Cloud déconnecté avec succès."), "success");
+                    await refreshHorizonUI();
                 } catch (e: any) {
-                    window.showToast(window.t("msg_err_disconnect", "Erreur lors de la déconnexion : ") + e.message, "error");
+                    showToast(t("msg_err_disconnect", "Erreur lors de la déconnexion : ") + e.message, "error");
                 }
             }
         };
@@ -723,7 +831,7 @@ export function setupHorizonSettings(): void {
             return pat >= 3;
         })();
         const req143Badge = !isHorizonAtLeast143
-            ? ` <span class="u-s314">(${window.escapeHTML(translate("horizon_requires_143", "Requiert Horizon v1.4.3+"))})</span>`
+            ? ` <span class="u-s314">(${escapeHTML(translate("horizon_requires_143", "Requiert Horizon v1.4.3+"))})</span>`
             : "";
 
         let html = `
@@ -778,7 +886,7 @@ export function setupHorizonSettings(): void {
                         <label class="u-s325">${translate("horizon_delta_threshold", "Auto-repack after N deltas")}</label>
                         <div class="ram-help-icon custom-tooltip-trigger u-s326"
                             data-i18n-tooltip="horizon_delta_threshold_help"
-                            data-tooltip="${window.escapeHTML(translate("horizon_delta_threshold_help", "In incremental mode, each change creates a delta file. When the delta count reaches this threshold, Horizon automatically creates a new full backup and removes old deltas. This prevents unlimited accumulation and keeps restores fast. Recommended value: 10."))}"
+                            data-tooltip="${escapeHTML(translate("horizon_delta_threshold_help", "In incremental mode, each change creates a delta file. When the delta count reaches this threshold, Horizon automatically creates a new full backup and removes old deltas. This prevents unlimited accumulation and keeps restores fast. Recommended value: 10."))}"
                         >?</div>
                     </div>
                     <div class="u-s016">
@@ -818,7 +926,7 @@ export function setupHorizonSettings(): void {
                     <label class="u-s325">${translate("horizon_opt_verify_integrity", "Vérifier l'intégrité SHA-1 avant lancement")}</label>
                     <div class="ram-help-icon custom-tooltip-trigger u-s326"
                         data-i18n-tooltip="horizon_opt_verify_integrity_help"
-                        data-tooltip="${window.escapeHTML(translate("horizon_opt_verify_integrity_help", "Contrôle l'empreinte SHA-1 de tous les fichiers du jeu avant le lancement et répare automatiquement tout fichier corrompu (même à taille identique)."))}"
+                        data-tooltip="${escapeHTML(translate("horizon_opt_verify_integrity_help", "Contrôle l'empreinte SHA-1 de tous les fichiers du jeu avant le lancement et répare automatiquement tout fichier corrompu (même à taille identique)."))}"
                     >?</div>
                 </div>
                 <select id="select-horizon-verify-integrity" class="u-s323">
@@ -831,7 +939,7 @@ export function setupHorizonSettings(): void {
                     <label class="u-s325">${translate("horizon_opt_dry_run", "Prévisualiser avant Sync / Clean (Dry-Run)")}${req143Badge}</label>
                     <div class="ram-help-icon custom-tooltip-trigger u-s326"
                         data-i18n-tooltip="horizon_opt_dry_run_help"
-                        data-tooltip="${window.escapeHTML(translate("horizon_opt_dry_run_help", "Simule la synchronisation avant de toucher au disque et affiche le nombre de deltas/archives à télécharger pour confirmation. Requiert Horizon v1.4.3+."))}"
+                        data-tooltip="${escapeHTML(translate("horizon_opt_dry_run_help", "Simule la synchronisation avant de toucher au disque et affiche le nombre de deltas/archives à télécharger pour confirmation. Requiert Horizon v1.4.3+."))}"
                     >?</div>
                 </div>
                 <select id="select-horizon-dry-run" class="u-s323" ${!isHorizonAtLeast143 ? "disabled" : ""}>
@@ -844,7 +952,7 @@ export function setupHorizonSettings(): void {
                     <label class="u-s325">${translate("horizon_opt_e2e", "Chiffrement de bout en bout (E2E)")}${req143Badge}</label>
                     <div class="ram-help-icon custom-tooltip-trigger u-s326"
                         data-i18n-tooltip="horizon_opt_e2e_help"
-                        data-tooltip="${window.escapeHTML(translate("horizon_opt_e2e_help", "Chiffre vos sauvegardes sur votre PC en AES-256-GCM avant l'envoi. Votre passphrase reste uniquement sur vos appareils ; conservez-la pour déchiffrer vos mondes sur un nouveau PC. Requiert Horizon v1.4.3+."))}"
+                        data-tooltip="${escapeHTML(translate("horizon_opt_e2e_help", "Chiffre vos sauvegardes sur votre PC en AES-256-GCM avant l'envoi. Votre passphrase reste uniquement sur vos appareils ; conservez-la pour déchiffrer vos mondes sur un nouveau PC. Requiert Horizon v1.4.3+."))}"
                     >?</div>
                 </div>
                 <select id="select-horizon-e2e" class="u-s323" ${!isHorizonAtLeast143 ? "disabled" : ""}>
@@ -862,7 +970,7 @@ export function setupHorizonSettings(): void {
                     <label class="u-s325">${translate("horizon_opt_selective", "Sauvegarde sélective par instance")}${req143Badge}</label>
                     <div class="ram-help-icon custom-tooltip-trigger u-s326"
                         data-i18n-tooltip="horizon_opt_selective_help"
-                        data-tooltip="${window.escapeHTML(translate("horizon_opt_selective_help", "Débloque un sélecteur de profil simplifié dans les paramètres de chaque instance (Complet, Essentiel, Mondes uniquement, ou Mondes, Mods & Packs) pour économiser de l'espace Cloud. Requiert Horizon v1.4.3+."))}"
+                        data-tooltip="${escapeHTML(translate("horizon_opt_selective_help", "Débloque un sélecteur de profil simplifié dans les paramètres de chaque instance (Complet, Essentiel, Mondes uniquement, ou Mondes, Mods & Packs) pour économiser de l'espace Cloud. Requiert Horizon v1.4.3+."))}"
                     >?</div>
                 </div>
                 <select id="select-horizon-selective" class="u-s323" ${!isHorizonAtLeast143 ? "disabled" : ""}>
@@ -873,7 +981,7 @@ export function setupHorizonSettings(): void {
             </div>
             <div class="u-s333">
                 <div id="horizon-quota-zone" class="u-s334">
-                    ${window._lastQuotaHtml || `<div class="u-s335">${translate("msg_loading", "Chargement...")}</div>`}
+                    ${store._lastQuotaHtml || `<div class="u-s335">${translate("msg_loading", "Chargement...")}</div>`}
                 </div>
                 <div class="u-s336">
                     <button id="btn-horizon-clean-cloud" class="btn-secondary u-s337">
@@ -888,51 +996,51 @@ export function setupHorizonSettings(): void {
             <div class="u-s333">
                 <div class="u-s339">${translate("horizon_cloud_instances", "Vos Instances Cloud")}</div>
                 <div id="horizon-cloud-grid" class="instances-grid">
-                    ${window._lastCloudGridHtml ? window._lastCloudGridHtml : `<div class="u-s040">${translate("msg_loading", "Chargement...")}</div>`}
+                    ${store._lastCloudGridHtml ? store._lastCloudGridHtml : `<div class="u-s040">${translate("msg_loading", "Chargement...")}</div>`}
                 </div>
             </div>`;
         }
         container.innerHTML = sanitizeHtmlForCsp(html);
         bindSafeCloudIconFallbacks(container);
 
-        container.querySelector("#btn-horizon-disconnect")?.addEventListener("click", () => window.disconnectHorizon());
-        container.querySelector("#btn-horizon-link")?.addEventListener("click", () => window.runHorizonLogin($("horizon-provider-select")?.value));
+        container.querySelector("#btn-horizon-disconnect")?.addEventListener("click", () => disconnectHorizon());
+        container.querySelector("#btn-horizon-link")?.addEventListener("click", () => runHorizonLogin($("horizon-provider-select")?.value));
         container.querySelector("#btn-horizon-update")?.addEventListener("click", (e: Event) => {
-            if (window.checkOffline?.(e)) return;
-            window.handleHorizonInstall();
+            if (checkOffline(e)) return;
+            handleHorizonInstall();
         });
         container
             .querySelector("#select-horizon-system-enabled")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("systemEnabled", e.target.value));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("systemEnabled", e.target.value));
         container
             .querySelector("#horizon-provider-select")
-            ?.addEventListener("change", (e: any) => window.changeHorizonProvider(e.target.value));
+            ?.addEventListener("change", (e: any) => changeHorizonProvider(e.target.value));
         container.querySelector("#select-horizon-sync-mode")?.addEventListener("change", (e: any) => {
-            window.saveHorizonConfig("syncMode", e.target.value);
-            window.toggleDeltaThresholdRow();
+            saveHorizonConfig("syncMode", e.target.value);
+            toggleDeltaThresholdRow();
         });
         container
             .querySelector("#horizon-delta-threshold")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("deltaCleanupThreshold", parseInt(e.target.value, 10) || 10));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("deltaCleanupThreshold", parseInt(e.target.value, 10) || 10));
         container
             .querySelector("#select-horizon-auto-sync")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("autoSync", e.target.value));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("autoSync", e.target.value));
         container
             .querySelector("#select-horizon-auto-upload")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("autoUpload", e.target.value));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("autoUpload", e.target.value));
         container
             .querySelector("#horizon-max-retries")
             ?.addEventListener("change", (e: any) =>
-                window.saveHorizonConfig("maxRetries", Math.max(0, Math.min(10, parseInt(e.target.value, 10) || 0))),
+                saveHorizonConfig("maxRetries", Math.max(0, Math.min(10, parseInt(e.target.value, 10) || 0))),
             );
         container
             .querySelector("#select-horizon-verify-integrity")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("verifyIntegrityOnLaunch", e.target.value));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("verifyIntegrityOnLaunch", e.target.value));
         container
             .querySelector("#select-horizon-dry-run")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("dryRunPreview", e.target.value));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("dryRunPreview", e.target.value));
         container.querySelector("#select-horizon-e2e")?.addEventListener("change", async (e: any) => {
-            await window.saveHorizonConfig("e2eEncryption", e.target.value);
+            await saveHorizonConfig("e2eEncryption", e.target.value);
             const actBox = $("horizon-e2e-actions");
             if (actBox) {
                 actBox.className = e.target.value === "true" ? "u-s016" : "is-hidden";
@@ -940,38 +1048,38 @@ export function setupHorizonSettings(): void {
         });
         container
             .querySelector("#select-horizon-selective")
-            ?.addEventListener("change", (e: any) => window.saveHorizonConfig("selectiveSync", e.target.value));
+            ?.addEventListener("change", (e: any) => saveHorizonConfig("selectiveSync", e.target.value));
         container.querySelector("#btn-horizon-set-e2e")?.addEventListener("click", async () => {
             const inp = $("horizon-e2e-passphrase-input") as HTMLInputElement | null;
             const pass = inp ? inp.value.trim() : "";
             const res = await ipcInvoke("horizon:set-e2e-key", { passphrase: pass });
             if (res?.success) {
                 if (inp) inp.value = "";
-                window.showToast(`${translate("horizon_e2e_saved", "Clé E2E enregistrée et protégée localement.")}`, "success");
+                showToast(`${translate("horizon_e2e_saved", "Clé E2E enregistrée et protégée localement.")}`, "success");
             } else {
-                window.showToast(res?.error || "Erreur E2E", "error");
+                showToast(res?.error || "Erreur E2E", "error");
             }
         });
         container.querySelector("#btn-horizon-show-e2e")?.addEventListener("click", async () => {
             const res = await ipcInvoke("horizon:get-e2e-key");
             const pass = res?.passphrase;
             if (!res?.success) {
-                if (res?.error) window.showToast(res.error, "error");
+                if (res?.error) showToast(res.error, "error");
                 return;
             }
             if (!pass) {
-                window.showToast(translate("horizon_e2e_none", "Aucune clé E2E configurée pour le moment."), "info");
+                showToast(translate("horizon_e2e_none", "Aucune clé E2E configurée pour le moment."), "info");
                 return;
             }
             if (clipboardUtils.writeText) {
                 await clipboardUtils.writeText(pass);
             }
-            window.showToast(`${translate("horizon_e2e_copied", "Clé de récupération copiée dans le presse-papier :")} ${pass}`, "success");
+            showToast(`${translate("horizon_e2e_copied", "Clé de récupération copiée dans le presse-papier :")} ${pass}`, "success");
         });
-        container.querySelector("#btn-horizon-clean-cloud")?.addEventListener("click", () => window.cleanHorizonCloud());
+        container.querySelector("#btn-horizon-clean-cloud")?.addEventListener("click", () => cleanHorizonCloud());
         if (isEnabled && status.linked) {
-            if (window.horizonScheduleCloudRefresh) {
-                window.horizonScheduleCloudRefresh({ refreshQuota: true });
+            if (horizonScheduleCloudRefresh) {
+                horizonScheduleCloudRefresh({ refreshQuota: true });
             } else {
                 ipcInvoke("call-horizon", ["--sync", "--list"]).catch((e: any) => {
                     if (typeof sysLog !== "undefined") sysLog("Erreur Horizon sync list: " + e.message, true);
@@ -985,13 +1093,13 @@ export function setupHorizonSettings(): void {
                     "{provider}",
                     prettyProvider,
                 );
-                grid.innerHTML = `<div class="u-s340">${window.escapeHTML(msg)}</div>`;
+                grid.innerHTML = `<div class="u-s340">${escapeHTML(msg)}</div>`;
             }
         }
     };
 
-    window.changeHorizonProvider = async (newProvider: string) => {
-        await window.saveHorizonConfig("provider", newProvider);
+    _changeHorizonProvider = async (newProvider: string) => {
+        await saveHorizonConfig("provider", newProvider);
 
         const cacheFiles = [
             "horizon_cloud_cache.json",
@@ -1001,12 +1109,12 @@ export function setupHorizonSettings(): void {
         ];
         for (const f of cacheFiles) {
             const candidates = [
-                window.getHorizonWritePath("cache", f),
+                getHorizonWritePath("cache", f),
                 pathUtils.join(store.dataDir, "Horizon", f),
                 pathUtils.join(store.dataDir, "bin", f),
             ];
             for (const cp of candidates) {
-                if (await window.existsSafe(cp)) {
+                if (await existsSafe(cp)) {
                     try {
                         await fsUtils.unlink(cp);
                     } catch (_: any) {
@@ -1016,21 +1124,21 @@ export function setupHorizonSettings(): void {
             }
         }
 
-        await window.refreshHorizonUI();
+        await refreshHorizonUI();
     };
 
-    window.runHorizonLogin = async (provider: string) => {
+    _runHorizonLogin = async (provider: string) => {
         const ALLOWED_PROVIDERS = ["google", "dropbox", "onedrive"];
         if (!ALLOWED_PROVIDERS.includes(provider)) {
-            if (window.showToast) window.showToast(translate("msg_err_provider", "Fournisseur Cloud invalide."), "error");
+            showToast(translate("msg_err_provider", "Fournisseur Cloud invalide."), "error");
             return;
         }
-        window.showToast(translate("msg_opening_browser_login", "Ouverture du navigateur pour connexion..."), "info");
+        showToast(translate("msg_opening_browser_login", "Ouverture du navigateur pour connexion..."), "info");
         await ipcInvoke("call-horizon", ["--login", `--provider=${provider}`]);
-        await window.refreshHorizonUI();
+        await refreshHorizonUI();
     };
 
-    window.runHorizon = async (action: string) => {
+    _runHorizon = async (action: string) => {
         const ALLOWED_HORIZON_ACTIONS = ["sync", "upload", "quota", "rollback"];
         if (!ALLOWED_HORIZON_ACTIONS.includes(action)) {
             console.error(`[Horizon] Action non autorisee : ${action}`);
@@ -1053,7 +1161,7 @@ export function setupHorizonSettings(): void {
                     const prevJson = prevRes?.lastJson as any;
                     const items = prevJson?.items;
                     if (Array.isArray(items) && items.length === 0) {
-                        window.showToast(translate("horizon_dry_run_empty", "Toutes vos instances Cloud sont déjà à jour."), "info");
+                        showToast(translate("horizon_dry_run_empty", "Toutes vos instances Cloud sont déjà à jour."), "info");
                         if (zone) zone.style.display = "none";
                         return;
                     }
@@ -1065,7 +1173,7 @@ export function setupHorizonSettings(): void {
                             "horizon_dry_run_confirm",
                             "Prévisualisation de la synchronisation Cloud :\n\n{summary}\n\nLancer la synchronisation ?",
                         ).replace("{summary}", summary);
-                        if (!(await window.showCustomConfirm(msg, false))) {
+                        if (!(await showCustomConfirm(msg, false))) {
                             if (zone) zone.style.display = "none";
                             return;
                         }
@@ -1085,11 +1193,11 @@ export function setupHorizonSettings(): void {
             if (action === "sync") {
                 await mergeInstanceConfigFromDisk(null);
             }
-            if (window.horizonScheduleCloudRefresh) {
-                await window.horizonScheduleCloudRefresh({ refreshQuota: true });
+            if (horizonScheduleCloudRefresh) {
+                await horizonScheduleCloudRefresh({ refreshQuota: true });
             }
         } else {
-            await window.refreshHorizonUI();
+            await refreshHorizonUI();
         }
         if (zone) {
             setTimeout(() => {
@@ -1101,36 +1209,36 @@ export function setupHorizonSettings(): void {
     };
 
     let _isHorizonCleaning = false;
-    window.cleanHorizonCloud = async () => {
+    _cleanHorizonCloud = async () => {
         if (_isHorizonCleaning) return;
         _isHorizonCleaning = true;
         try {
             const status = await ipcInvoke("check-horizon-status");
             if (!status?.installed) {
-                if (window.showToast) window.showToast(translate("horizon_not_installed", "Module Cloud non détecté"), "error");
+                showToast(translate("horizon_not_installed", "Module Cloud non détecté"), "error");
                 return;
             }
             if (!status.linked) {
-                if (window.showToast) window.showToast(translate("msg_err_provider", "Veuillez associer un compte Cloud d'abord."), "error");
+                showToast(translate("msg_err_provider", "Veuillez associer un compte Cloud d'abord."), "error");
                 return;
             }
 
-            if (window.showLoading) window.showLoading(translate("horizon_cleaning_preview", "Analyse du stockage Cloud en cours..."));
+            showLoading(translate("horizon_cleaning_preview", "Analyse du stockage Cloud en cours..."));
             const previewRes = await ipcInvoke("call-horizon", ["--clean"]);
-            if (window.hideLoading) window.hideLoading();
+            hideLoading();
 
             const previewLast = previewRes?.lastJson as any;
             if (previewRes?.exitCode !== 0 || !previewLast || previewLast.type === "ERROR") {
                 const errMsg = previewLast?.message || translate("horizon_cleaning_error", "Erreur lors du nettoyage du Cloud.");
-                if (window.showToast) window.showToast(errMsg, "error");
+                showToast(errMsg, "error");
                 return;
             }
 
             const report = previewLast;
             const count = typeof report.count === "number" ? report.count : Array.isArray(report.items) ? report.items.length : 0;
             if (count === 0) {
-                if (window.showToast) {
-                    window.showToast(
+                if (showToast) {
+                    showToast(
                         translate("horizon_cleaning_none", "Votre stockage Cloud est parfaitement propre ! Aucun fichier obsolète détecté."),
                         "info",
                     );
@@ -1146,63 +1254,63 @@ export function setupHorizonSettings(): void {
                 .replace("{count}", String(count))
                 .replace("{freed}", freedText);
 
-            if (await window.showCustomConfirm(confirmMsg, true)) {
-                if (window.showLoading) window.showLoading(translate("horizon_cleaning_exec", "Nettoyage du Cloud en cours..."));
+            if (await showCustomConfirm(confirmMsg, true)) {
+                showLoading(translate("horizon_cleaning_exec", "Nettoyage du Cloud en cours..."));
                 const applyRes = await ipcInvoke("call-horizon", ["--clean", "--apply"]);
-                if (window.hideLoading) window.hideLoading();
+                hideLoading();
 
                 const applyLast = applyRes?.lastJson as any;
                 if (applyRes?.exitCode !== 0 || !applyLast || applyLast.type === "ERROR") {
                     const errMsg = applyLast?.message || translate("horizon_cleaning_error", "Erreur lors du nettoyage du Cloud.");
-                    if (window.showToast) window.showToast(errMsg, "error");
+                    showToast(errMsg, "error");
                     return;
                 }
 
                 const freedDone = applyLast.freedFormatted || freedText;
                 const successMsg = `${translate("horizon_clean_done", "Stockage Cloud nettoyé avec succès !")} (${freedDone})`;
-                if (window.showToast) window.showToast(successMsg, "success");
+                showToast(successMsg, "success");
 
-                if (window.horizonScheduleCloudRefresh) {
-                    window.horizonScheduleCloudRefresh({ refreshQuota: true });
-                } else if (window.refreshHorizonUI) {
-                    window.refreshHorizonUI();
+                if (horizonScheduleCloudRefresh) {
+                    horizonScheduleCloudRefresh({ refreshQuota: true });
+                } else if (refreshHorizonUI) {
+                    refreshHorizonUI();
                 }
             }
         } catch (err) {
-            if (window.hideLoading) window.hideLoading();
+            hideLoading();
             console.error("[Horizon Clean] Erreur:", err);
-            if (window.showToast) window.showToast(translate("horizon_cleaning_error", "Erreur lors du nettoyage du Cloud."), "error");
+            showToast(translate("horizon_cleaning_error", "Erreur lors du nettoyage du Cloud."), "error");
         } finally {
             _isHorizonCleaning = false;
         }
     };
 
-    window.handleHorizonInstall = async () => {
-        window.showLoading(translate("btn_install_horizon", "Installation de Horizon..."));
+    _handleHorizonInstall = async () => {
+        showLoading(translate("btn_install_horizon", "Installation de Horizon..."));
 
         const horizonProgressHandler = (pct: number) => {
-            window.updateLoadingPercent(pct, translate("btn_install_horizon", "Installation de Horizon...") + ` (${pct}%)`);
+            updateLoadingPercent(pct, translate("btn_install_horizon", "Installation de Horizon...") + ` (${pct}%)`);
         };
         const unsubscribeProgress = ipcOn("horizon-install-progress", horizonProgressHandler);
 
         try {
             const res = await ipcInvoke("install-horizon");
             if (unsubscribeProgress) unsubscribeProgress();
-            window.hideLoading();
+            hideLoading();
             if (res.success) {
-                window.showToast(translate("horizon_install_success", "Horizon installé avec succès !") + ` (${res.version})`, "success");
-                window.refreshHorizonUI();
+                showToast(translate("horizon_install_success", "Horizon installé avec succès !") + ` (${res.version})`, "success");
+                refreshHorizonUI();
             } else {
-                window.showToast(translate("horizon_install_error", "Erreur d'installation : ") + (res.error || "inconnue"), "error");
+                showToast(translate("horizon_install_error", "Erreur d'installation : ") + (res.error || "inconnue"), "error");
             }
         } catch (e: any) {
             if (unsubscribeProgress) unsubscribeProgress();
-            window.hideLoading();
-            window.showToast(translate("horizon_install_error", "Erreur d'installation : ") + e.message, "error");
+            hideLoading();
+            showToast(translate("horizon_install_error", "Erreur d'installation : ") + e.message, "error");
         }
     };
 
-    window.switchTabGlob = (tabId: string) => {
+    _switchTabGlob = (tabId: string) => {
         const modal = $("modal-settings");
         const tabs = modal ? modal.querySelectorAll(".settings-tab") : [];
         const contents = modal ? modal.querySelectorAll(".settings-content") : [];
@@ -1216,10 +1324,10 @@ export function setupHorizonSettings(): void {
         const btn = $(btnId);
         if (btn) btn.classList.add("active");
 
-        if (window.applyTranslations) window.applyTranslations();
+        applyTranslations();
         if (tabId === "tab-glob-horizon") {
-            window.refreshHorizonUI();
-            if (window.clearHorizonUpdateBadges) window.clearHorizonUpdateBadges();
+            refreshHorizonUI();
+            clearHorizonUpdateBadges();
         }
     };
 }

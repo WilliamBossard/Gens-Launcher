@@ -1,4 +1,5 @@
 import { store } from "./store.js";
+import { safeWriteJSONAsync, t } from "./utils";
 
 export interface AchievementDef {
     id: string;
@@ -101,7 +102,7 @@ export function checkAchievement(id: string): void {
     if (store.globalSettings.unlockedAchievements.includes(id)) return;
     store.globalSettings.unlockedAchievements.push(id);
     try {
-        window.safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+        safeWriteJSONAsync(store.settingsFile, store.globalSettings);
     } catch (e) {
         console.error("checkAchievement : erreur écriture settings :", e);
     }
