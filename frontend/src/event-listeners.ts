@@ -1,5 +1,6 @@
 import { store } from "./store";
 import { dialogUtils, getBootInfo, getFilePath } from "./tauri/client";
+import { closeSkinModal, exportSkin, openSkinModal, previewLocalSkin, updateSkinVariantPreview, uploadSkinToMojang } from "./ui/AccountUI";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
 
@@ -28,7 +29,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("btn-use-acc")?.addEventListener("click", () => window.useSelectedRow());
     $("btn-skin-acc")?.addEventListener("click", (e) => {
         if (checkOffline(e)) return;
-        window.openSkinModal();
+        openSkinModal();
     });
     $("btn-del-acc")?.addEventListener("click", () => window.deleteSelectedRow());
     $("btn-close-account-modal")?.addEventListener("click", () => window.closeAccountModal());
@@ -204,9 +205,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $("ms-device-btn-open")?.addEventListener("click", () => window.openMsDevicePage());
     $("ms-device-btn-cancel")?.addEventListener("click", () => window.cancelMsDeviceLogin());
     $("btn-upload-skin")?.addEventListener("click", () => $("skin-upload")?.click());
-    $("btn-export-skin")?.addEventListener("click", () => window.exportSkin());
+    $("btn-export-skin")?.addEventListener("click", () => exportSkin());
     $("btn-skin-mojang-upload")?.addEventListener("click", () => $("skin-mojang-input")?.click());
-    $("btn-close-skin-modal")?.addEventListener("click", () => window.closeSkinModal());
+    $("btn-close-skin-modal")?.addEventListener("click", () => closeSkinModal());
     $("btn-export-zip-light")?.addEventListener("click", () => window.doExport("zip_light"));
     $("btn-export-zip-full")?.addEventListener("click", () => window.doExport("zip_full"));
     $("btn-close-export-modal")?.addEventListener("click", () => {
@@ -279,10 +280,10 @@ document.addEventListener("DOMContentLoaded", () => {
     $("local-mod-search")?.addEventListener("input", () => window.filterLocalMods());
     $("custom-edit-java-file")?.addEventListener("change", (e: any) => window.addCustomJava(e.target, "edit-javapath"));
     $("edit-jvm-profile")?.addEventListener("change", () => window.updateJvmDesc());
-    $("skin-upload")?.addEventListener("change", (e: any) => window.previewLocalSkin(e.target));
+    $("skin-upload")?.addEventListener("change", (e: any) => previewLocalSkin(e.target));
     $("edit-icon-upload")?.addEventListener("change", (e: any) => window.previewInstanceIcon(e.target));
-    $("skin-variant-select")?.addEventListener("change", (e: any) => window.updateSkinVariantPreview(e.target));
-    $("skin-mojang-input")?.addEventListener("change", (e: any) => window.uploadSkinToMojang(e.target));
+    $("skin-variant-select")?.addEventListener("change", (e: any) => updateSkinVariantPreview(e.target));
+    $("skin-mojang-input")?.addEventListener("change", (e: any) => uploadSkinToMojang(e.target));
     $("builder-version")?.addEventListener("change", () => window.searchBuilderMods());
     $("builder-loader")?.addEventListener("change", () => window.searchBuilderMods());
     $("builder-type")?.addEventListener("change", () => window.searchBuilderMods());

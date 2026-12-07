@@ -280,13 +280,6 @@
             overflow-x: hidden; 
             transition: background 0.3s;
         }
-        body.is-auto-launch .toolbar, 
-        body.is-auto-launch .workspace, 
-        body.is-auto-launch .statusbar,
-        body.is-auto-launch #toast-container,
-        body.is-auto-launch #loading-overlay { 
-        display: none;
-}
 @keyframes autoIconPulse {
     0%, 100% { opacity: 0.12; transform: scale(1); }
     50%       { opacity: 0.28; transform: scale(1.08); }
@@ -340,14 +333,14 @@
             font-size: 0.85rem;
             transition: background 0.1s;
         }
+        .action-btn:disabled {
+            color: #555;
+            cursor: not-allowed;
+        }
         .action-btn:hover:not(:disabled) {
             background: var(--btn-hover);
             color: var(--text-light);
             border: 1px solid var(--border);
-        }
-        .action-btn:disabled {
-            color: #555;
-            cursor: not-allowed;
         }
         .panel-divider {
             height: 1px;
@@ -780,9 +773,6 @@
             object-fit: cover;
             transition: opacity 0.2s;
         }
-        .icon-wrapper:hover img {
-            opacity: 0.3;
-        }
         .icon-wrapper::after {
             content: '✎ Changer';
             position: absolute;
@@ -967,6 +957,9 @@
             image-rendering: pixelated;
             border: 1px solid rgba(0,0,0,0.5);
         }
+        .icon-wrapper:hover img {
+            opacity: 0.3;
+        }
         .mmc-info {
             display: flex;
             flex-direction: column;
@@ -1007,10 +1000,6 @@
             padding: 8px;
             border-radius: 4px;
             border: 1px solid var(--border);
-        }
-        body.no-animations *:not(#loading-overlay):not(#loading-overlay *):not(svg):not(circle):not(path):not(.spinner):not(.spinner *):not(.loader):not(.fa-spin) {
-            transition: none;
-            animation: none;
         }
         body.no-transparency * {
             backdrop-filter: none;
@@ -1135,4 +1124,15 @@
             filter: grayscale(100%);
             cursor: not-allowed;
             pointer-events: none;
+        }
+        body.is-auto-launch .toolbar,
+        body.is-auto-launch .workspace,
+        body.is-auto-launch .statusbar,
+        body.is-auto-launch #toast-container,
+        body.is-auto-launch #loading-overlay {
+            display: none;
+        }
+        body.no-animations *:not(#loading-overlay):not(#loading-overlay *):not(svg):not(circle):not(path):not(.spinner):not(.spinner *):not(.loader):not(.fa-spin) {
+            transition: none;
+            animation: none;
         }

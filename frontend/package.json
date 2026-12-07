@@ -15,5 +15,8 @@
     "@biomejs/biome": "^2.6.10",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "skinview3d": "^3.4.2"
   }
 }

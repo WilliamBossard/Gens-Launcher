@@ -13,7 +13,7 @@ Gens-Launcher combines a **statically compiled, zero-warning Rust backend** (`sr
 ## 1. Architectural Philosophy
 
 1. **Memory & Type Safety in the Backend:** All filesystem, network, crypto, archive, and process-spawning logic is compiled by `rustc` and verified by `cargo clippy --all-targets -- -D warnings`.
-2. **Fast Vite Bundling & 100% Native `.ts` Frontend:** Vite bundles and minifies all TypeScript modules into `frontend/dist/` with instant HMR during development. All application frontend files have been migrated from `.js` to `.ts` (only `src/gens-core/components/skinview3d.bundle.min.js` remains as a third-party minified vendor bundle).
+2. **Fast Vite Bundling & 100% Native `.ts` Frontend:** Vite bundles and minifies all TypeScript modules into `frontend/dist/` with instant HMR during development. All application frontend files have been migrated from `.js` to `.ts` (with `skinview3d` installed as a typed npm package, leaving zero `.js` source files in `frontend/src/`).
 3. **100% Strict Frontend Coverage:** `frontend/tsconfig.json` enforces `"strict": true` across `renderer.ts`, `src/tauri/client.ts`, `src/ui/*`, `src/launch/*`, `src/archives/*`, and `src/local/*` (with the legacy `window.api` bridge completely removed).
 
 ---

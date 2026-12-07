@@ -1,51 +1,66 @@
+import { SkinViewer, WalkingAnimation } from "skinview3d";
 import { store } from "../store.js";
 import { getBootInfo, ipcInvoke, pathUtils, toolsUtils, writeSecureJson } from "../tauri/client";
 
+let fullscreenSkinViewer: SkinViewer | null = null;
+let skinModalSeq = 0;
+
+function toSkinModel(value: string): "default" | "slim" {
+    return value === "slim" ? "slim" : "default";
+}
+
+let _skinCache: Record<string, string> | null = null;
+let _customSkinCache: Record<string, string> | null = null;
+
+function getSkinCacheFile(): string {
+    return pathUtils.join(getBootInfo().appData, "GensLauncher", "skin-cache.json");
+}
+
+function getCustomSkinCacheFile(): string {
+    return pathUtils.join(getBootInfo().appData, "GensLauncher", "custom-skins.json");
+}
+
+async function ensureSkinCachesLoaded(): Promise<void> {
+    if (_skinCache !== null && _customSkinCache !== null) return;
+    try {
+        const loaded = await ipcInvoke("load-skin-caches");
+        _skinCache = loaded?.skinCache && typeof loaded.skinCache === "object" ? loaded.skinCache : {};
+        _customSkinCache = loaded?.customSkinCache && typeof loaded.customSkinCache === "object" ? loaded.customSkinCache : {};
+    } catch (_) {
+        _skinCache = {};
+        _customSkinCache = {};
+    }
+}
+
+async function getSkinCache(): Promise<Record<string, string>> {
+    await ensureSkinCachesLoaded();
+    return _skinCache || {};
+}
+
+async function saveSkin(name: string, b64: string): Promise<void> {
+    const cache = await getSkinCache();
+    cache[name] = b64;
+    window.safeWriteJSONAsync(getSkinCacheFile(), cache);
+}
+
+async function getCachedSkin(name: string): Promise<string | null> {
+    const cache = await getSkinCache();
+    return cache[name] || null;
+}
+
+async function getCustomSkinCache(): Promise<Record<string, string>> {
+    await ensureSkinCachesLoaded();
+    return _customSkinCache || {};
+}
+
+async function saveCustomSkin(name: string, b64: string): Promise<void> {
+    const cache = await getCustomSkinCache();
+    cache[name] = b64;
+    window.safeWriteJSONAsync(getCustomSkinCacheFile(), cache);
+}
+
 export function setupAccountUI(): void {
-    const skinCacheFile = pathUtils.join(getBootInfo().appData, "GensLauncher", "skin-cache.json");
-    let _skinCache: Record<string, string> | null = null;
-    let _customSkinCache: Record<string, string> | null = null;
-
-    async function ensureSkinCachesLoaded(): Promise<void> {
-        if (_skinCache !== null && _customSkinCache !== null) return;
-        try {
-            const loaded = await ipcInvoke("load-skin-caches");
-            _skinCache = loaded?.skinCache && typeof loaded.skinCache === "object" ? loaded.skinCache : {};
-            _customSkinCache = loaded?.customSkinCache && typeof loaded.customSkinCache === "object" ? loaded.customSkinCache : {};
-        } catch (_) {
-            _skinCache = {};
-            _customSkinCache = {};
-        }
-    }
-
-    async function getSkinCache(): Promise<Record<string, string>> {
-        await ensureSkinCachesLoaded();
-        return _skinCache || {};
-    }
-
-    async function saveSkin(name: string, b64: string): Promise<void> {
-        const cache = await getSkinCache();
-        cache[name] = b64;
-        window.safeWriteJSONAsync(skinCacheFile, cache);
-    }
-
-    async function getCachedSkin(name: string): Promise<string | null> {
-        const cache = await getSkinCache();
-        return cache[name] || null;
-    }
-
-    const customSkinCacheFile = pathUtils.join(getBootInfo().appData, "GensLauncher", "custom-skins.json");
-
-    async function getCustomSkinCache(): Promise<Record<string, string>> {
-        await ensureSkinCachesLoaded();
-        return _customSkinCache || {};
-    }
-
-    async function saveCustomSkin(name: string, b64: string): Promise<void> {
-        const cache = await getCustomSkinCache();
-        cache[name] = b64;
-        window.safeWriteJSONAsync(customSkinCacheFile, cache);
-    }
+    const customSkinCacheFile = getCustomSkinCacheFile();
 
     window.getCustomSkin = async (name: string) => {
         const cache = await getCustomSkinCache();
@@ -351,10 +366,15 @@ export function setupAccountUI(): void {
         }
     };
 
-    let fullscreenSkinViewer: any = null;
-    let skinModalSeq = 0;
+    window.openSkinModal = openSkinModal;
+    window.updateSkinVariantPreview = updateSkinVariantPreview;
+    window.closeSkinModal = closeSkinModal;
+    window.previewLocalSkin = previewLocalSkin;
+    window.exportSkin = exportSkin;
+    window.uploadSkinToMojang = uploadSkinToMojang;
+}
 
-    window.openSkinModal = async () => {
+export async function openSkinModal(): Promise<void> {
         if (store.uiSelectedAccRow === null) return;
         const seq = ++skinModalSeq;
         const acc = store.allAccounts[store.uiSelectedAccRow];
@@ -440,17 +460,16 @@ export function setupAccountUI(): void {
                 }
             }
             if (seq !== skinModalSeq) return;
-            const skinview3d = (window as any).skinview3d;
             if (!fullscreenSkinViewer && canvas) {
                 try {
-                    fullscreenSkinViewer = new skinview3d.SkinViewer({
+                    fullscreenSkinViewer = new SkinViewer({
                         canvas,
                         width: 200,
                         height: 300,
                     });
                     fullscreenSkinViewer.controls.enableRotate = true;
                     fullscreenSkinViewer.controls.enableZoom = true;
-                    fullscreenSkinViewer.animation = new skinview3d.WalkingAnimation();
+                    fullscreenSkinViewer.animation = new WalkingAnimation();
 
                     if (fullscreenSkinViewer.scene) {
                         fullscreenSkinViewer.scene.traverse((child: any) => {
@@ -478,7 +497,7 @@ export function setupAccountUI(): void {
                 if (fullscreenSkinViewer.animation) fullscreenSkinViewer.animation.paused = false;
             }
             const variantSelect = document.getElementById("skin-variant-select") as HTMLSelectElement | null;
-            const currentModel = variantSelect ? variantSelect.value : "classic";
+            const currentModel = toSkinModel(variantSelect ? variantSelect.value : "classic");
             try {
                 window.lastLoadedSkinUrl = currentSkinUrl;
                 if (fullscreenSkinViewer) await fullscreenSkinViewer.loadSkin(currentSkinUrl, { model: currentModel });
@@ -506,58 +525,58 @@ export function setupAccountUI(): void {
             if (canvas) canvas.style.opacity = "1";
         }
         applyTextures();
-    };
+    }
 
-    window.updateSkinVariantPreview = (select: HTMLSelectElement) => {
-        if (fullscreenSkinViewer && window.lastLoadedSkinUrl) {
-            fullscreenSkinViewer.loadSkin(window.lastLoadedSkinUrl, { model: select.value });
+export function updateSkinVariantPreview(select: HTMLSelectElement): void {
+    if (fullscreenSkinViewer && window.lastLoadedSkinUrl) {
+        fullscreenSkinViewer.loadSkin(window.lastLoadedSkinUrl, { model: toSkinModel(select.value) });
+    }
+}
+
+export function closeSkinModal(): void {
+    skinModalSeq++;
+    const modalSkin = document.getElementById("modal-skin");
+    if (modalSkin) modalSkin.style.display = "none";
+    if (fullscreenSkinViewer) {
+        if (fullscreenSkinViewer.animation) {
+            fullscreenSkinViewer.animation.paused = true;
         }
-    };
-
-    window.closeSkinModal = () => {
-        skinModalSeq++;
-        const modalSkin = document.getElementById("modal-skin");
-        if (modalSkin) modalSkin.style.display = "none";
-        if (fullscreenSkinViewer) {
-            if (fullscreenSkinViewer.animation) {
-                fullscreenSkinViewer.animation.paused = true;
-            }
-            if (typeof fullscreenSkinViewer.dispose === "function") {
-                fullscreenSkinViewer.dispose();
-                fullscreenSkinViewer = null;
-            }
+        if (typeof fullscreenSkinViewer.dispose === "function") {
+            fullscreenSkinViewer.dispose();
+            fullscreenSkinViewer = null;
         }
-    };
+    }
+}
 
-    window.previewLocalSkin = (input: HTMLInputElement) => {
-        const file = input.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const img = new Image();
-            img.onload = () => {
-                if (img.width !== 64 || (img.height !== 64 && img.height !== 32)) {
-                    if (window.showToast) {
-                        window.showToast(window.t("msg_err_skin_invalid", "Erreur: Le fichier doit être une image de Skin Minecraft valide (64x64 pixels)."), "error");
-                    }
-                    return;
+export function previewLocalSkin(input: HTMLInputElement): void {
+    const file = input.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+            if (img.width !== 64 || (img.height !== 64 && img.height !== 32)) {
+                if (window.showToast) {
+                    window.showToast(window.t("msg_err_skin_invalid", "Erreur: Le fichier doit être une image de Skin Minecraft valide (64x64 pixels)."), "error");
                 }
-                if (fullscreenSkinViewer) {
-                    const variantSelect = document.getElementById("skin-variant-select") as HTMLSelectElement | null;
-                    const currentModel = variantSelect ? variantSelect.value : "classic";
-                    const resultUrl = typeof e.target?.result === "string" ? e.target.result : "";
-                    window.lastLoadedSkinUrl = resultUrl;
-                    fullscreenSkinViewer.loadSkin(resultUrl, { model: currentModel });
-                    if (window.showToast) window.showToast(window.t("msg_skin_preview", "Skin chargé dans le visualiseur !"), "info");
-                }
-            };
-            if (typeof e.target?.result === "string") img.src = e.target.result;
+                return;
+            }
+            if (fullscreenSkinViewer) {
+                const variantSelect = document.getElementById("skin-variant-select") as HTMLSelectElement | null;
+                const currentModel = toSkinModel(variantSelect ? variantSelect.value : "classic");
+                const resultUrl = typeof e.target?.result === "string" ? e.target.result : "";
+                window.lastLoadedSkinUrl = resultUrl;
+                fullscreenSkinViewer.loadSkin(resultUrl, { model: currentModel });
+                if (window.showToast) window.showToast(window.t("msg_skin_preview", "Skin chargé dans le visualiseur !"), "info");
+            }
         };
-        reader.readAsDataURL(file);
-        input.value = "";
+        if (typeof e.target?.result === "string") img.src = e.target.result;
     };
+    reader.readAsDataURL(file);
+    input.value = "";
+}
 
-    window.exportSkin = async () => {
+export async function exportSkin(): Promise<void> {
         if (store.uiSelectedAccRow === null) return;
         const acc = store.allAccounts[store.uiSelectedAccRow];
         const urlToExport = window.lastLoadedSkinUrl;
@@ -584,9 +603,9 @@ export function setupAccountUI(): void {
             console.error(e);
             if (window.showToast) window.showToast(window.t("msg_err_skin_export", "Erreur lors de l'exportation du skin."), "error");
         }
-    };
+    }
 
-    window.uploadSkinToMojang = async (input: HTMLInputElement) => {
+export async function uploadSkinToMojang(input: HTMLInputElement): Promise<void> {
         const file = input.files?.[0];
         if (!file) return;
         if (store.uiSelectedAccRow === null) return;
@@ -654,7 +673,7 @@ export function setupAccountUI(): void {
                 setTimeout(() => {
                     const skinModal = document.getElementById("modal-skin");
                     if (skinModal && skinModal.style.display !== "none" && store.uiSelectedAccRow === expectedRow) {
-                        window.openSkinModal();
+                        openSkinModal();
                     }
                 }, 1000);
             } else if (window.showToast) {
@@ -664,5 +683,4 @@ export function setupAccountUI(): void {
             if (window.showToast) window.showToast("Erreur: " + e.message, "error");
         }
         input.value = "";
-    };
-}
+    }
