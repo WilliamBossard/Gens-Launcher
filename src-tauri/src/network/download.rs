@@ -2,12 +2,12 @@
 
 use crate::encoding::hex_encode;
 use crate::game_validation::{
-    assert_allowed_https_url, is_allowed_domain, ALLOWED_DOWNLOAD_DOMAINS, MULTI_TENANT_DOMAINS,
+    ALLOWED_DOWNLOAD_DOMAINS, MULTI_TENANT_DOMAINS, assert_allowed_https_url, is_allowed_domain,
 };
-use crate::sandbox::{assert_renderer_write_sandbox, rename_with_retry, AccessMode};
+use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, rename_with_retry};
 use futures_util::StreamExt;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -59,7 +59,8 @@ pub async fn download_file_stream(
         .and_then(|v| v.as_str())
         .ok_or("destPath manquant")?;
 
-    let parsed = assert_allowed_https_url(url_str, "download-file-stream", ALLOWED_DOWNLOAD_DOMAINS)?;
+    let parsed =
+        assert_allowed_https_url(url_str, "download-file-stream", ALLOWED_DOWNLOAD_DOMAINS)?;
     let host = parsed.host_str().unwrap_or("");
     let expected_hash = payload
         .get("expectedHash")
@@ -197,7 +198,9 @@ pub async fn download_file_stream(
         {
             last_emit = Instant::now();
             let percent = if total_bytes > 0 {
-                ((received as f64 / total_bytes as f64) * 100.0).min(100.0).round() as u64
+                ((received as f64 / total_bytes as f64) * 100.0)
+                    .min(100.0)
+                    .round() as u64
             } else {
                 0
             };
@@ -412,4 +415,3 @@ pub async fn download_mrpack_files(
         "total": total
     }))
 }
-

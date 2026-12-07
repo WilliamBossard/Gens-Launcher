@@ -1,48 +1,33 @@
 //! GameManager: Minecraft launch orchestration, parallel library/asset downloads,
 //! process tracking, instance lock files, and log secret redaction.
 
-use super::download::{
-    download_verified_with_retry, ensure_version_json, extract_natives_jar, is_file_valid_async,
-};
+use super::download::{download_verified_with_retry, ensure_version_json, is_file_valid_async};
 use super::forge::resolve_forged_wrapped;
+use super::launch_utils::{is_running_java_pid, kill_pid, log4j_mitigation_spec, redact_secret};
 use super::rules::{
-    current_arch_name, current_os_name, default_os_jvm_arg, extract_arg_strings, lib_coord_key,
-    maven_coord_to_path, parse_mc_version, should_skip_lib, substitute_vars,
+    current_arch_name, current_os_name, default_os_jvm_arg, extract_arg_strings, parse_mc_version,
+    substitute_vars,
 };
 use crate::game_validation::{
     validate_custom_jvm_args, validate_custom_launch_args, validate_java_executable,
     validate_launch_overrides, validate_safe_segment,
 };
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, is_under, resolve_nearest_real_path,
-    safe_data_dir, AccessMode,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, is_under,
+    resolve_nearest_real_path, safe_data_dir,
 };
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::Semaphore;
-
-fn safe_sub_path(base: &Path, rel: &str) -> Result<PathBuf, String> {
-    let p = Path::new(rel);
-    if p.is_absolute() {
-        return Err(format!("Chemin relatif invalide (absolu): {}", rel));
-    }
-    for comp in p.components() {
-        if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
-            return Err(format!("Traversée de chemin détectée dans: {}", rel));
-        }
-    }
-    Ok(base.join(p))
-}
 
 pub struct GameManager {
     running_pids: Mutex<HashMap<String, u32>>,
@@ -178,7 +163,8 @@ impl GameManager {
                         kill_pid(p);
                         let _ = fs::remove_file(&lock_file);
                         if let Some(a) = app {
-                            let _ = a.emit("mc-close", json!({ "instanceId": instance_id, "code": 0 }));
+                            let _ =
+                                a.emit("mc-close", json!({ "instanceId": instance_id, "code": 0 }));
                         }
                         return json!({ "success": true });
                     }
@@ -507,371 +493,42 @@ impl GameManager {
             custom_json = Some(serde_json::from_str(&txt).map_err(|e| e.to_string())?);
         }
 
-        // 4. Bibliothèques + Natives (custom en premier pour déduplication, mavenFiles téléchargés mais hors -cp)
-        let mut runtime_libs: Vec<Value> = Vec::new();
-        let mut maven_only_libs: Vec<Value> = Vec::new();
-        if let Some(c) = &custom_json {
-            if let Some(arr) = c.get("libraries").and_then(|v| v.as_array()) {
-                runtime_libs.extend(arr.iter().cloned());
-            }
-            if let Some(arr) = c.get("mavenFiles").and_then(|v| v.as_array()) {
-                maven_only_libs.extend(arr.iter().cloned());
-            }
-        }
-        if let Some(arr) = base_json.get("libraries").and_then(|v| v.as_array()) {
-            runtime_libs.extend(arr.iter().cloned());
-        }
+        let (mut cp_entries, mut seen_cp) = super::launch_prepare::prepare_libraries_and_natives(
+            app,
+            http,
+            &libs_dir,
+            &natives_dir,
+            &base_json,
+            custom_json.as_ref(),
+            legacy_forge_jar.as_ref(),
+            ver_number,
+            offline,
+            default_lib_repo,
+            inst_id,
+            abort_flag,
+        )
+        .await?;
 
-        let current_os = current_os_name();
-        let current_arch = current_arch_name();
-        let mut cp_entries: Vec<String> = Vec::new();
-        let mut seen_cp: HashSet<String> = HashSet::new();
-        let mut seen_coords: HashSet<String> = HashSet::new();
-        let mut dl_tasks: Vec<(String, PathBuf, Option<String>)> = Vec::new();
-        let mut native_jars: Vec<PathBuf> = Vec::new();
-
-        if let Some(ref lf) = legacy_forge_jar {
-            let s = lf.to_string_lossy().to_string();
-            if seen_cp.insert(s.clone()) {
-                cp_entries.push(s);
-            }
-        }
-
-        for lib in &runtime_libs {
-            if should_skip_lib(lib, current_os, current_arch) {
-                continue;
-            }
-            // Déduplication par group:artifact[:classifier] (le modloader prime sur Vanilla)
-            if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
-                if name.contains("forge-installer") || name.ends_with(":installer") {
-                    continue;
-                }
-                if let Some(key) = lib_coord_key(name)
-                    && !seen_coords.insert(key)
-                {
-                    continue;
-                }
-            }
-            if let Some(art) = lib.pointer("/downloads/artifact") {
-                if let (Some(rel), Some(url)) = (
-                    art.get("path").and_then(|v| v.as_str()),
-                    art.get("url").and_then(|v| v.as_str()),
-                ) {
-                    if rel.ends_with("-installer.jar") {
-                        continue;
-                    }
-                    let target = safe_sub_path(&libs_dir, rel)?;
-                    let sha1 = art
-                        .get("sha1")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
-                    let s = target.to_string_lossy().to_string();
-                    if seen_cp.insert(s.clone()) {
-                        cp_entries.push(s);
-                    }
-                    if !url.is_empty() && !is_file_valid_async(target.clone(), sha1.clone()).await {
-                        dl_tasks.push((url.to_string(), target, sha1));
-                    }
-                }
-            } else if let Some(name) = lib.get("name").and_then(|v| v.as_str())
-                && let Some(rel) = maven_coord_to_path(name)
-            {
-                let target = safe_sub_path(&libs_dir, &rel)?;
-                let base_url = lib
-                    .get("url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(default_lib_repo);
-                let url = format!("{}/{}", base_url.trim_end_matches('/'), rel);
-                let s = target.to_string_lossy().to_string();
-                if seen_cp.insert(s.clone()) {
-                    cp_entries.push(s);
-                }
-                if !target.is_file() {
-                    dl_tasks.push((url, target, None));
-                }
-            }
-
-            let parsed_ver_nat = parse_mc_version(ver_number);
-            let is_modern_natives =
-                parsed_ver_nat.0 >= 26 || (parsed_ver_nat.0 == 1 && parsed_ver_nat.1 >= 19);
-
-            // Native classifier (ignoré pour MC >= 1.19, avec fallback natives-macos sur macOS)
-            let native_obj = if is_modern_natives {
-                None
-            } else if cfg!(target_os = "windows") {
-                lib.pointer("/downloads/classifiers/natives-windows")
-            } else if cfg!(target_os = "macos") {
-                lib.pointer("/downloads/classifiers/natives-osx")
-                    .or_else(|| lib.pointer("/downloads/classifiers/natives-macos"))
-            } else {
-                lib.pointer("/downloads/classifiers/natives-linux")
-            };
-            if let Some(nat) = native_obj
-                && let (Some(rel), Some(url)) = (
-                    nat.get("path").and_then(|v| v.as_str()),
-                    nat.get("url").and_then(|v| v.as_str()),
-                )
-            {
-                let target = safe_sub_path(&libs_dir, rel)?;
-                let sha1 = nat
-                    .get("sha1")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                native_jars.push(target.clone());
-                if !url.is_empty() && !is_file_valid_async(target.clone(), sha1.clone()).await {
-                    dl_tasks.push((url.to_string(), target, sha1));
-                }
-            }
-        }
-
-        // mavenFiles : téléchargés sur disque mais JAMAIS ajoutés au classpath -cp
-        for lib in &maven_only_libs {
-            if should_skip_lib(lib, current_os, current_arch) {
-                continue;
-            }
-            if let Some(art) = lib.pointer("/downloads/artifact")
-                && let (Some(rel), Some(url)) = (
-                    art.get("path").and_then(|v| v.as_str()),
-                    art.get("url").and_then(|v| v.as_str()),
-                )
-            {
-                let target = safe_sub_path(&libs_dir, rel)?;
-                let sha1 = art
-                    .get("sha1")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                if !url.is_empty() && !is_file_valid_async(target.clone(), sha1.clone()).await {
-                    dl_tasks.push((url.to_string(), target, sha1));
-                }
-            }
-        }
-
-        if !dl_tasks.is_empty() {
-            if offline {
-                return Err(format!(
-                    "{} bibliothèque(s) manquante(s) en mode hors-ligne.",
-                    dl_tasks.len()
-                ));
-            }
-            let total = dl_tasks.len();
-            let done = Arc::new(AtomicUsize::new(0));
-            let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-            let sem = Arc::new(Semaphore::new(12));
-            let mut handles = Vec::new();
-            for (url, target, sha1) in dl_tasks {
-                let http_c = http.clone();
-                let sem_c = Arc::clone(&sem);
-                let done_c = Arc::clone(&done);
-                let errs_c = Arc::clone(&errors);
-                let app_c = app.clone();
-                let id_c = inst_id.to_string();
-                let abort_c = Arc::clone(abort_flag);
-                handles.push(tokio::spawn(async move {
-                    if abort_c.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    let _permit = sem_c.acquire().await.ok();
-                    if abort_c.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if !is_file_valid_async(target.clone(), sha1.clone()).await
-                        && let Err(e) =
-                            download_verified_with_retry(&http_c, &url, &target, sha1.as_deref(), 3)
-                                .await
-                        && let Ok(mut list) = errs_c.lock()
-                    {
-                        list.push(format!("{}: {}", url, e));
-                    }
-                    let c = done_c.fetch_add(1, Ordering::Relaxed) + 1;
-                    let _ = app_c.emit(
-                        "mc-progress",
-                        json!({ "instanceId": id_c, "type": "classes", "task": c, "total": total }),
-                    );
-                }));
-            }
-            for h in handles {
-                let _ = h.await;
-            }
-            if abort_flag.load(Ordering::SeqCst) {
-                return Err("Lancement annulé par l'utilisateur.".into());
-            }
-            let failed = errors.lock().map(|v| v.clone()).unwrap_or_default();
-            if !failed.is_empty() {
-                return Err(format!(
-                    "Échec du téléchargement de {} bibliothèque(s) (ex: {})",
-                    failed.len(),
-                    failed[0]
-                ));
-            }
-        }
-
-        // Extraire les natives si MC < 1.19 et que .natives_complete est absent ;
-        // pour MC >= 1.19, créer les sous-dossiers java/jna/lwjgl/netty (Node handler.js parity).
-        let parsed_ver_nat = parse_mc_version(ver_number);
-        let is_modern_natives =
-            parsed_ver_nat.0 >= 26 || (parsed_ver_nat.0 == 1 && parsed_ver_nat.1 >= 19);
-        if is_modern_natives {
-            for sub in ["java", "jna", "lwjgl", "netty"] {
-                let _ = tokio::fs::create_dir_all(natives_dir.join(sub)).await;
-            }
-        }
-        let natives_stamp = natives_dir.join(".natives_complete");
-        if !is_modern_natives && !native_jars.is_empty() && !natives_stamp.is_file() {
-            let nat_dir_c = natives_dir.clone();
-            let jars_c = native_jars;
-            tokio::task::spawn_blocking(move || -> Result<(), String> {
-                for jar in jars_c {
-                    if jar.is_file() {
-                        extract_natives_jar(&jar, &nat_dir_c)?;
-                    }
-                }
-                let _ = fs::write(nat_dir_c.join(".natives_complete"), "ok");
-                Ok(())
-            })
-            .await
-            .map_err(|e| e.to_string())??;
-        }
-
-        // 5. Assets (vérification taille, erreur fatale si échec, copie legacy resources/)
-        let asset_index_id = base_json
-            .pointer("/assetIndex/id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("legacy")
-            .to_string();
-        let mut use_legacy_resources = false;
-        let legacy_resources_dir = root.join("resources");
-        if let Some(ai_url) = base_json.pointer("/assetIndex/url").and_then(|v| v.as_str()) {
-            let idx_path = opts
-                .pointer("/overrides/assetIndex")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .map(|id| assets_dir.join("indexes").join(format!("{}.json", id)))
-                .unwrap_or_else(|| {
-                    assets_dir
-                        .join("indexes")
-                        .join(format!("{}.json", asset_index_id))
-                });
-            let ai_sha1 = base_json.pointer("/assetIndex/sha1").and_then(|v| v.as_str());
-            if !is_file_valid_async(idx_path.clone(), ai_sha1.map(|s| s.to_string())).await
-                && !offline
-            {
-                download_verified_with_retry(http, ai_url, &idx_path, ai_sha1, 3).await?;
-            }
-            if let Ok(txt) = tokio::fs::read_to_string(&idx_path).await
-                && let Ok(idx_doc) = serde_json::from_str::<Value>(&txt)
-                && let Some(objs) = idx_doc.get("objects").and_then(|v| v.as_object())
-            {
-                let map_to_res = idx_doc
-                    .get("map_to_resources")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false)
-                    || asset_index_id == "legacy"
-                    || asset_index_id == "pre-1.6";
-                let mut missing: Vec<(String, PathBuf)> = Vec::new();
-                for (_, obj) in objs {
-                    if let Some(h) = obj.get("hash").and_then(|v| v.as_str())
-                        && h.len() >= 2
-                    {
-                        let p = assets_dir.join("objects").join(&h[..2]).join(h);
-                        let expected_size = obj.get("size").and_then(|v| v.as_u64());
-                        let valid = match fs::metadata(&p) {
-                            Ok(m) if m.is_file() => expected_size.is_none_or(|sz| m.len() == sz),
-                            _ => false,
-                        };
-                        if !valid {
-                            missing.push((h.to_string(), p));
-                        }
-                    }
-                }
-                if !missing.is_empty() && !offline {
-                    let total = missing.len();
-                    let done = Arc::new(AtomicUsize::new(0));
-                    let asset_errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-                    let sem = Arc::new(Semaphore::new(16));
-                    let mut handles = Vec::new();
-                    for (h, p) in missing {
-                        let http_c = http.clone();
-                        let sem_c = Arc::clone(&sem);
-                        let done_c = Arc::clone(&done);
-                        let errs_c = Arc::clone(&asset_errors);
-                        let app_c = app.clone();
-                        let id_c = inst_id.to_string();
-                        let abort_c = Arc::clone(abort_flag);
-                        let res_base_c = resource_base_url.clone();
-                        handles.push(tokio::spawn(async move {
-                            if abort_c.load(Ordering::SeqCst) {
-                                return;
-                            }
-                            let _permit = sem_c.acquire().await.ok();
-                            if abort_c.load(Ordering::SeqCst) {
-                                return;
-                            }
-                            let url = format!("{}/{}/{}", res_base_c, &h[..2], h);
-                            if let Err(e) =
-                                download_verified_with_retry(&http_c, &url, &p, Some(&h), 3).await
-                                && let Ok(mut list) = errs_c.lock()
-                            {
-                                list.push(format!("{}: {}", h, e));
-                            }
-                            let c = done_c.fetch_add(1, Ordering::Relaxed) + 1;
-                            if c.is_multiple_of(10) || c == total {
-                                let _ = app_c.emit(
-                                    "mc-progress",
-                                    json!({ "instanceId": id_c, "type": "assets", "task": c, "total": total }),
-                                );
-                            }
-                        }));
-                    }
-                    for h in handles {
-                        let _ = h.await;
-                    }
-                    if abort_flag.load(Ordering::SeqCst) {
-                        return Err("Lancement annulé par l'utilisateur.".into());
-                    }
-                    let failed_assets = asset_errors.lock().map(|v| v.clone()).unwrap_or_default();
-                    if !failed_assets.is_empty() {
-                        return Err(format!(
-                            "Échec du téléchargement de {} asset(s) (ex: {}).",
-                            failed_assets.len(),
-                            failed_assets[0]
-                        ));
-                    }
-                }
-                if map_to_res {
-                    use_legacy_resources = true;
-                    let objects_dir = assets_dir.join("objects");
-                    let res_dir = legacy_resources_dir.clone();
-                    let pairs: Vec<(String, String)> = objs
-                        .iter()
-                        .filter_map(|(rel, obj)| {
-                            obj.get("hash")
-                                .and_then(|v| v.as_str())
-                                .filter(|h| h.len() >= 2)
-                                .map(|h| (rel.clone(), h.to_string()))
-                        })
-                        .collect();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        for (rel, h) in pairs {
-                            let src = objects_dir.join(&h[..2]).join(&h);
-                            if let Ok(dst) = safe_sub_path(&res_dir, &rel)
-                                && !dst.is_file()
-                                && src.is_file()
-                            {
-                                if let Some(parent) = dst.parent() {
-                                    let _ = fs::create_dir_all(parent);
-                                }
-                                let _ = fs::copy(&src, &dst);
-                            }
-                        }
-                    })
-                    .await;
-                }
-            }
-        }
+        let (asset_index_id, use_legacy_resources, legacy_resources_dir) =
+            super::launch_prepare::prepare_assets(
+                app,
+                http,
+                opts,
+                &root,
+                &assets_dir,
+                &base_json,
+                offline,
+                &resource_base_url,
+                inst_id,
+                abort_flag,
+            )
+            .await?;
 
         // Ajouter overrides.classes et client JAR au classpath
-        if let Some(extra_classes) = opts.pointer("/overrides/classes").and_then(|v| v.as_array()) {
+        if let Some(extra_classes) = opts
+            .pointer("/overrides/classes")
+            .and_then(|v| v.as_array())
+        {
             for c in extra_classes {
                 if let Some(s) = c.as_str()
                     && !s.is_empty()
@@ -882,10 +539,16 @@ impl GameManager {
             }
         }
         cp_entries.push(client_jar.to_string_lossy().to_string());
-        let cp_sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+        let cp_sep = if cfg!(target_os = "windows") {
+            ";"
+        } else {
+            ":"
+        };
         let classpath = cp_entries.join(cp_sep);
 
         // 6. Construire les arguments JVM + Jeu
+        let current_os = current_os_name();
+        let current_arch = current_arch_name();
         let main_class = custom_json
             .as_ref()
             .and_then(|c| c.get("mainClass").and_then(|v| v.as_str()))
@@ -951,7 +614,10 @@ impl GameManager {
 
         let mut vars: HashMap<&str, String> = HashMap::new();
         vars.insert("${auth_player_name}", auth_name.to_string());
-        vars.insert("${version_name}", ver_custom.unwrap_or(ver_number).to_string());
+        vars.insert(
+            "${version_name}",
+            ver_custom.unwrap_or(ver_number).to_string(),
+        );
         vars.insert("${game_directory}", game_dir.to_string_lossy().to_string());
         vars.insert("${assets_root}", effective_assets_root.clone());
         vars.insert("${game_assets}", effective_assets_root);
@@ -966,11 +632,17 @@ impl GameManager {
         vars.insert("${version_type}", version_type.to_string());
         vars.insert("${resolution_width}", res_w.to_string());
         vars.insert("${resolution_height}", res_h.to_string());
-        vars.insert("${natives_directory}", natives_dir.to_string_lossy().to_string());
+        vars.insert(
+            "${natives_directory}",
+            natives_dir.to_string_lossy().to_string(),
+        );
         vars.insert("${launcher_name}", "Gens-Launcher".to_string());
         vars.insert("${launcher_version}", env!("CARGO_PKG_VERSION").to_string());
         vars.insert("${classpath}", classpath.clone());
-        vars.insert("${library_directory}", libs_dir.to_string_lossy().to_string());
+        vars.insert(
+            "${library_directory}",
+            libs_dir.to_string_lossy().to_string(),
+        );
         vars.insert("${classpath_separator}", cp_sep.to_string());
 
         let features: HashSet<String> = opts
@@ -1024,14 +696,9 @@ impl GameManager {
             let mut has_valid_xml =
                 is_file_valid_async(full_xml_path.clone(), Some(xml_sha1.to_string())).await;
             if !has_valid_xml && !offline {
-                let _ = download_verified_with_retry(
-                    http,
-                    xml_url,
-                    &full_xml_path,
-                    Some(xml_sha1),
-                    3,
-                )
-                .await;
+                let _ =
+                    download_verified_with_retry(http, xml_url, &full_xml_path, Some(xml_sha1), 3)
+                        .await;
                 has_valid_xml =
                     is_file_valid_async(full_xml_path.clone(), Some(xml_sha1.to_string())).await;
             }
@@ -1051,7 +718,10 @@ impl GameManager {
 
         // JVM args du JSON (base + custom), sans doublons -D / -XX:
         let mut json_jvm_args: Vec<String> = Vec::new();
-        for doc in [Some(&base_json), custom_json.as_ref()].into_iter().flatten() {
+        for doc in [Some(&base_json), custom_json.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             if let Some(jvm_arr) = doc.pointer("/arguments/jvm").and_then(|v| v.as_array()) {
                 for item in jvm_arr {
                     for s in extract_arg_strings(item, current_os, current_arch, &features) {
@@ -1085,9 +755,7 @@ impl GameManager {
             {
                 json_jvm_args.push(format!("-Djava.library.path={}", natives_dir.display()));
             }
-            if parsed_ver.0 >= 26
-                && !json_jvm_args.iter().any(|a| a.contains("StackShadowPages"))
-            {
+            if parsed_ver.0 >= 26 && !json_jvm_args.iter().any(|a| a.contains("StackShadowPages")) {
                 json_jvm_args.push("-XX:StackShadowPages=32".to_string());
             }
         }
@@ -1110,7 +778,10 @@ impl GameManager {
                 args.push(substitute_vars(tok, &vars));
             }
         } else {
-            for doc in [Some(&base_json), custom_json.as_ref()].into_iter().flatten() {
+            for doc in [Some(&base_json), custom_json.as_ref()]
+                .into_iter()
+                .flatten()
+            {
                 if let Some(game_arr) = doc.pointer("/arguments/game").and_then(|v| v.as_array()) {
                     for item in game_arr {
                         for s in extract_arg_strings(item, current_os, current_arch, &features) {
@@ -1141,7 +812,10 @@ impl GameManager {
 
         // QuickPlay (singleplayer / multiplayer / realms / legacy) ou legacy opts.server
         if let Some(qp) = opts.get("quickPlay").filter(|v| v.is_object()) {
-            let qp_type = qp.get("type").and_then(|v| v.as_str()).unwrap_or("multiplayer");
+            let qp_type = qp
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("multiplayer");
             if let Some(id) = qp
                 .get("identifier")
                 .and_then(|v| v.as_str())
@@ -1202,7 +876,10 @@ impl GameManager {
         // Proxy (parité jvm-utils.js:346-357)
         let mut proxy_pass_secret: Option<String> = None;
         if let Some(proxy) = opts.get("proxy").filter(|v| v.is_object())
-            && let Some(host) = proxy.get("host").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+            && let Some(host) = proxy
+                .get("host")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
         {
             args.push("--proxyHost".into());
             args.push(host.to_string());
@@ -1216,11 +893,19 @@ impl GameManager {
                     args.push(p);
                 }
             }
-            if let Some(user) = proxy.get("username").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(user) = proxy
+                .get("username")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 args.push("--proxyUser".into());
                 args.push(user.to_string());
             }
-            if let Some(pass) = proxy.get("password").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(pass) = proxy
+                .get("password")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 args.push("--proxyPass".into());
                 args.push(pass.to_string());
                 proxy_pass_secret = Some(pass.to_string());
@@ -1249,7 +934,10 @@ impl GameManager {
         let detached = opts
             .pointer("/overrides/detached")
             .and_then(|v| v.as_bool())
-            .or_else(|| opts.pointer("/spawnOptions/detached").and_then(|v| v.as_bool()))
+            .or_else(|| {
+                opts.pointer("/spawnOptions/detached")
+                    .and_then(|v| v.as_bool())
+            })
             .unwrap_or(true);
 
         let mut cmd = Command::new(java_exe);
@@ -1381,12 +1069,7 @@ impl GameManager {
         }
         drop(tx);
 
-        let code = child
-            .wait()
-            .await
-            .ok()
-            .and_then(|s| s.code())
-            .unwrap_or(-1);
+        let code = child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
         let _ = tokio::time::timeout(Duration::from_secs(2), log_task).await;
         let _ = tokio::fs::remove_file(&lock_file).await;
         if let Ok(mut map) = self.running_pids.lock() {
@@ -1395,112 +1078,4 @@ impl GameManager {
         let _ = app.emit("mc-close", json!({ "instanceId": inst_id, "code": code }));
         Ok(())
     }
-}
-
-fn is_running_java_pid(pid: u32) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        if let Ok(out) = std::process::Command::new("tasklist")
-            .creation_flags(0x08000000)
-            .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
-            .output()
-        {
-            let txt = String::from_utf8_lossy(&out.stdout).to_lowercase();
-            return txt.contains("java.exe") || txt.contains("javaw.exe");
-        }
-        false
-    }
-    #[cfg(unix)]
-    {
-        if let Ok(out) = std::process::Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "comm="])
-            .output()
-        {
-            let txt = String::from_utf8_lossy(&out.stdout).to_lowercase();
-            return out.status.success() && txt.contains("java");
-        }
-        false
-    }
-}
-
-fn kill_pid(pid: u32) {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
-            .creation_flags(0x08000000)
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output();
-    }
-    #[cfg(unix)]
-    {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .output();
-    }
-}
-
-/// Returns the official Mojang Log4Shell mitigation XML `(filename, url, sha1)` for MC 1.7–1.16.
-pub fn log4j_mitigation_spec(
-    major: u32,
-    minor: u32,
-    _patch: u32,
-) -> Option<(&'static str, &'static str, &'static str)> {
-    if major != 1 {
-        return None;
-    }
-    if (12..=16).contains(&minor) {
-        Some((
-            "log4j2_112-116.xml",
-            "https://launcher.mojang.com/v1/objects/02937d122c86ce73319ef9975b58896fc1b491d1/log4j2_112-116.xml",
-            "02937d122c86ce73319ef9975b58896fc1b491d1",
-        ))
-    } else if (7..=11).contains(&minor) {
-        Some((
-            "log4j2_17-111.xml",
-            "https://launcher.mojang.com/v1/objects/dd2b723346a8dcd48e7f4d245f6bf09e98db9696/log4j2_17-111.xml",
-            "dd2b723346a8dcd48e7f4d245f6bf09e98db9696",
-        ))
-    } else {
-        None
-    }
-}
-
-pub fn redact_secret(line: &str, secret: Option<&str>) -> String {
-    let mut out = if let Some(tok) = secret
-        && !tok.is_empty()
-        && line.contains(tok)
-    {
-        line.replace(tok, "[REDACTED]")
-    } else {
-        line.to_string()
-    };
-    for flag in ["--accessToken", "--session", "--proxyPass"] {
-        let mut search_from = 0usize;
-        while let Some(rel) = out[search_from..].find(flag) {
-            let pos = search_from + rel;
-            let after = &out[pos + flag.len()..];
-            let sep_len = after
-                .chars()
-                .take_while(|c| *c == ' ' || *c == '=')
-                .map(|c| c.len_utf8())
-                .sum::<usize>();
-            if sep_len > 0 {
-                let val_start = pos + flag.len() + sep_len;
-                let val_len = out[val_start..]
-                    .chars()
-                    .take_while(|c| !c.is_whitespace())
-                    .map(|c| c.len_utf8())
-                    .sum::<usize>();
-                if val_len > 0 {
-                    out.replace_range(val_start..val_start + val_len, "[REDACTED]");
-                    search_from = val_start + "[REDACTED]".len();
-                    continue;
-                }
-            }
-            search_from = pos + flag.len();
-        }
-    }
-    out
 }

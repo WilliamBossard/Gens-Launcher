@@ -1,0 +1,278 @@
+    <div id="modal-import-mc" class="modal">
+      <div class="modal-card u-s046">
+        <div class="modal-header" data-i18n="modal_import_mc">
+          Importer un monde officiel
+        </div>
+        <div
+          class="modal-body u-s047"
+          id="mc-worlds-list"
+        ></div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-import-mc"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-worlds" class="modal">
+      <div class="modal-card u-s048">
+        <div
+          class="modal-header u-s049"
+        >
+          <span data-i18n="modal_worlds_title">Gestion des Mondes</span>
+          <button type="button"
+            id="btn-open-import-mc"
+            class="btn-secondary u-s050"
+            data-i18n="btn_import_official_world"
+          >
+            Importer depuis .minecraft
+          </button>
+        </div>
+        <div
+          class="modal-body u-s051"
+          id="worlds-list"
+        ></div>
+        <div class="modal-footer">
+          <div class="u-s052">
+            <button type="button"
+              id="btn-open-dir-root"
+              class="btn-secondary"
+              data-i18n="btn_folder_inst"
+            >
+              Dossier de l'instance
+            </button>
+            <button type="button"
+              id="btn-open-dir-saves"
+              class="btn-secondary"
+              data-i18n="btn_folder_saves"
+            >
+              Dossier Mondes
+            </button>
+            <button type="button"
+              id="btn-open-dir-backups"
+              class="btn-secondary"
+              data-i18n="btn_folder_backups"
+            >
+              Dossier Sauvegardes
+            </button>
+          </div>
+          <button type="button"
+            id="btn-close-worlds"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-restore" class="modal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span data-i18n="modal_restore_title">Restaurer une sauvegarde</span>
+          : <span id="restore-world-name" class="u-s011"></span>
+        </div>
+        <div
+          class="modal-body u-s053"
+          id="restore-list"
+        ></div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-restore"
+            class="btn-secondary"
+            data-i18n="modal_cancel"
+          >
+            Annuler
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-gallery" class="modal">
+      <div class="modal-card u-s054">
+        <div class="modal-header" data-i18n="btn_gallery">
+          Galerie de Captures d'écran
+        </div>
+        <div
+          class="modal-body u-s055"
+          id="gallery-grid"
+        ></div>
+        <div class="modal-footer">
+          <div class="u-s052">
+            <button type="button"
+              id="btn-open-dir-root-gallery"
+              class="btn-secondary"
+              data-i18n="btn_folder_inst"
+            >
+              Dossier de l'instance
+            </button>
+            <button type="button"
+              id="btn-open-dir-screenshots"
+              class="btn-secondary"
+              data-i18n="btn_folder_screens"
+            >
+              Dossier Captures
+            </button>
+          </div>
+          <button type="button"
+            id="btn-close-gallery"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-catalog" class="modal">
+      <div class="modal-card u-s056">
+        <div class="modal-header" data-i18n="toolbar_catalog">
+          Catalogue (Mods, Shaders, Packs)
+        </div>
+        <div
+          class="modal-body u-s057"
+        >
+          <div class="u-s058">
+            <select id="catalog-source" class="catalog-select">
+              <option value="modrinth">Modrinth</option>
+              <option value="curseforge">CurseForge</option>
+            </select>
+            <select id="catalog-type" class="catalog-select">
+              <option value="mod" data-i18n="opt_mods_type">Mods</option>
+              <option value="modpack" data-i18n="opt_modpack">Modpacks</option>
+              <option value="shader" data-i18n="opt_shaders_type">Shaders</option>
+              <option value="resourcepack" data-i18n="opt_rp_type">Ressources</option>
+              <option value="datapack" data-i18n="opt_datapacks_type">Datapacks</option>
+            </select>
+            <select id="catalog-datapack-world" class="catalog-select is-hidden"></select>
+            <input
+              type="text"
+              id="catalog-search"
+              data-i18n="ph_search_catalog"
+              placeholder="Rechercher dans le catalogue..."
+             class="u-s007"/>
+            <select id="catalog-loader" class="catalog-select">
+              <option value="fabric">Fabric</option>
+              <option value="quilt">Quilt</option>
+              <option value="forge">Forge</option>
+              <option value="neoforge">NeoForge</option>
+            </select>
+            <select id="catalog-version" class="catalog-select"></select>
+            <select id="catalog-channel" class="catalog-select">
+              <option value="release" data-i18n="opt_channel_release">Stables</option>
+              <option value="beta" data-i18n="opt_channel_beta">Stables + Bêta</option>
+              <option value="alpha" data-i18n="opt_channel_alpha">Toutes (Alpha)</option>
+            </select>
+            <button type="button"
+              id="btn-search-catalog"
+              class="btn-primary catalog-search-btn"
+              data-i18n="btn_search"
+            >
+              Chercher
+            </button>
+          </div>
+          <div
+            id="catalog-results"
+           class="u-s062"></div>
+        </div>
+        <div class="modal-footer">
+          <span
+            id="catalog-status"
+           class="u-s063"></span>
+          <button type="button"
+            id="btn-close-catalog"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-instance" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="toolbar_add">
+          Nouvelle instance
+        </div>
+        <div class="modal-body">
+          <label data-i18n="lbl_inst_name">Nom</label>
+          <input
+            type="text"
+            id="new-name"
+            data-i18n="ph_inst_name"
+            placeholder="Ma Survie"
+          />
+          <div class="checkbox-container">
+            <input
+              type="checkbox"
+              id="check-beta"
+             class="u-s064"/>
+            <label for="check-beta" data-i18n="lbl_beta"
+              >Afficher les Bêtas</label
+            >
+          </div>
+          <label data-i18n="lbl_version">Version Minecraft</label>
+          <select id="new-version"></select>
+
+          <label data-i18n="lbl_loader">Type de chargeur (Loader)</label>
+          <select id="new-loader">
+            <option value="vanilla">Vanilla</option>
+            <option value="fabric">Fabric</option>
+            <option value="quilt">Quilt</option>
+            <option value="forge">Forge</option>
+            <option value="neoforge">NeoForge</option>
+          </select>
+
+          <div
+            id="loader-version-container"
+           class="u-s065">
+            <label data-i18n="lbl_loader_version">Version du chargeur</label>
+            <select id="new-loader-version"></select>
+          </div>
+
+          <div
+           class="u-s066">
+            <label data-i18n="lbl_ram">Mémoire RAM (Mo) :</label>
+            <input
+              type="number"
+              id="new-ram-input"
+              min="1024"
+              max="32768"
+             class="u-s067"/>
+          </div>
+          <input
+            type="range"
+            id="new-ram-slider"
+            min="1024"
+            max="32768"
+            step="128"
+            value="4096"
+          />
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-instance-modal"
+            class="btn-secondary"
+            data-i18n="modal_cancel"
+          >
+            Annuler
+          </button>
+          <button type="button"
+            id="btn-save-instance"
+            class="btn-primary"
+            data-i18n="modal_create"
+          >
+            Créer
+          </button>
+        </div>
+      </div>
+    </div>
+

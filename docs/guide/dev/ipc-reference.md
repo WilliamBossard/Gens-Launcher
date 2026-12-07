@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Types-src%2Ftypes%2Fipc.ts-orange.svg" alt="Types" />
 </div>
 
-All communication between the WebView Frontend (`frontend/`) and the Rust Backend (`src-tauri/src/main.rs`) is gated behind a **static whitelist** enforced in `frontend/src/tauri-bridge.js` and strictly typed in `frontend/src/types/ipc.ts`. Invocations targeting unlisted channels are rejected immediately.
+All communication between the WebView Frontend (`frontend/`) and the Rust Backend (`src-tauri/src/main.rs`) is gated behind a **static whitelist** enforced in `frontend/src/tauri/client.ts` and strictly typed in `frontend/src/types/ipc.ts`. Invocations targeting unlisted channels are rejected immediately.
 
 ---
 

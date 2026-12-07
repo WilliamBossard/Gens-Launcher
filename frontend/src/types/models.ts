@@ -104,6 +104,47 @@ export interface GlobalSettings {
   defaultServersInstance: string | null;
 }
 
+export interface HorizonQuotaInstance {
+  name: string;
+  bytes: number;
+  deltaCount?: number;
+}
+
+export interface HorizonQuotaData {
+  type?: string;
+  totalBytes?: number;
+  usedBytes?: number;
+  horizonBytes?: number;
+  horizonUsed?: number;
+  provider?: string;
+  instances?: HorizonQuotaInstance[];
+}
+
+export interface HorizonCloudRichItem {
+  name: string;
+  realName?: string;
+  loader?: string;
+  version?: string;
+  iconData?: string;
+  sizeBytes?: number;
+  deltaCount?: number;
+  lastBackup?: string | number;
+}
+
+export interface HorizonStatusMessage {
+  type: string;
+  status?: string;
+  data?: string[];
+  richData?: HorizonCloudRichItem[];
+  totalBytes?: number;
+  usedBytes?: number;
+  horizonBytes?: number;
+  horizonUsed?: number;
+  provider?: string;
+  instances?: HorizonQuotaInstance[];
+  [key: string]: unknown;
+}
+
 export interface LauncherStore {
   dataDir: string;
   instancesRoot: string;

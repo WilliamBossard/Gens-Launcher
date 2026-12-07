@@ -1,8 +1,8 @@
 //! Redacted diagnostic ZIP export and crash log collection.
 
 use super::get_mem_info;
-use crate::sandbox::{assert_renderer_write_sandbox, safe_data_dir, AccessMode};
-use serde_json::{json, Value};
+use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, safe_data_dir};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -67,13 +67,18 @@ pub fn redact_diagnostic_log(raw: &str, homedir: &str, username: &str) -> String
                 let prefix = tok.split('=').next().unwrap_or(tok);
                 tokens.push(format!("{}=***REDACTED***", prefix));
             } else {
-                let core = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '<' | '>'));
+                let core = tok.trim_matches(|c: char| {
+                    matches!(
+                        c,
+                        '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '<' | '>'
+                    )
+                });
                 if core.contains('@')
                     && core.contains('.')
                     && !core.starts_with("http")
-                    && core
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-' | '@'))
+                    && core.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-' | '@')
+                    })
                 {
                     tokens.push(tok.replace(core, "<EMAIL_REDACTED>"));
                 } else {
@@ -197,7 +202,11 @@ pub fn export_diagnostic(app: &AppHandle, opts: &Value) -> Result<Value, String>
     let horizon_ver = fs::read_to_string(root.join("Horizon").join("horizon_version.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("version").and_then(|s| s.as_str()).map(|s| s.to_string()));
+        .and_then(|v| {
+            v.get("version")
+                .and_then(|s| s.as_str())
+                .map(|s| s.to_string())
+        });
 
     let (tot, free) = get_mem_info();
     let diag_summary = json!({
@@ -222,7 +231,6 @@ pub fn export_diagnostic(app: &AppHandle, opts: &Value) -> Result<Value, String>
     zip.finish().map_err(|e| e.to_string())?;
     Ok(json!({ "success": true, "path": dest.to_string_lossy() }))
 }
-
 
 fn read_file_tail_utf8(path: &Path, max_bytes: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
@@ -556,7 +564,9 @@ pub fn analyze_crash_from_logs(
     }
 
     // 6. OpenGL / Vulkan / Access Violation
-    if combined.contains("GLFW error 65542") || combined.contains("does not appear to support OpenGL") {
+    if combined.contains("GLFW error 65542")
+        || combined.contains("does not appear to support OpenGL")
+    {
         let excerpt = matching_lines(&combined, "GLFW error", 3);
         return crash_result(
             "crash_gl_cause",
@@ -573,7 +583,9 @@ pub fn analyze_crash_from_logs(
             json!({}),
         );
     }
-    if combined.contains("VK_ERROR_INCOMPATIBLE_DRIVER") || combined.contains("BackendCreationException") {
+    if combined.contains("VK_ERROR_INCOMPATIBLE_DRIVER")
+        || combined.contains("BackendCreationException")
+    {
         let excerpt = matching_lines_ci(
             &combined,
             &["backendcreationexception", "vk_error_incompatible_driver"],
@@ -609,8 +621,13 @@ pub fn analyze_crash_from_logs(
     }
 
     // 7. Network / Duplicate / Corrupt JAR / SessionLock
-    if combined.contains("Failed to download file") || combined.contains("java.net.SocketException") {
-        let excerpt = matching_lines_ci(&combined, &["failed to download file", "socketexception"], 5);
+    if combined.contains("Failed to download file") || combined.contains("java.net.SocketException")
+    {
+        let excerpt = matching_lines_ci(
+            &combined,
+            &["failed to download file", "socketexception"],
+            5,
+        );
         return crash_result(
             "crash_net_cause",
             "Erreur de réseau / Fichier corrompu",
@@ -645,7 +662,11 @@ pub fn analyze_crash_from_logs(
     {
         let excerpt = matching_lines_ci(
             &combined,
-            &["zipexception", "invalid cen header", "error in opening zip file"],
+            &[
+                "zipexception",
+                "invalid cen header",
+                "error in opening zip file",
+            ],
             5,
         );
         return crash_result(
@@ -659,7 +680,9 @@ pub fn analyze_crash_from_logs(
             json!({}),
         );
     }
-    if combined.contains("SessionLockException") || combined.contains("Failed to check session lock") {
+    if combined.contains("SessionLockException")
+        || combined.contains("Failed to check session lock")
+    {
         let excerpt = matching_lines_ci(&combined, &["sessionlockexception", "session lock"], 3);
         return crash_result(
             "crash_world_lock_cause",
@@ -790,7 +813,8 @@ pub fn analyze_crash_from_logs(
                 "Mémoire saturée / Arrêt forcé par l'OS (Code -805306369)",
                 "crash_mem_heap_action",
                 "Le jeu manque de mémoire vive. Augmentez la RAM allouée dans les paramètres de l'instance.",
-                "Exit Code 0xCFFFFFFF — Windows a interrompu le processus par manque de mémoire.".into(),
+                "Exit Code 0xCFFFFFFF — Windows a interrompu le processus par manque de mémoire."
+                    .into(),
                 None,
                 None,
                 json!({}),
@@ -802,7 +826,8 @@ pub fn analyze_crash_from_logs(
                 "Processus tué par l'OOM Killer Linux (Code 137)",
                 "crash_linux_oom_action",
                 "Le système a tué Minecraft par manque de mémoire RAM. Réduisez la mémoire allouée ou fermez d'autres programmes.",
-                "Exit Code 137 (SIGKILL) — Processus tué par le gestionnaire de mémoire Linux.".into(),
+                "Exit Code 137 (SIGKILL) — Processus tué par le gestionnaire de mémoire Linux."
+                    .into(),
                 None,
                 None,
                 json!({}),
@@ -848,7 +873,10 @@ pub fn analyze_crash(
     exit_code: Option<i64>,
 ) -> Result<Value, String> {
     let logs = collect_crash_logs(inst_dir)?;
-    let latest_report = logs.get("latestReport").and_then(|v| v.as_str()).unwrap_or("");
+    let latest_report = logs
+        .get("latestReport")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let log_data = logs.get("logData").and_then(|v| v.as_str()).unwrap_or("");
     let debug_tail = logs.get("debugTail").and_then(|v| v.as_str()).unwrap_or("");
     let hs_err_log = logs.get("hsErrLog").and_then(|v| v.as_str()).unwrap_or("");

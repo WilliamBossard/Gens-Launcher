@@ -5,10 +5,10 @@ use super::install::verify_horizon_binary_integrity;
 use super::{horizon_dir, horizon_exe, is_write_op, validate_horizon_args};
 use crate::sandbox::safe_data_dir;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -26,25 +26,8 @@ impl Drop for ActivePidGuard {
 /// Gracefully terminate any active Horizon child process on app shutdown.
 pub fn shutdown_active_child() {
     let pid = ACTIVE_HORIZON_PID.swap(0, Ordering::SeqCst);
-    if pid == 0 {
-        return;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
-            .creation_flags(0x08000000)
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output();
-    }
-    #[cfg(unix)]
-    {
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .output();
-    }
+    crate::system::terminate_pid(pid, false);
 }
-
 
 pub fn horizon_queue() -> &'static Mutex<()> {
     static QUEUE: OnceLock<Mutex<()>> = OnceLock::new();
@@ -52,32 +35,8 @@ pub fn horizon_queue() -> &'static Mutex<()> {
 }
 
 fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        if let Ok(out) = std::process::Command::new("tasklist")
-            .creation_flags(0x08000000)
-            .args(["/FI", &format!("PID eq {}", pid), "/NH", "/FO", "CSV"])
-            .output()
-        {
-            let txt = String::from_utf8_lossy(&out.stdout);
-            return txt.contains(&format!("\"{}\"", pid)) || txt.contains(&pid.to_string());
-        }
-        false
-    }
-    #[cfg(unix)]
-    {
-        std::process::Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
+    crate::system::is_pid_alive(pid)
 }
-
 
 pub async fn run_horizon_args(
     app: &AppHandle,
@@ -164,19 +123,17 @@ pub async fn run_horizon_args(
                     "error": "horizon.lock est un lien symbolique."
                 }));
             }
-            let lock_pid = std::fs::read_to_string(&lock_path)
-                .ok()
-                .and_then(|raw| {
-                    let t = raw.trim();
-                    if t.starts_with('{') {
-                        serde_json::from_str::<Value>(t)
-                            .ok()
-                            .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
-                            .map(|n| n as u32)
-                    } else {
-                        t.parse::<u32>().ok()
-                    }
-                });
+            let lock_pid = std::fs::read_to_string(&lock_path).ok().and_then(|raw| {
+                let t = raw.trim();
+                if t.starts_with('{') {
+                    serde_json::from_str::<Value>(t)
+                        .ok()
+                        .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+                        .map(|n| n as u32)
+                } else {
+                    t.parse::<u32>().ok()
+                }
+            });
             let recent = meta
                 .modified()
                 .ok()
@@ -259,7 +216,12 @@ pub async fn run_horizon_args(
         ))
     };
 
-    let (exit_code, ok_status, last_json, raw_out) = match tokio::time::timeout(timeout, exec_future).await {
+    let (exit_code, ok_status, last_json, raw_out) = match tokio::time::timeout(
+        timeout,
+        exec_future,
+    )
+    .await
+    {
         Ok(res) => res?,
         Err(_) => {
             if let Some(mut stdin) = stdin_handle.take() {

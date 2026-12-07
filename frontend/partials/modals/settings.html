@@ -1,0 +1,610 @@
+    <div id="modal-settings" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="toolbar_settings">
+          Paramètres Globaux du Launcher
+        </div>
+        <div class="settings-layout">
+          <div class="settings-sidebar">
+            <div
+              id="tab-btn-glob-gen"
+              class="settings-tab active"
+              data-i18n="tab_gen"
+            >
+              Général
+            </div>
+            <div
+              id="tab-btn-glob-app"
+              class="settings-tab"
+              data-i18n="tab_appearance"
+            >
+              Apparence
+            </div>
+            <div
+              id="tab-btn-glob-updates"
+              class="settings-tab u-s008"
+            >
+              <span data-i18n="tab_updates">Mises à jour</span>
+              <span
+                id="updates-tab-badge"
+               class="u-s068"></span>
+            </div>
+            <div
+              id="tab-btn-glob-java"
+              class="settings-tab"
+              data-i18n="horizon_java_tab"
+            >
+              Gérer Java
+            </div>
+            <div
+              id="tab-btn-glob-horizon"
+              class="settings-tab u-s008"
+            >
+              Horizon
+              <span
+                id="horizon-tab-badge"
+               class="u-s069"></span>
+            </div>
+          </div>
+
+          <div id="tab-glob-gen" class="settings-content active">
+            <label data-i18n="lbl_lang"
+               class="u-s070">Langue du Launcher</label
+            >
+            <select id="global-lang"></select>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_visibility"
+                 class="u-s072">Comportement au lancement</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_visibility"
+                data-tooltip="Comportement de la fenêtre quand le jeu se lance."
+              >
+                ?
+              </div>
+            </div>
+            <select id="global-visibility">
+              <option value="keep" data-i18n="opt_keep">
+                Garder le launcher ouvert
+              </option>
+              <option value="minimize" data-i18n="opt_minimize">
+                Minimiser le launcher
+              </option>
+              <option value="hide" data-i18n="opt_hide">
+                Cacher le launcher (Mode Fantôme)
+              </option>
+            </select>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_enable_news"
+                 class="u-s072">Bandeau d'actualités Minecraft</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_enable_news"
+                data-tooltip="Affiche ou masque complètement le panneau d'actualités sur l'écran principal."
+              >
+                ?
+              </div>
+            </div>
+            <select id="global-enable-news">
+              <option value="true" data-i18n="opt_enabled">Activé</option>
+              <option value="false" data-i18n="opt_disabled">Désactivé</option>
+            </select>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_discord_rpc"
+                 class="u-s072">Discord RPC (Statut en jeu)</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_discord_rpc"
+                data-tooltip="Affiche à quoi vous jouez sur votre profil Discord."
+              >
+                ?
+              </div>
+            </div>
+            <div class="u-s073">
+              <select id="global-discord-rpc" class="u-s074">
+                <option value="true" data-i18n="opt_enabled">Activé</option>
+                <option value="false" data-i18n="opt_disabled">
+                  Désactivé
+                </option>
+              </select>
+              <button type="button"
+                id="btn-reconnect-discord"
+                class="btn-secondary u-s075"
+                data-i18n="btn_reconnect_discord"
+              >
+                Relancer RPC
+              </button>
+            </div>
+
+            <label data-i18n="lbl_multi_inst"
+               class="u-s076">Lancement Multi-instances</label
+            >
+            <select id="global-multi-inst">
+              <option value="false" data-i18n="opt_disabled">
+                Désactivé (Bloque le launcher en jeu)
+              </option>
+              <option value="true" data-i18n="opt_enabled">
+                Activé (Permet de lancer plusieurs jeux)
+              </option>
+            </select>
+
+            <div
+             class="u-s077">
+              <label data-i18n="lbl_ram">RAM par défaut (Mo) :</label>
+              <input
+                type="number"
+                id="global-ram-input"
+                min="1024"
+                max="32768"
+               class="u-s067"/>
+            </div>
+            <input
+              type="range"
+              id="global-ram-slider"
+              min="1024"
+              max="32768"
+              step="128"
+              value="4096"
+            />
+
+            <label data-i18n="lbl_java"
+               class="u-s076">Chemin Java par défaut</label
+            >
+            <div class="u-s078">
+              <select id="global-java" class="u-s007"></select>
+              <button type="button"
+                id="btn-scan-java"
+                class="btn-secondary"
+                data-i18n="btn_scan"
+              >
+                Scanner
+              </button>
+              <button type="button" id="btn-custom-java-browse" class="btn-secondary">
+                Parcourir
+              </button>
+              <input
+                type="file"
+                id="custom-java-file"
+                accept=".exe"
+               class="is-hidden"/>
+            </div>
+
+            <label data-i18n="lbl_cf_api"
+               class="u-s076">Clé API CurseForge (Optionnel)</label
+            >
+            <div
+              data-i18n="txt_cf_api_desc"
+             class="u-s079">
+              Nécessaire uniquement pour utiliser le catalogue CurseForge.
+              Obtenez une clé gratuite sur EternalDeveloper.
+            </div>
+            <input
+              type="text"
+              id="global-cf-api"
+              placeholder="$2a$10$xxxxxxxxxxxxxxxx..."
+            />
+
+            <label data-i18n="lbl_options_profile"
+               class="u-s076">Profil d'Options (options.txt)</label
+            >
+            <div
+              data-i18n="txt_options_desc"
+             class="u-s080">
+              Sélectionnez une instance pour que ses touches deviennent celles
+              par défaut.
+            </div>
+            <div class="u-s078">
+              <select id="global-options-source" class="u-s007"></select>
+              <button type="button"
+                id="btn-save-default-options"
+                class="btn-secondary"
+                data-i18n="btn_save_options"
+              >
+                Définir comme défaut
+              </button>
+            </div>
+
+            <label data-i18n="lbl_servers_profile"
+               class="u-s076">Profil de Serveurs (servers.dat)</label
+            >
+            <div
+              data-i18n="txt_servers_desc"
+             class="u-s080">
+              Copie automatiquement les serveurs de cette instance vers toutes
+              les nouvelles instances.
+            </div>
+            <div class="u-s078">
+              <select id="global-servers-source" class="u-s007"></select>
+              <button type="button"
+                id="btn-save-default-servers"
+                class="btn-secondary"
+                data-i18n="btn_save_default"
+              >
+                Définir comme défaut
+              </button>
+            </div>
+
+            <label data-i18n="lbl_fav_server"
+               class="u-s076">Serveur favori (Afficher le statut)</label
+            >
+            <input
+              type="text"
+              id="global-server-ip"
+              placeholder="Ex: play.hypixel.net"
+            />
+
+            <div class="u-s071">
+              <label data-i18n="lbl_offline_mode"
+                 class="u-s072">Forcer le mode hors ligne</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_offline"
+                data-tooltip="Démarre le jeu sans vérifier les fichiers ni le compte. Pratique si vous n'avez pas internet."
+              >
+                ?
+              </div>
+            </div>
+            <select id="global-offline-mode">
+              <option value="false" data-i18n="btn_no">Non</option>
+              <option value="true" data-i18n="btn_yes">Oui</option>
+            </select>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_fast_verify"
+                 class="u-s072">Vérification rapide des fichiers</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_fast_verify"
+                data-tooltip="Vérifie uniquement la taille des fichiers déjà présents au lieu de recalculer leur empreinte SHA-1 à chaque lancement. Accélère le démarrage, mais désactive la détection de corruption silencieuse à taille égale."
+              >
+                ?
+              </div>
+            </div>
+            <select id="global-fast-verify">
+              <option value="false" data-i18n="btn_no">Non</option>
+              <option value="true" data-i18n="btn_yes">Oui</option>
+            </select>
+          </div>
+
+          <div id="tab-glob-app" class="settings-content">
+            <div
+             class="u-s049">
+              <label data-i18n="lbl_accent">Couleur Principale</label>
+              <input
+                type="color"
+                id="global-accent"
+               class="u-s081"/>
+            </div>
+
+            <label data-i18n="lbl_bg"
+               class="u-s076">Image de fond (Fond d'écran)</label
+            >
+            <div class="u-s078">
+              <input
+                type="text"
+                id="global-bg-path"
+                placeholder="C:\Images\bg.png"
+               class="u-s007"/>
+              <button type="button"
+                id="btn-bg-upload"
+                class="btn-secondary"
+                data-i18n="btn_browse"
+              >
+                Parcourir
+              </button>
+              <button type="button"
+                id="btn-clear-bg"
+                class="btn-secondary"
+                data-i18n="btn_clear"
+              >
+                Effacer
+              </button>
+              <input
+                type="file"
+                id="bg-upload"
+                accept="image/png, image/jpeg, image/gif, image/webp, image/bmp"
+               class="is-hidden"/>
+            </div>
+
+            <label data-i18n="lbl_darkness"
+               class="u-s076">Assombrissement du fond (Opacité)</label
+            >
+            <input
+              type="range"
+              id="global-bg-dim"
+              min="0"
+              max="1"
+              step="0.05"
+              value="0.5"
+            />
+
+            <label data-i18n="lbl_blur"
+               class="u-s076">Flou du fond</label
+            >
+            <input
+              type="range"
+              id="global-bg-blur"
+              min="0"
+              max="30"
+              step="1"
+              value="5"
+            />
+
+            <label data-i18n="lbl_panel_opacity"
+               class="u-s076">Opacité de l'interface (Panneaux)</label
+            >
+            <input
+              type="range"
+              id="global-panel-opacity"
+              min="0.1"
+              max="1"
+              step="0.05"
+              value="0.6"
+            />
+
+            <div class="u-s071">
+              <label data-i18n="lbl_disable_animations"
+                 class="u-s072">Désactiver les animations</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_animations"
+                data-tooltip="Coupe les fondus et effets d'apparition pour naviguer plus vite."
+              >
+                ?
+              </div>
+            </div>
+            <select id="global-disable-animations">
+              <option value="false" data-i18n="btn_no">Non</option>
+              <option value="true" data-i18n="btn_yes">Oui</option>
+            </select>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_disable_transparency"
+                 class="u-s072">Désactiver la transparence / flou</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_transparency"
+                data-tooltip="Affiche des fonds noirs unis derrière les fenêtres (Bon pour les vieux PC)."
+              >
+                ?
+              </div>
+            </div>
+            <select id="global-disable-transparency">
+              <option value="false" data-i18n="btn_no">Non</option>
+              <option value="true" data-i18n="btn_yes">Oui</option>
+            </select>
+          </div>
+
+          <div id="tab-glob-updates" class="settings-content">
+            <div
+             class="u-s082">
+              <span data-i18n="lbl_current_version">Version actuelle :</span>
+              <span
+                id="current-app-version"
+               class="u-s011"></span>
+            </div>
+
+            <div
+              id="update-available-container"
+             class="u-s083">
+              <div
+               class="u-s084">
+                <span data-i18n="lbl_new_version"
+                  >Nouvelle version disponible :</span
+                >
+                <span
+                  id="new-version-badge"
+                 class="u-s011"></span>
+              </div>
+              <div
+                id="update-changelog"
+               class="u-s085"></div>
+              <button type="button"
+                class="btn-primary"
+                id="btn-start-update"
+                data-i18n="btn_start_update"
+              >
+                Télécharger et Installer
+              </button>
+            </div>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_auto_update"
+                 class="u-s072">Télécharger les MAJ automatiquement</label
+              >
+            </div>
+            <select id="global-auto-update">
+              <option value="true" data-i18n="btn_yes">Oui</option>
+              <option value="false" data-i18n="btn_no">Non</option>
+            </select>
+
+            <button type="button"
+              class="btn-primary u-s076"
+              id="btn-check-launcher"
+              data-i18n="btn_check_launcher_updates"
+            >
+              Vérifier les mises à jour
+            </button>
+            <div
+              id="update-status"
+             class="u-s086"></div>
+            <button type="button"
+              class="btn-secondary u-s076"
+              id="btn-export-diagnostic"
+              data-i18n="btn_export_diagnostic"
+            >
+              Exporter un rapport de diagnostic
+            </button>
+          </div>
+
+          <div id="tab-glob-java" class="settings-content">
+            <label data-i18n="lbl_java_auto"
+              >Téléchargeur automatique de Java</label
+            >
+            <div
+              data-i18n="txt_java_auto_desc"
+             class="u-s087">
+              Installez rapidement la version dont vous avez besoin si une
+              instance refuse de se lancer. Le chemin sera automatiquement
+              configuré.
+            </div>
+
+            <div class="u-s088">
+              <div
+               class="u-s089">
+                <div>
+                  <div
+                    data-i18n="lbl_java_25"
+                   class="u-s090">
+                    Java 25
+                  </div>
+                  <div
+                    data-i18n="desc_java_25"
+                   class="u-s091">
+                    Pour Minecraft 26.1 et +
+                  </div>
+                </div>
+                <button type="button"
+                  class="btn-secondary"
+                  id="btn-dl-java-25"
+                  data-i18n="btn_java_dl"
+                >
+                  Télécharger
+                </button>
+              </div>
+
+              <div
+               class="u-s089">
+                <div>
+                  <div
+                    data-i18n="lbl_java_21"
+                   class="u-s090">
+                    Java 21
+                  </div>
+                  <div
+                    data-i18n="desc_java_21"
+                   class="u-s091">
+                    Pour Minecraft 1.20.5 à 26.1
+                  </div>
+                </div>
+                <button type="button"
+                  class="btn-secondary"
+                  id="btn-dl-java-21"
+                  data-i18n="btn_java_dl"
+                >
+                  Télécharger
+                </button>
+              </div>
+
+              <div
+               class="u-s089">
+                <div>
+                  <div
+                    data-i18n="lbl_java_17"
+                   class="u-s090">
+                    Java 17
+                  </div>
+                  <div
+                    data-i18n="desc_java_17"
+                   class="u-s091">
+                    Pour Minecraft 1.17 à 1.20.4
+                  </div>
+                </div>
+                <button type="button"
+                  class="btn-secondary"
+                  id="btn-dl-java-17"
+                  data-i18n="btn_java_dl"
+                >
+                  Télécharger
+                </button>
+              </div>
+
+              <div
+               class="u-s089">
+                <div>
+                  <div
+                    data-i18n="lbl_java_8"
+                   class="u-s090">
+                    Java 8
+                  </div>
+                  <div
+                    data-i18n="desc_java_8"
+                   class="u-s091">
+                    Pour Minecraft 1.16.5 et inférieur
+                  </div>
+                </div>
+                <button type="button"
+                  class="btn-secondary"
+                  id="btn-dl-java-8"
+                  data-i18n="btn_java_dl"
+                >
+                  Télécharger
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="tab-glob-horizon" class="settings-content">
+            <div class="settings-header">
+              <h2
+                data-i18n="horizon_tab_title"
+               class="u-s092">
+                Synchronisation Cloud
+              </h2>
+              <p
+                data-i18n="horizon_tab_desc"
+               class="u-s093">
+                Gérez la sauvegarde de vos instances via Gens Horizon.
+              </p>
+            </div>
+
+            <div id="horizon-container" class="u-s076"></div>
+
+            <div
+              id="horizon-progress-zone"
+             class="u-s094">
+              <div
+               class="u-s095">
+                <span
+                  id="horizon-step"
+                  data-i18n="horizon_initializing"
+                   class="u-s096">Initialisation...</span
+                >
+                <span id="horizon-perc" class="u-s024">0%</span>
+              </div>
+              <div
+               class="u-s097">
+                <div
+                  id="horizon-bar"
+                 class="u-s098"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-global-settings"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+          <button type="button"
+            id="btn-save-global-settings"
+            class="btn-primary"
+            data-i18n="modal_apply"
+          >
+            Appliquer
+          </button>
+        </div>
+      </div>
+    </div>
+

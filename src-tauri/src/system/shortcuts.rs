@@ -3,7 +3,7 @@
 #[cfg(target_os = "windows")]
 use super::main_log;
 use crate::sandbox::assert_read_sandbox_opts;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 pub fn percent_encode_component(input: &str) -> String {
@@ -37,18 +37,18 @@ pub fn update_jump_list(instances: &Value) {
 
 #[cfg(target_os = "windows")]
 fn update_jump_list_win32(instances: &[Value]) -> Result<(), String> {
-    use windows::core::{Interface, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
     use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
-    use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
         DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink,
     };
+    use windows::core::{HSTRING, Interface, PCWSTR};
 
     // PKEY_Title = {F29F85E0-4FF9-1068-AB91-08002B27B3D9}, PID 2
     const PKEY_TITLE: PROPERTYKEY = PROPERTYKEY {
@@ -141,7 +141,9 @@ fn desktop_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::System::Com::CoTaskMemFree;
-        use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        use windows::Win32::UI::Shell::{
+            FOLDERID_Desktop, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath,
+        };
         unsafe {
             if let Ok(pwstr) = SHGetKnownFolderPath(&FOLDERID_Desktop, KNOWN_FOLDER_FLAG(0), None) {
                 let s = pwstr.to_string().unwrap_or_default();
@@ -184,8 +186,21 @@ pub fn sanitize_shortcut_name(name: &str) -> String {
         .filter(|c| {
             !matches!(
                 c,
-                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\r' | '\n' | '\0'
-                    | '\'' | '`' | ';' | '$'
+                '<' | '>'
+                    | ':'
+                    | '"'
+                    | '/'
+                    | '\\'
+                    | '|'
+                    | '?'
+                    | '*'
+                    | '\r'
+                    | '\n'
+                    | '\0'
+                    | '\''
+                    | '`'
+                    | ';'
+                    | '$'
             )
         })
         .collect::<String>()
@@ -201,9 +216,28 @@ pub fn sanitize_shortcut_name(name: &str) -> String {
     let stem = low.split('.').next().unwrap_or("");
     if matches!(
         stem,
-        "con" | "prn" | "aux" | "nul" | "com1" | "com2" | "com3" | "com4" | "com5" | "com6"
-            | "com7" | "com8" | "com9" | "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6"
-            | "lpt7" | "lpt8" | "lpt9"
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
     ) {
         return String::new();
     }
@@ -346,7 +380,13 @@ pub fn create_desktop_shortcut(instance_name: &str, icon_path: Option<&str>) -> 
             .env("GENS_EXE_PATH", &exe)
             .env("GENS_INST_ARG", &encoded_arg)
             .env("GENS_ICON_PATH", &icon_loc)
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script])
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                ps_script,
+            ])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -398,10 +438,7 @@ pub fn create_desktop_shortcut(instance_name: &str, icon_path: Option<&str>) -> 
         let exec_arg = encoded_arg.replace('%', "%%");
         let content = format!(
             "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" \"--auto-launch={}\"\n{}Terminal=false\nCategories=Game;\n",
-            clean,
-            exec_exe,
-            exec_arg,
-            icon_line
+            clean, exec_exe, exec_arg, icon_line
         );
         let ok = fs::write(&p, &content).is_ok()
             && fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).is_ok();
@@ -415,4 +452,3 @@ pub fn create_desktop_shortcut(instance_name: &str, icon_path: Option<&str>) -> 
         json!({ "success": ok, "updated": already_exists })
     }
 }
-

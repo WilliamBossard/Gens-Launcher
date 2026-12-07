@@ -2,10 +2,10 @@
 
 use crate::encoding::{base64_decode, base64_encode, hex_decode, hex_encode};
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, copy_dir_no_symlinks,
-    rename_with_retry, write_atomic, AccessMode,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, copy_dir_no_symlinks,
+    rename_with_retry, write_atomic,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::UNIX_EPOCH;
@@ -70,184 +70,344 @@ fn decode_write_payload(data_val: Option<&Value>, enc: Option<&str>) -> Result<V
     }
 }
 
+pub fn fs_exists(path_str: &str) -> Value {
+    match assert_read_sandbox_opts(path_str, true, true) {
+        Ok(p) => ok(json!(p.exists())),
+        Err(_) => ok(json!(false)),
+    }
+}
+
+pub fn fs_read_file(path_str: &str, enc_raw: Option<&str>) -> Value {
+    let p = match assert_read_sandbox_opts(path_str, true, false) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let enc = match validate_encoding(enc_raw) {
+        Ok(e) => e,
+        Err(e) => return err(e, Some("EINVAL")),
+    };
+    if let Ok(meta) = fs::metadata(&p)
+        && meta.is_file()
+        && meta.len() > MAX_IPC_READ_BYTES
+    {
+        return err(
+            format!(
+                "Fichier trop volumineux pour fs:readFile ({} octets > {}). Utilisez fs:readTail.",
+                meta.len(),
+                MAX_IPC_READ_BYTES
+            ),
+            Some("EFBIG"),
+        );
+    }
+    match fs::read(&p) {
+        Ok(bytes) => match enc.as_deref() {
+            Some("utf8") | Some("utf-8") | Some("ascii") => {
+                ok(json!(String::from_utf8_lossy(&bytes).into_owned()))
+            }
+            Some("latin1") => {
+                let s: String = bytes.iter().map(|&b| b as char).collect();
+                ok(json!(s))
+            }
+            Some("base64") => ok(json!(base64_encode(&bytes))),
+            Some("hex") => ok(json!(hex_encode(&bytes))),
+            _ => ok(json!({ "__bytes_b64": base64_encode(&bytes) })),
+        },
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_read_tail(path_str: &str, max_bytes: Option<u64>) -> Value {
+    let p = match assert_read_sandbox_opts(path_str, true, false) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let req = max_bytes.unwrap_or(512 * 1024);
+    let limit = req.clamp(1024, 2 * 1024 * 1024);
+    match fs::File::open(&p) {
+        Ok(mut f) => {
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            let start = len.saturating_sub(limit);
+            let _ = f.seek(SeekFrom::Start(start));
+            let mut buf = Vec::new();
+            let _ = f.take(limit).read_to_end(&mut buf);
+            ok(json!(String::from_utf8_lossy(&buf).into_owned()))
+        }
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_write_file(path_str: &str, data: &Value, enc_raw: Option<&str>) -> Value {
+    let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let enc = match validate_encoding(enc_raw) {
+        Ok(e) => e,
+        Err(e) => return err(e, Some("EINVAL")),
+    };
+    let bytes = match decode_write_payload(Some(data), enc.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return err(e, Some("EINVAL")),
+    };
+    match write_atomic(&p, &bytes) {
+        Ok(()) => ok(Value::Null),
+        Err(e) => err(e, Some("EIO")),
+    }
+}
+
+pub fn fs_append_file(path_str: &str, data: &Value, enc_raw: Option<&str>) -> Value {
+    let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let enc = match validate_encoding(enc_raw) {
+        Ok(e) => e,
+        Err(e) => return err(e, Some("EINVAL")),
+    };
+    let bytes = match decode_write_payload(Some(data), enc.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return err(e, Some("EINVAL")),
+    };
+    if let Some(parent) = p.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    match fs::OpenOptions::new().create(true).append(true).open(&p) {
+        Ok(mut f) => match f.write_all(&bytes) {
+            Ok(()) => ok(Value::Null),
+            Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+        },
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_readdir(path_str: &str) -> Value {
+    let p = match assert_read_sandbox_opts(path_str, true, false) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    match fs::read_dir(&p) {
+        Ok(entries) => {
+            let names: Vec<String> = entries
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            ok(json!(names))
+        }
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_stat(path_str: &str) -> Value {
+    let p = match assert_read_sandbox_opts(path_str, true, true) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    match fs::metadata(&p) {
+        Ok(m) => {
+            let mtime_ms = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let btime_ms = m
+                .created()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(mtime_ms);
+            ok(json!({
+                "isDirectory": m.is_dir(),
+                "isFile": m.is_file(),
+                "size": m.len(),
+                "mtime": mtime_ms,
+                "mtimeMs": mtime_ms,
+                "birthtime": btime_ms
+            }))
+        }
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_mkdir(path_str: &str, recursive: bool) -> Value {
+    let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let res = if recursive {
+        fs::create_dir_all(&p)
+    } else {
+        fs::create_dir(&p)
+    };
+    match res {
+        Ok(()) => ok(Value::Null),
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_rm(path_str: &str, recursive: bool, force: bool) -> Value {
+    let p = match assert_renderer_write_sandbox(path_str, AccessMode::Delete) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    if !p.exists() {
+        if force {
+            return ok(Value::Null);
+        }
+        return err("Fichier ou dossier introuvable", Some("ENOENT"));
+    }
+    let res = if p.is_dir() {
+        if recursive {
+            fs::remove_dir_all(&p)
+        } else {
+            fs::remove_dir(&p)
+        }
+    } else {
+        fs::remove_file(&p)
+    };
+    match res {
+        Ok(()) => ok(Value::Null),
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_unlink(path_str: &str) -> Value {
+    let p = match assert_renderer_write_sandbox(path_str, AccessMode::Delete) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    match fs::remove_file(&p) {
+        Ok(()) => ok(Value::Null),
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_rename(old_path: &str, new_path: &str) -> Value {
+    let src = match assert_renderer_write_sandbox(old_path, AccessMode::Delete) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let dst = match assert_renderer_write_sandbox(new_path, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    match rename_with_retry(&src, &dst) {
+        Ok(()) => ok(Value::Null),
+        Err(e) => err(e, Some("EIO")),
+    }
+}
+
+pub fn fs_copy_file(src_str: &str, dst_str: &str) -> Value {
+    let src = match assert_read_sandbox_opts(src_str, true, false) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let dst = match assert_renderer_write_sandbox(dst_str, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    if let Some(parent) = dst.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    match fs::copy(&src, &dst) {
+        Ok(_) => ok(Value::Null),
+        Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+    }
+}
+
+pub fn fs_cp(src_str: &str, dst_str: &str) -> Value {
+    let src = match assert_read_sandbox_opts(src_str, true, false) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    let dst = match assert_renderer_write_sandbox(dst_str, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    if let Ok(meta) = fs::symlink_metadata(&src)
+        && meta.file_type().is_symlink()
+    {
+        return err(
+            "Copie de lien symbolique bloquée (dereference: false).",
+            Some("EACCES"),
+        );
+    }
+    let res = if src.is_dir() {
+        copy_dir_no_symlinks(&src, &dst)
+    } else {
+        fs::copy(&src, &dst).map(|_| ()).map_err(|e| e.to_string())
+    };
+    match res {
+        Ok(()) => ok(Value::Null),
+        Err(e) => err(e, Some("EIO")),
+    }
+}
+
+pub fn fs_access(path_str: &str) -> Value {
+    match assert_read_sandbox_opts(path_str, true, true) {
+        Ok(p) if p.exists() => ok(Value::Null),
+        Ok(_) => err("Fichier introuvable", Some("ENOENT")),
+        Err(e) => err(e, Some("EACCES")),
+    }
+}
+
+pub fn fs_chmod(path_str: &str, mode_val: Option<&Value>) -> Value {
+    let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
+        Ok(p) => p,
+        Err(e) => return err(e, Some("EACCES")),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = mode_val
+            .and_then(|v| v.as_u64())
+            .or_else(|| {
+                mode_val
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| u64::from_str_radix(s.trim_start_matches("0o"), 8).ok())
+            })
+            .unwrap_or(0o644) as u32;
+        match fs::set_permissions(&p, fs::Permissions::from_mode(mode & 0o777)) {
+            Ok(()) => ok(Value::Null),
+            Err(e) => err(e.to_string(), Some(io_err_code(&e))),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (p, mode_val);
+        ok(Value::Null)
+    }
+}
+
+#[cfg(test)]
 pub fn handle_fs(channel: &str, args: &Value) -> Value {
     let a = args.as_array().map(|v| v.as_slice()).unwrap_or(&[]);
     let path_str = a.first().and_then(|v| v.as_str()).unwrap_or("");
 
     match channel {
-        "fs:exists" => match assert_read_sandbox_opts(path_str, true, true) {
-            Ok(p) => ok(json!(p.exists())),
-            Err(_) => ok(json!(false)),
-        },
-        "fs:readFile" => {
-            let p = match assert_read_sandbox_opts(path_str, true, false) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let enc = match validate_encoding(a.get(1).and_then(|v| v.as_str())) {
-                Ok(e) => e,
-                Err(e) => return err(e, Some("EINVAL")),
-            };
-            if let Ok(meta) = fs::metadata(&p)
-                && meta.is_file() && meta.len() > MAX_IPC_READ_BYTES {
-                    return err(
-                        format!(
-                            "Fichier trop volumineux pour fs:readFile ({} octets > {}). Utilisez fs:readTail.",
-                            meta.len(),
-                            MAX_IPC_READ_BYTES
-                        ),
-                        Some("EFBIG"),
-                    );
-                }
-            match fs::read(&p) {
-                Ok(bytes) => match enc.as_deref() {
-                    Some("utf8") | Some("utf-8") | Some("ascii") => {
-                        ok(json!(String::from_utf8_lossy(&bytes).into_owned()))
-                    }
-                    Some("latin1") => {
-                        let s: String = bytes.iter().map(|&b| b as char).collect();
-                        ok(json!(s))
-                    }
-                    Some("base64") => ok(json!(base64_encode(&bytes))),
-                    Some("hex") => ok(json!(hex_encode(&bytes))),
-                    _ => ok(json!({ "__bytes_b64": base64_encode(&bytes) })),
-                },
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:readTail" => {
-            let p = match assert_read_sandbox_opts(path_str, true, false) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let req = a.get(1).and_then(|v| v.as_u64()).unwrap_or(512 * 1024);
-            let limit = req.clamp(1024, 2 * 1024 * 1024);
-            match fs::File::open(&p) {
-                Ok(mut f) => {
-                    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-                    let start = len.saturating_sub(limit);
-                    let _ = f.seek(SeekFrom::Start(start));
-                    let mut buf = Vec::new();
-                    let _ = f.take(limit).read_to_end(&mut buf);
-                    ok(json!(String::from_utf8_lossy(&buf).into_owned()))
-                }
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:writeFile" => {
-            let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let enc = match validate_encoding(a.get(2).and_then(|v| v.as_str())) {
-                Ok(e) => e,
-                Err(e) => return err(e, Some("EINVAL")),
-            };
-            let bytes = match decode_write_payload(a.get(1), enc.as_deref()) {
-                Ok(b) => b,
-                Err(e) => return err(e, Some("EINVAL")),
-            };
-            match write_atomic(&p, &bytes) {
-                Ok(()) => ok(Value::Null),
-                Err(e) => err(e, Some("EIO")),
-            }
-        }
-        "fs:appendFile" => {
-            let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let enc = match validate_encoding(a.get(2).and_then(|v| v.as_str())) {
-                Ok(e) => e,
-                Err(e) => return err(e, Some("EINVAL")),
-            };
-            let bytes = match decode_write_payload(a.get(1), enc.as_deref()) {
-                Ok(b) => b,
-                Err(e) => return err(e, Some("EINVAL")),
-            };
-            if let Some(parent) = p.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            match fs::OpenOptions::new().create(true).append(true).open(&p) {
-                Ok(mut f) => match f.write_all(&bytes) {
-                    Ok(()) => ok(Value::Null),
-                    Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-                },
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:readdir" => {
-            let p = match assert_read_sandbox_opts(path_str, true, false) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            match fs::read_dir(&p) {
-                Ok(entries) => {
-                    let names: Vec<String> = entries
-                        .flatten()
-                        .filter_map(|e| e.file_name().into_string().ok())
-                        .collect();
-                    ok(json!(names))
-                }
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:stat" => {
-            let p = match assert_read_sandbox_opts(path_str, true, true) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            match fs::metadata(&p) {
-                Ok(m) => {
-                    let mtime_ms = m
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as u64)
-                        .unwrap_or(0);
-                    let btime_ms = m
-                        .created()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as u64)
-                        .unwrap_or(mtime_ms);
-                    ok(json!({
-                        "isDirectory": m.is_dir(),
-                        "isFile": m.is_file(),
-                        "size": m.len(),
-                        "mtime": mtime_ms,
-                        "mtimeMs": mtime_ms,
-                        "birthtime": btime_ms
-                    }))
-                }
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:mkdir" => {
-            let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let recursive = a
-                .get(1)
+        "fs:exists" => fs_exists(path_str),
+        "fs:readFile" => fs_read_file(path_str, a.get(1).and_then(|v| v.as_str())),
+        "fs:readTail" => fs_read_tail(path_str, a.get(1).and_then(|v| v.as_u64())),
+        "fs:writeFile" => fs_write_file(
+            path_str,
+            a.get(1).unwrap_or(&Value::Null),
+            a.get(2).and_then(|v| v.as_str()),
+        ),
+        "fs:appendFile" => fs_append_file(
+            path_str,
+            a.get(1).unwrap_or(&Value::Null),
+            a.get(2).and_then(|v| v.as_str()),
+        ),
+        "fs:readdir" => fs_readdir(path_str),
+        "fs:stat" => fs_stat(path_str),
+        "fs:mkdir" => fs_mkdir(
+            path_str,
+            a.get(1)
                 .and_then(|v| v.get("recursive"))
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            let res = if recursive {
-                fs::create_dir_all(&p)
-            } else {
-                fs::create_dir(&p)
-            };
-            match res {
-                Ok(()) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
+                .unwrap_or(true),
+        ),
         "fs:rm" => {
-            let p = match assert_renderer_write_sandbox(path_str, AccessMode::Delete) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
             let opts = a.get(1);
             let recursive = opts
                 .and_then(|v| v.get("recursive"))
@@ -257,126 +417,14 @@ pub fn handle_fs(channel: &str, args: &Value) -> Value {
                 .and_then(|v| v.get("force"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            if !p.exists() {
-                if force {
-                    return ok(Value::Null);
-                }
-                return err("Fichier ou dossier introuvable", Some("ENOENT"));
-            }
-            let res = if p.is_dir() {
-                if recursive {
-                    fs::remove_dir_all(&p)
-                } else {
-                    fs::remove_dir(&p)
-                }
-            } else {
-                fs::remove_file(&p)
-            };
-            match res {
-                Ok(()) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
+            fs_rm(path_str, recursive, force)
         }
-        "fs:unlink" => {
-            let p = match assert_renderer_write_sandbox(path_str, AccessMode::Delete) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            match fs::remove_file(&p) {
-                Ok(()) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:rename" => {
-            let dst_str = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
-            let src = match assert_renderer_write_sandbox(path_str, AccessMode::Delete) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let dst = match assert_renderer_write_sandbox(dst_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            match rename_with_retry(&src, &dst) {
-                Ok(()) => ok(Value::Null),
-                Err(e) => err(e, Some("EIO")),
-            }
-        }
-        "fs:copyFile" => {
-            let dst_str = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
-            let src = match assert_read_sandbox_opts(path_str, true, false) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let dst = match assert_renderer_write_sandbox(dst_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            if let Some(parent) = dst.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            match fs::copy(&src, &dst) {
-                Ok(_) => ok(Value::Null),
-                Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-            }
-        }
-        "fs:cp" => {
-            let dst_str = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
-            let src = match assert_read_sandbox_opts(path_str, true, false) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            let dst = match assert_renderer_write_sandbox(dst_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            if let Ok(meta) = fs::symlink_metadata(&src)
-                && meta.file_type().is_symlink() {
-                    return err("Copie de lien symbolique bloquée (dereference: false).", Some("EACCES"));
-                }
-            let res = if src.is_dir() {
-                copy_dir_no_symlinks(&src, &dst)
-            } else {
-                fs::copy(&src, &dst).map(|_| ()).map_err(|e| e.to_string())
-            };
-            match res {
-                Ok(()) => ok(Value::Null),
-                Err(e) => err(e, Some("EIO")),
-            }
-        }
-        "fs:access" => match assert_read_sandbox_opts(path_str, true, true) {
-            Ok(p) if p.exists() => ok(Value::Null),
-            Ok(_) => err("Fichier introuvable", Some("ENOENT")),
-            Err(e) => err(e, Some("EACCES")),
-        },
-        "fs:chmod" => {
-            let p = match assert_renderer_write_sandbox(path_str, AccessMode::Write) {
-                Ok(p) => p,
-                Err(e) => return err(e, Some("EACCES")),
-            };
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = a
-                    .get(1)
-                    .and_then(|v| v.as_u64())
-                    .or_else(|| {
-                        a.get(1)
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0o"), 8).ok())
-                    })
-                    .unwrap_or(0o644) as u32;
-                match fs::set_permissions(&p, fs::Permissions::from_mode(mode & 0o777)) {
-                    Ok(()) => ok(Value::Null),
-                    Err(e) => err(e.to_string(), Some(io_err_code(&e))),
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = p;
-                ok(Value::Null)
-            }
-        }
+        "fs:unlink" => fs_unlink(path_str),
+        "fs:rename" => fs_rename(path_str, a.get(1).and_then(|v| v.as_str()).unwrap_or("")),
+        "fs:copyFile" => fs_copy_file(path_str, a.get(1).and_then(|v| v.as_str()).unwrap_or("")),
+        "fs:cp" => fs_cp(path_str, a.get(1).and_then(|v| v.as_str()).unwrap_or("")),
+        "fs:access" => fs_access(path_str),
+        "fs:chmod" => fs_chmod(path_str, a.get(1)),
         _ => err(format!("Canal fs inconnu: {}", channel), Some("EINVAL")),
     }
 }
@@ -593,7 +641,10 @@ pub fn list_instance_worlds(instance_dir: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let mut worlds = Vec::new();
-    for entry in fs::read_dir(&saves_dir).map_err(|e| e.to_string())?.flatten() {
+    for entry in fs::read_dir(&saves_dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         if entry.path().is_dir()
             && let Ok(name) = entry.file_name().into_string()
         {
@@ -605,7 +656,11 @@ pub fn list_instance_worlds(instance_dir: &str) -> Result<Vec<String>, String> {
 
 fn validate_content_filename(name: &str) -> Result<&str, String> {
     let trimmed = name.trim();
-    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
         return Err("Nom de fichier invalide.".into());
     }
     Ok(trimmed)
@@ -667,7 +722,10 @@ pub fn toggle_instance_content(
     let dir = inst_root.join(safe_sub);
     let src = dir.join(safe_file);
     let dest_name = if enabled {
-        safe_file.strip_suffix(".disabled").unwrap_or(safe_file).to_string()
+        safe_file
+            .strip_suffix(".disabled")
+            .unwrap_or(safe_file)
+            .to_string()
     } else if safe_file.ends_with(".disabled") {
         safe_file.to_string()
     } else {

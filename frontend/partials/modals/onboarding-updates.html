@@ -1,0 +1,55 @@
+    <div id="modal-first-launch" class="modal">
+      <div class="modal-card">
+        <div class="modal-header">Bienvenue / Welcome</div>
+        <div class="modal-body">
+          <label>Choisissez votre langue / Select language :</label>
+          <select id="first-launch-lang">
+            <option value="fr">Français</option>
+            <option value="en">English</option>
+          </select>
+          <div class="u-s004">
+            Vous pourrez ajouter d'autres langues plus tard dans le dossier
+            'lang'.<br />
+            You can add more languages later in the 'lang' folder.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-save-first-launch" class="btn-primary">
+            Continuer / Continue
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-updates" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="modal_updates_title">
+          Mises à jour de Mods
+        </div>
+        <div class="modal-body">
+          <div data-i18n="msg_updates_available">
+            Ces mods ont une mise à jour disponible :
+          </div>
+          <div
+            id="updates-list"
+           class="u-s005"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-updates-modal"
+            class="btn-secondary"
+            data-i18n="modal_cancel"
+          >
+            Annuler
+          </button>
+          <button type="button"
+            class="btn-primary"
+            id="btn-confirm-updates"
+            data-i18n="btn_update_all"
+          >
+            Tout mettre à jour
+          </button>
+        </div>
+      </div>
+    </div>
+

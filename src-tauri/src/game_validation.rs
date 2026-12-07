@@ -2,8 +2,8 @@
 //! launch overrides, and HTTPS download domains (1:1 parity with src/main/game-validation.js).
 
 use crate::sandbox::{
-    assert_renderer_path_allowed, assert_write_sandbox, is_unc_path, is_under, normalize_lexical,
-    resolve_nearest_real_path, safe_data_dir, AccessMode,
+    AccessMode, assert_renderer_path_allowed, assert_write_sandbox, is_unc_path, is_under,
+    normalize_lexical, resolve_nearest_real_path, safe_data_dir,
 };
 use serde_json::Value;
 use std::fs;
@@ -30,11 +30,7 @@ pub const ALLOWED_DOWNLOAD_DOMAINS: &[&str] = &[
     "adoptium.net",
 ];
 
-pub const MULTI_TENANT_DOMAINS: &[&str] = &[
-    "github.com",
-    "githubusercontent.com",
-    "gitlab.com",
-];
+pub const MULTI_TENANT_DOMAINS: &[&str] = &["github.com", "githubusercontent.com", "gitlab.com"];
 
 pub const ALLOWED_LOADER_META_DOMAINS: &[&str] = &[
     "mojang.com",
@@ -218,7 +214,10 @@ pub fn assert_allowed_https_url(
         .host_str()
         .ok_or_else(|| format!("Hôte manquant ({}).", label))?;
     if !is_allowed_domain(host, allowed_domains) {
-        return Err(format!("Domaine non autorisé bloqué ({}: {}).", label, host));
+        return Err(format!(
+            "Domaine non autorisé bloqué ({}: {}).",
+            label, host
+        ));
     }
     Ok(parsed)
 }
@@ -363,7 +362,9 @@ pub fn validate_java_executable(java_path: &str) -> Result<(), String> {
 }
 
 pub fn validate_custom_jvm_args(raw: Option<&Value>) -> Result<Vec<String>, String> {
-    let Some(val) = raw else { return Ok(Vec::new()) };
+    let Some(val) = raw else {
+        return Ok(Vec::new());
+    };
     if val.is_null() {
         return Ok(Vec::new());
     }
@@ -373,7 +374,11 @@ pub fn validate_custom_jvm_args(raw: Option<&Value>) -> Result<Vec<String>, Stri
     if arr.len() > 64 {
         return Err("Trop d'arguments JVM personnalisés (max 64).".into());
     }
-    let path_delim = if cfg!(target_os = "windows") { ';' } else { ':' };
+    let path_delim = if cfg!(target_os = "windows") {
+        ';'
+    } else {
+        ':'
+    };
     let mut clean = Vec::new();
     for item in arr {
         let s = item
@@ -400,12 +405,12 @@ pub fn validate_custom_jvm_args(raw: Option<&Value>) -> Result<Vec<String>, Stri
             || lower.starts_with("-xx:errorfile=")
             || lower.starts_with("-xx:heapdumppath=")
         {
-            let mode = if lower.starts_with("-xx:errorfile=") || lower.starts_with("-xx:heapdumppath=")
-            {
-                AccessMode::Write
-            } else {
-                AccessMode::Read
-            };
+            let mode =
+                if lower.starts_with("-xx:errorfile=") || lower.starts_with("-xx:heapdumppath=") {
+                    AccessMode::Write
+                } else {
+                    AccessMode::Read
+                };
             if let Some(eq) = trimmed.find('=') {
                 for part in trimmed[eq + 1..].trim().split(path_delim) {
                     if !part.is_empty() {
@@ -434,60 +439,86 @@ pub fn validate_custom_launch_args(raw: Option<&Value>) -> Result<Vec<String>, S
 
 pub fn validate_launch_overrides(opts: &Value) -> Result<(), String> {
     if let Some(overrides) = opts.get("overrides")
-        && !overrides.is_null() {
-            let obj = overrides
-                .as_object()
-                .ok_or_else(|| "opts.overrides invalide.".to_string())?;
-            for key in ["directory", "assetRoot", "libraryRoot", "cwd", "gameDirectory", "natives"] {
-                if let Some(s) = obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
-                    let safe = assert_write_sandbox(s)?;
-                    assert_renderer_path_allowed(&safe, AccessMode::Write)?;
-                }
+        && !overrides.is_null()
+    {
+        let obj = overrides
+            .as_object()
+            .ok_or_else(|| "opts.overrides invalide.".to_string())?;
+        for key in [
+            "directory",
+            "assetRoot",
+            "libraryRoot",
+            "cwd",
+            "gameDirectory",
+            "natives",
+        ] {
+            if let Some(s) = obj
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+            {
+                let safe = assert_write_sandbox(s)?;
+                assert_renderer_path_allowed(&safe, AccessMode::Write)?;
             }
-            for key in [
-                "minecraftJar",
-                "versionJson",
-                "log4jConfigurationFile",
-                "logj4ConfigurationFile",
-            ] {
-                if let Some(s) = obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        }
+        for key in [
+            "minecraftJar",
+            "versionJson",
+            "log4jConfigurationFile",
+            "logj4ConfigurationFile",
+        ] {
+            if let Some(s) = obj
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+            {
+                let safe = assert_write_sandbox(s)?;
+                assert_renderer_path_allowed(&safe, AccessMode::Read)?;
+            }
+        }
+        if let Some(ai) = obj
+            .get("assetIndex")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            validate_safe_segment(ai, "opts.overrides.assetIndex")?;
+        }
+        if let Some(classes) = obj.get("classes") {
+            let arr = classes
+                .as_array()
+                .ok_or_else(|| "opts.overrides.classes doit être un tableau.".to_string())?;
+            for c in arr {
+                if let Some(s) = c.as_str() {
                     let safe = assert_write_sandbox(s)?;
                     assert_renderer_path_allowed(&safe, AccessMode::Read)?;
                 }
             }
-            if let Some(ai) = obj.get("assetIndex").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
-                validate_safe_segment(ai, "opts.overrides.assetIndex")?;
-            }
-            if let Some(classes) = obj.get("classes") {
-                let arr = classes
-                    .as_array()
-                    .ok_or_else(|| "opts.overrides.classes doit être un tableau.".to_string())?;
-                for c in arr {
-                    if let Some(s) = c.as_str() {
-                        let safe = assert_write_sandbox(s)?;
-                        assert_renderer_path_allowed(&safe, AccessMode::Read)?;
-                    }
-                }
-            }
-            for (url_key, allowlist) in [
-                ("url", ALLOWED_LOADER_META_DOMAINS),
-                ("fw", ALLOWED_FW_DOMAINS),
-            ] {
-                if let Some(sub) = obj.get(url_key).filter(|v| !v.is_null()) {
-                    let sub_obj = sub
-                        .as_object()
-                        .ok_or_else(|| format!("opts.overrides.{} invalide.", url_key))?;
-                    for (k, v) in sub_obj {
-                        if let Some(vs) = v.as_str().map(|s| s.trim()).filter(|s| !s.is_empty())
-                            && (k == "baseUrl" || vs.contains("://")) {
-                                assert_allowed_https_url(vs, &format!("{}.{}", url_key, k), allowlist)?;
-                            }
+        }
+        for (url_key, allowlist) in [
+            ("url", ALLOWED_LOADER_META_DOMAINS),
+            ("fw", ALLOWED_FW_DOMAINS),
+        ] {
+            if let Some(sub) = obj.get(url_key).filter(|v| !v.is_null()) {
+                let sub_obj = sub
+                    .as_object()
+                    .ok_or_else(|| format!("opts.overrides.{} invalide.", url_key))?;
+                for (k, v) in sub_obj {
+                    if let Some(vs) = v.as_str().map(|s| s.trim()).filter(|s| !s.is_empty())
+                        && (k == "baseUrl" || vs.contains("://"))
+                    {
+                        assert_allowed_https_url(vs, &format!("{}.{}", url_key, k), allowlist)?;
                     }
                 }
             }
         }
+    }
 
-    if let Some(cp) = opts.get("clientPackage").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    if let Some(cp) = opts
+        .get("clientPackage")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
         if cp.contains("://") {
             assert_allowed_https_url(cp, "clientPackage", ALLOWED_CLIENT_PACKAGE_DOMAINS)?;
         } else {
@@ -501,7 +532,10 @@ pub fn validate_launch_overrides(opts: &Value) -> Result<(), String> {
             .as_object()
             .ok_or_else(|| "opts.quickPlay invalide.".to_string())?;
         let qp_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        if !matches!(qp_type, "singleplayer" | "multiplayer" | "realms" | "legacy") {
+        if !matches!(
+            qp_type,
+            "singleplayer" | "multiplayer" | "realms" | "legacy"
+        ) {
             return Err(format!("Type quickPlay non autorisé : {}", qp_type));
         }
         let id = obj
@@ -516,14 +550,21 @@ pub fn validate_launch_overrides(opts: &Value) -> Result<(), String> {
                 id == "."
                     || id == ".."
                     || id.contains("..")
-                    || id.chars().any(|c| matches!(c, '/' | '\\' | '\t' | '\r' | '\n') || (c as u32) < 0x20)
+                    || id
+                        .chars()
+                        .any(|c| matches!(c, '/' | '\\' | '\t' | '\r' | '\n') || (c as u32) < 0x20)
             } else {
                 id.chars().any(|c| c.is_whitespace() || (c as u32) < 0x20)
             };
         if invalid {
             return Err("Identifiant quickPlay invalide.".into());
         }
-        if let Some(p) = obj.get("path").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(p) = obj
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
             let safe = assert_write_sandbox(p)?;
             assert_renderer_path_allowed(&safe, AccessMode::Read)?;
         }

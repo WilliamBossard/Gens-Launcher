@@ -14,7 +14,7 @@ Gens-Launcher is the official Graphical User Interface (GUI) of the Gens ecosyst
 2. Download, verify, and launch Minecraft (Vanilla, Fabric, Quilt, Forge, NeoForge) natively in Rust.
 3. Asynchronously interact with **Gens-Horizon**, the headless cloud synchronization engine of the ecosystem.
 
-The architecture separates responsibilities across three strict layers: the **Rust Core Backend (`src-tauri/src/`)**, the **Tauri IPC Security Bridge (`frontend/src/tauri-bridge.js`)**, and the **WebView Frontend (`frontend/`)**.
+The architecture separates responsibilities across three strict layers: the **Rust Core Backend (`src-tauri/src/`)**, the **Tauri IPC Client (`frontend/src/tauri/client.ts`)**, and the **WebView Frontend (`frontend/`)**.
 
 ---
 
@@ -25,7 +25,7 @@ The architecture separates responsibilities across three strict layers: the **Ru
 Compiled natively with Rust (edition 2024) and Tokio async runtime. It owns all filesystem, network, cryptographic, and child-process operations:
 
 - **`main.rs`**: Tauri v2 application entry point. Configures the system tray, single-instance lock, `--auto-launch=` deep-link parsing, `AppState`, and IPC command dispatchers (`ipc_invoke`, `ipc_send`, plus typed commands from `commands.rs`).
-- **`commands.rs`**: Typed `#[tauri::command]` handlers with compile-time Serde argument validation called by `frontend/src/tauri-bridge.js`.
+- **`commands.rs`**: Typed `#[tauri::command]` handlers with compile-time Serde argument validation called by `frontend/src/tauri/client.ts`.
 - **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`)**: Full native Rust Minecraft launch engine (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper support, Mojang rule/arch evaluation, concurrent asset/library downloads with SHA-1 verification, Java scanner, SHA-256 verified Adoptium JRE installer, and Forge installer runner.
 - **`game_validation.rs`**: Security validators for launch overrides, Java executables, dangerous JVM arguments (`-javaagent`, `-agentlib`, `--add-opens`, etc.), sensitive Minecraft flags, and HTTPS download domain allowlists.
 - **`sandbox.rs`**: Dual-layer path confinement (lexical normalization + anti-symlink/junction canonicalization), UNC path blocking, renderer denylist (`.secret_key`, `.key_salt`, `horizon_seal.key`, `trusted_external_domains.json`, `github_release_cache.json`), protected delete roots, and atomic file writes with Windows lock retries.

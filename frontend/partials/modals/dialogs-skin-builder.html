@@ -1,0 +1,420 @@
+    <div id="modal-ms-device" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="ms_device_title">
+          Connexion Microsoft
+        </div>
+        <div class="modal-body">
+          <p class="ms-device-help" id="ms-device-help"></p>
+          <div class="ms-device-code-row">
+            <span id="ms-device-code-display"></span>
+            <button
+              type="button"
+              class="btn-secondary"
+              id="ms-device-btn-copy"
+              data-i18n="ms_device_copy"
+            >
+              Copier le code
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn-microsoft u-s141"
+            id="ms-device-btn-open"
+            data-i18n="ms_device_open"
+          >
+            Ouvrir la page Microsoft
+          </button>
+          <div class="ms-device-waiting">
+            <div class="ms-device-spinner spinner" aria-hidden="true"></div>
+            <p id="ms-device-status"></p>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <span
+            id="ms-device-footer-note"
+           class="u-s142"></span>
+          <button
+            type="button"
+            class="btn-secondary u-s143"
+            id="ms-device-btn-cancel"
+            data-i18n="ms_device_cancel"
+          >
+            Annuler
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-confirm" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" id="confirm-title" data-i18n="modal_confirm">
+          Confirmation
+        </div>
+        <div
+          class="modal-body u-s144"
+          id="confirm-message"
+        >
+          ...
+        </div>
+        <div class="modal-footer u-s145">
+          <button type="button"
+            class="btn-secondary u-s060"
+            id="confirm-no"
+            data-i18n="btn_no"
+          >
+            Non
+          </button>
+          <button type="button"
+            class="btn-primary u-s060"
+            id="confirm-yes"
+            data-i18n="btn_yes"
+          >
+            Oui
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-skin" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="modal_skin_title">
+          Visionneuse 3D de Skin
+        </div>
+        <div
+          class="modal-body u-s146"
+        >
+          <div
+           class="u-s147">
+            <canvas id="fullscreen-skin-canvas" class="u-s148"></canvas>
+          </div>
+
+          <div
+           class="u-s149">
+            <div
+              id="skin-modal-name"
+             class="u-s150">
+              Pseudo
+            </div>
+
+            <button type="button"
+              class="btn-secondary"
+              id="btn-upload-skin"
+              data-i18n="btn_test_skin"
+            >
+              Tester un Skin (Aperçu)
+            </button>
+            <input
+              type="file"
+              id="skin-upload"
+              accept=".png"
+             class="is-hidden"/>
+
+            <button type="button"
+              id="btn-export-skin"
+              class="btn-secondary"
+              data-i18n="btn_export_skin"
+            >
+              Exporter le Skin actuel
+            </button>
+
+            <div
+              id="skin-divider"
+              class="acc-divider u-s151"
+            ></div>
+
+            <div id="btn-link-ms-skin" class="u-s152">
+              <div class="u-s153">
+                <select
+                  id="skin-variant-select"
+                  class="tool-select u-s033"
+                >
+                  <option value="classic" data-i18n="lbl_skin_classic">
+                    Classique
+                  </option>
+                  <option value="slim" data-i18n="lbl_skin_slim">
+                    Fin (Alex)
+                  </option>
+                </select>
+                <button type="button"
+                  id="btn-skin-mojang-upload"
+                  class="btn-microsoft u-s154"
+                  data-i18n="btn_upload_mojang"
+                >
+                  Envoyer vers Mojang
+                </button>
+              </div>
+              <input
+                type="file"
+                id="skin-mojang-input"
+                accept=".png"
+               class="is-hidden"/>
+            </div>
+
+            <div
+              data-i18n="tip_skin_3d"
+             class="u-s155">
+              💡 Astuce : Cliquez et glissez pour faire pivoter le personnage.
+              Utilisez la molette pour zoomer.
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-skin-modal"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Retour
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-export" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="modal_export">
+          Options d'exportation
+        </div>
+        <div
+          class="modal-body u-s156"
+        >
+          <div
+            id="btn-export-zip-light"
+            class="export-card u-s157"
+          >
+            <div
+              data-i18n="modal_export_light"
+             class="u-s158">
+              Export Léger (.zip)
+            </div>
+            <div
+              data-i18n="txt_export_light_desc"
+             class="u-s159">
+              Inclut vos mods, configurations et sauvegardes (Exclut les assets
+              et versions du jeu). (Recommandé)
+            </div>
+          </div>
+
+          <div
+            id="btn-export-zip-full"
+            class="export-card u-s157"
+          >
+            <div
+              data-i18n="modal_export_full"
+             class="u-s160">
+              Export Complet (.zip)
+            </div>
+            <div
+              data-i18n="txt_export_full_desc"
+             class="u-s159">
+              Contient absolument tous les fichiers de l'instance, y compris le
+              cœur du jeu. (Fichier très lourd).
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-export-modal"
+            class="btn-secondary"
+            data-i18n="modal_cancel"
+          >
+            Annuler
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-crash" class="modal">
+      <div
+        class="modal-card u-s161"
+      >
+        <div
+          class="modal-header u-s162"
+        >
+          <span data-i18n="modal_crash_title">💥 Rapport de Crash</span>
+        </div>
+        <div class="modal-body u-s163">
+          <div
+            id="crash-summary"
+           class="u-s164">
+            Le jeu s'est arrêté de manière inattendue.
+          </div>
+
+          <div
+           class="u-s165">
+            <div
+              data-i18n="lbl_crash_cause"
+             class="u-s166">
+              Cause Probable
+            </div>
+            <div
+              id="crash-cause"
+             class="u-s167">
+              Analyse en cours...
+            </div>
+          </div>
+
+          <div
+           class="u-s165">
+            <div
+              data-i18n="lbl_crash_action"
+             class="u-s166">
+              Action Recommandée
+            </div>
+            <div
+              id="crash-action"
+             class="u-s168">
+              Veuillez patienter...
+            </div>
+          </div>
+
+          <div
+            data-i18n="lbl_crash_log_excerpt"
+           class="u-s169">
+            Extrait du log :
+          </div>
+          <div
+            id="crash-log-excerpt"
+           class="u-s170"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            class="btn-primary u-s171"
+            id="btn-copy-crash-log"
+            data-i18n="btn_copy_log"
+          >
+            Copier le Log
+          </button>
+          <button type="button"
+            id="btn-close-crash-modal"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-icon-gallery" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="modal_icon_gallery_title">
+          Galerie d'icônes
+        </div>
+        <div
+          class="modal-body u-s172"
+          id="icon-gallery-grid"
+        ></div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-icon-gallery"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-builder" class="modal">
+      <div
+        class="modal-card u-s173"
+      >
+        <div class="modal-header" data-i18n="modal_builder_title">
+          Créateur de Modpack Personnalisé
+        </div>
+        <div
+          class="modal-body u-s174"
+        >
+          <div
+           class="u-s175">
+            <div
+             class="u-s176">
+              <label data-i18n="lbl_modpack_name">Nom du Modpack</label>
+              <input
+                type="text"
+                id="builder-name"
+                data-i18n="ph_modpack_name"
+                placeholder="Mon Super Modpack"
+                maxlength="64"
+              />
+              <div class="u-s136">
+                <div class="u-s033">
+                  <label data-i18n="lbl_version">Version</label>
+                  <select id="builder-version"></select>
+                </div>
+                <div class="u-s033">
+                  <label data-i18n="lbl_loader">Loader</label>
+                  <select id="builder-loader">
+                    <option value="fabric">Fabric</option>
+                    <option value="forge">Forge</option>
+                    <option value="neoforge">NeoForge</option>
+                    <option value="quilt">Quilt</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div
+             class="u-s177">
+              <span data-i18n="lbl_your_selection">Votre sélection</span>
+              <span
+                id="builder-count"
+                 class="u-s178">0</span
+              >
+            </div>
+            <div
+              id="builder-selected-list"
+             class="u-s179"></div>
+            <div
+             class="u-s180">
+              <button type="button"
+                id="btn-build-modpack"
+                class="btn-primary u-s181"
+                data-i18n="btn_create_install"
+              >
+                Créer &amp; Installer
+              </button>
+            </div>
+          </div>
+
+          <div
+           class="u-s182">
+            <div
+             class="u-s183">
+              <select id="builder-type" class="u-s184">
+                <option value="mod" data-i18n="opt_mods_type">Mods</option>
+                <option value="shader" data-i18n="opt_shaders_type">
+                  Shaders
+                </option>
+                <option value="resourcepack" data-i18n="opt_rp_type">
+                  Ressources
+                </option>
+              </select>
+              <select id="builder-source" class="u-s184">
+                <option value="modrinth">Modrinth</option>
+                <option value="curseforge">CurseForge</option>
+              </select>
+              <input
+                type="text"
+                id="builder-search"
+                data-i18n="ph_search_mods"
+                placeholder="Rechercher..."
+               class="u-s007"/>
+            </div>
+            <div
+              id="builder-results"
+             class="u-s185"></div>
+          </div>
+        </div>
+        <div class="modal-footer u-s143">
+          <button type="button"
+            id="btn-close-builder-modal"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>

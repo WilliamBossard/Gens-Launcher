@@ -13,7 +13,11 @@ const frontendDir = path.join(rootDir, "frontend");
 
 const indexHtml = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8");
 const clientSrc = fs.readFileSync(path.join(frontendDir, "src/tauri/client.ts"), "utf8");
-const clientJs = stripTypeScriptTypes(clientSrc.replace(/^import\s+type\s+.*?;?\r?\n/gm, "")).replace(/^export\s+/gm, "")
+const clientJs = stripTypeScriptTypes(
+    clientSrc
+        .replace(/^import\s+type\s+.*?;?\r?\n/gm, "")
+        .replace(/^import\s+\{[^}]+\}\s+from\s+"@tauri-apps\/api\/[^"]+";?\r?\n/gm, "")
+).replace(/^export\s+/gm, "")
     + "\n;Object.assign(globalThis, { ipcSend, ipcInvoke, ipcOn, fsUtils, pathUtils, osUtils, writeSecureJson, readSecureJson, toolsUtils, nbtUtils, clipboardUtils, shellUtils, dialogUtils, getBootInfo, getFilePath, copyImageToSandbox, copyFileToSandbox, initPathToFileUrl });";
 const enLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/en.json"), "utf8"));
 const frLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/fr.json"), "utf8"));
@@ -50,10 +54,25 @@ test("E2E Frontend: locale files (en.json & fr.json) have 100% key parity and co
     assert.deepEqual(missingInFr, [], `Keys in en.json missing from fr.json: ${missingInFr.join(", ")}`);
     assert.deepEqual(missingInEn, [], `Keys in fr.json missing from en.json: ${missingInEn.join(", ")}`);
 
-    for (const m of indexHtml.matchAll(/data-i18n="([^"]+)"/g)) {
-        const key = m[1];
-        assert.ok(enKeys.has(key), `data-i18n="${key}" in index.html is missing from en.json`);
-        assert.ok(frKeys.has(key), `data-i18n="${key}" in index.html is missing from fr.json`);
+    const htmlSources = [indexHtml];
+    const partialsDir = path.join(frontendDir, "partials");
+    if (fs.existsSync(partialsDir)) {
+        const collectHtml = (dir) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) collectHtml(full);
+                else if (entry.name.endsWith(".html")) htmlSources.push(fs.readFileSync(full, "utf8"));
+            }
+        };
+        collectHtml(partialsDir);
+    }
+
+    for (const src of htmlSources) {
+        for (const m of src.matchAll(/data-i18n="([^"]+)"/g)) {
+            const key = m[1];
+            assert.ok(enKeys.has(key), `data-i18n="${key}" in HTML is missing from en.json`);
+            assert.ok(frKeys.has(key), `data-i18n="${key}" in HTML is missing from fr.json`);
+        }
     }
 });
 
@@ -104,15 +123,9 @@ test("E2E Frontend: tauri/client.ts exposes 100% of expected helpers and namespa
             isAutoLaunch: false,
             isAppImage: false
         },
-        __TAURI__: {
-            core: {
-                invoke: async () => null,
-                convertFileSrc: (p) => `asset://localhost/${encodeURIComponent(p)}`
-            },
-            event: {
-                listen: async () => () => {}
-            }
-        }
+        invoke: async () => null,
+        convertFileSrc: (p) => `asset://localhost/${encodeURIComponent(p)}`,
+        listen: async () => () => {}
     };
     sandbox.window = sandbox;
     sandbox.exports = {};

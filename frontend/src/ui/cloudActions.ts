@@ -1,57 +1,58 @@
 import { store } from "../store";
 import { getBootInfo, ipcInvoke, ipcOn, pathUtils } from "../tauri/client";
+import type { HorizonCloudRichItem, HorizonQuotaData, HorizonQuotaInstance, HorizonStatusMessage } from "../types/models";
 import { appendLog, escapeHTML, hideLoading, pathToFileUrl, safeDir, safeWriteJSONAsync, sameFolderSlug, showCustomConfirm, showLoading, showToast, t } from "../utils";
 import { renderUI, selectInstance, updateIconCache } from "./InstancesUI";
 import { closeGlobalSettings } from "./SettingsUI";
 import { mergeInstanceConfigFromDisk, writeInstanceMetaForCloud } from "../launch/launchUI";
 
-let _ctxSyncCloud: (...args: any[]) => any = () => {};
-export function ctxSyncCloud(...args: any[]): any {
-    return _ctxSyncCloud(...args);
+let _ctxSyncCloud: () => Promise<void> = async () => {};
+export function ctxSyncCloud(): Promise<void> {
+    return _ctxSyncCloud();
 }
-let _ctxUploadCloud: (...args: any[]) => any = () => {};
-export function ctxUploadCloud(...args: any[]): any {
-    return _ctxUploadCloud(...args);
+let _ctxUploadCloud: () => Promise<void> = async () => {};
+export function ctxUploadCloud(): Promise<void> {
+    return _ctxUploadCloud();
 }
-let _openCloudContextMenu: (...args: any[]) => any = () => {};
-export function openCloudContextMenu(...args: any[]): any {
-    return _openCloudContextMenu(...args);
+let _openCloudContextMenu: (e: MouseEvent, instName: string, isLocal: boolean, cloudSlug?: string | null) => void = () => {};
+export function openCloudContextMenu(e: MouseEvent, instName: string, isLocal: boolean, cloudSlug: string | null = null): void {
+    _openCloudContextMenu(e, instName, isLocal, cloudSlug);
 }
-let _ctxRestoreCloud: (...args: any[]) => any = () => {};
-export function ctxRestoreCloud(...args: any[]): any {
-    return _ctxRestoreCloud(...args);
+let _ctxRestoreCloud: () => Promise<void> = async () => {};
+export function ctxRestoreCloud(): Promise<void> {
+    return _ctxRestoreCloud();
 }
-let _ctxDeleteCloudOnly: (...args: any[]) => any = () => {};
-export function ctxDeleteCloudOnly(...args: any[]): any {
-    return _ctxDeleteCloudOnly(...args);
+let _ctxDeleteCloudOnly: () => Promise<void> = async () => {};
+export function ctxDeleteCloudOnly(): Promise<void> {
+    return _ctxDeleteCloudOnly();
 }
-let _ctxSyncCloudFromMenu: (...args: any[]) => any = () => {};
-export function ctxSyncCloudFromMenu(...args: any[]): any {
-    return _ctxSyncCloudFromMenu(...args);
+let _ctxSyncCloudFromMenu: () => Promise<void> = async () => {};
+export function ctxSyncCloudFromMenu(): Promise<void> {
+    return _ctxSyncCloudFromMenu();
 }
-let _ctxUploadCloudFromMenu: (...args: any[]) => any = () => {};
-export function ctxUploadCloudFromMenu(...args: any[]): any {
-    return _ctxUploadCloudFromMenu(...args);
+let _ctxUploadCloudFromMenu: () => Promise<void> = async () => {};
+export function ctxUploadCloudFromMenu(): Promise<void> {
+    return _ctxUploadCloudFromMenu();
 }
-let _clearHorizonUpdateBadges: (...args: any[]) => any = () => {};
-export function clearHorizonUpdateBadges(...args: any[]): any {
-    return _clearHorizonUpdateBadges(...args);
+let _clearHorizonUpdateBadges: () => void = () => {};
+export function clearHorizonUpdateBadges(): void {
+    _clearHorizonUpdateBadges();
 }
-let _horizonOpFailed: (...args: any[]) => any = () => {};
-export function horizonOpFailed(...args: any[]): any {
-    return _horizonOpFailed(...args);
+let _horizonOpFailed: (result: unknown) => boolean = () => true;
+export function horizonOpFailed(result: unknown): boolean {
+    return _horizonOpFailed(result);
 }
-let _horizonScheduleCloudRefresh: (...args: any[]) => any = () => {};
-export function horizonScheduleCloudRefresh(...args: any[]): any {
-    return _horizonScheduleCloudRefresh(...args);
+let _horizonScheduleCloudRefresh: (opts?: { refreshQuota?: boolean }) => Promise<void> = async () => {};
+export function horizonScheduleCloudRefresh(opts: { refreshQuota?: boolean } = {}): Promise<void> {
+    return _horizonScheduleCloudRefresh(opts);
 }
-let _refreshHorizonQuota: (...args: any[]) => any = () => {};
-export function refreshHorizonQuota(...args: any[]): any {
-    return _refreshHorizonQuota(...args);
+let _refreshHorizonQuota: () => Promise<void> = async () => {};
+export function refreshHorizonQuota(): Promise<void> {
+    return _refreshHorizonQuota();
 }
-let _refreshHorizonQuotaSilent: (...args: any[]) => any = () => {};
-export function refreshHorizonQuotaSilent(...args: any[]): any {
-    return _refreshHorizonQuotaSilent(...args);
+let _refreshHorizonQuotaSilent: () => Promise<void> = async () => {};
+export function refreshHorizonQuotaSilent(): Promise<void> {
+    return _refreshHorizonQuotaSilent();
 }
 
 
@@ -119,20 +120,22 @@ const getRealName = async (safeName: string): Promise<string> => {
     return safeName;
 };
 
-async function renderHorizonQuotaPanel(el: HTMLElement, data: any, persistCache = true): Promise<void> {
+async function renderHorizonQuotaPanel(el: HTMLElement, data: HorizonQuotaData, persistCache = true): Promise<void> {
     function fmtBytes(b: number): string {
         if (!b || b === 0) return "0 Mo";
         if (b >= 1073741824) return (b / 1073741824).toFixed(2) + " Go";
         return (b / 1048576).toFixed(1) + " Mo";
     }
+    const totalBytes = Number(data.totalBytes ?? 0) || 0;
+    const usedBytes = Number(data.usedBytes ?? 0) || 0;
     const horizonBytes = Number(data.horizonBytes ?? data.horizonUsed ?? 0) || 0;
-    const usedPct = data.totalBytes > 0 ? Math.min(100, Math.round((data.usedBytes / data.totalBytes) * 100)) : 0;
-    const horizPct = data.totalBytes > 0 ? Math.min(100, Math.round((horizonBytes / data.totalBytes) * 100)) : 0;
+    const usedPct = totalBytes > 0 ? Math.min(100, Math.round((usedBytes / totalBytes) * 100)) : 0;
+    const horizPct = totalBytes > 0 ? Math.min(100, Math.round((horizonBytes / totalBytes) * 100)) : 0;
     const barLevelClass = usedPct >= 90 ? "quota-lvl-crit" : usedPct >= 70 ? "quota-lvl-warn" : "quota-lvl-ok";
-    const totalText = data.totalBytes > 0 ? fmtBytes(data.totalBytes) : t("horizon_quota_unlimited", "Illimité");
+    const totalText = totalBytes > 0 ? fmtBytes(totalBytes) : t("horizon_quota_unlimited", "Illimité");
     const rawProvider = String(data.provider || "google");
     const providerLabel = rawProvider.charAt(0).toUpperCase() + rawProvider.slice(1);
-    const instances = (data.instances || []).slice().sort((a: any, b: any) => b.bytes - a.bytes);
+    const instances = (data.instances || []).slice().sort((a: HorizonQuotaInstance, b: HorizonQuotaInstance) => b.bytes - a.bytes);
     let instRows = "";
     for (const inst of instances.slice(0, 8)) {
         const rowDisplayName = await getRealName(inst.name);
@@ -157,10 +160,10 @@ async function renderHorizonQuotaPanel(el: HTMLElement, data: any, persistCache 
             <span class="horizon-quota-provider">${escapeHTML(providerLabel)}</span>
         </div>
         ${
-            data.totalBytes > 0
+            totalBytes > 0
                 ? `
         <div class="horizon-quota-summary">
-            <span>${t("horizon_quota_used", "Utilisé")} : <strong class="${barLevelClass}">${fmtBytes(data.usedBytes)}</strong></span>
+            <span>${t("horizon_quota_used", "Utilisé")} : <strong class="${barLevelClass}">${fmtBytes(usedBytes)}</strong></span>
             <span>${t("horizon_quota_total", "Total")} : ${totalText}</span>
         </div>
         <div class="horizon-quota-bar-track">
@@ -205,7 +208,8 @@ async function renderHorizonQuotaPanel(el: HTMLElement, data: any, persistCache 
 
 let _lastHorizonAuthExpiredToastTs = 0;
 
-ipcOn("horizon-status", async (data: any) => {
+ipcOn("horizon-status", async (rawData: unknown) => {
+    const data = rawData as HorizonStatusMessage & Record<string, any>;
     if (data.type === "CHECK_RESULT") {
         if (data.status === "UPDATE_AVAILABLE") {
             showToast(t("horizon_cloud_check", "Des sauvegardes plus récentes sont disponibles sur le Cloud !"), "info");
@@ -222,8 +226,8 @@ ipcOn("horizon-status", async (data: any) => {
             grid.innerHTML = `<div class="u-s208">${t("horizon_cloud_empty", "Aucune sauvegarde sur le Cloud.")}</div>`;
             return;
         }
-        const richIndex: Record<string, any> = {};
-        (data.richData || []).forEach((r: any) => {
+        const richIndex: Record<string, HorizonCloudRichItem> = {};
+        (data.richData || []).forEach((r: HorizonCloudRichItem) => {
             richIndex[r.name] = r;
         });
         const buildCardHtml = async (instName: string): Promise<string> => {
@@ -235,8 +239,8 @@ ipcOn("horizon-status", async (data: any) => {
             const statusText = isLocal ? t("horizon_cloud_local", "Sur le PC") : t("horizon_cloud_only", "Cloud Uniquement");
             let metaLine = "";
             if (rich) {
-                const sizeMB = rich.sizeBytes > 0 ? (rich.sizeBytes / (1024 * 1024)).toFixed(1) + " Mo" : "";
-                const safeRichDeltaCount = parseInt(rich.deltaCount, 10) || 0;
+                const sizeMB = rich.sizeBytes && rich.sizeBytes > 0 ? (rich.sizeBytes / (1024 * 1024)).toFixed(1) + " Mo" : "";
+                const safeRichDeltaCount = Number(rich.deltaCount) || 0;
                 const deltas = safeRichDeltaCount > 0 ? `${safeRichDeltaCount} delta(s)` : t("horizon_no_deltas", "Backup complet");
                 const dateStr = rich.lastBackup ? new Date(rich.lastBackup).toLocaleDateString() : "";
                 const deltaClass = safeRichDeltaCount >= 8 ? "cloud-delta-warn" : "cloud-delta-muted";
@@ -257,14 +261,14 @@ ipcOn("horizon-status", async (data: any) => {
                     } else if (customIcon) {
                         iconSrc = localInst._iconCacheBuster ? `${customIcon}?t=${localInst._iconCacheBuster}` : customIcon;
                     } else {
-                        iconSrc = (store.defaultIcons as any)[localInst.loader] || store.defaultIcons.vanilla;
+                        iconSrc = store.defaultIcons[localInst.loader] || store.defaultIcons.vanilla;
                     }
                 }
             } else if (rich) {
                 const isSafeDataImage =
                     typeof rich.iconData === "string" &&
                     /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rich.iconData.trim());
-                iconSrc = isSafeDataImage ? rich.iconData.trim() : (store.defaultIcons as any)[rich.loader] || store.defaultIcons.vanilla;
+                iconSrc = isSafeDataImage && rich.iconData ? rich.iconData.trim() : store.defaultIcons[rich.loader || "vanilla"] || store.defaultIcons.vanilla;
             } else {
                 iconSrc = store.defaultIcons.vanilla;
             }
@@ -605,7 +609,7 @@ ipcOn("horizon-status", async (data: any) => {
     }
 });
 
-_openCloudContextMenu = (e: any, instName: string, isLocal: boolean, cloudSlug: string | null = null) => {
+_openCloudContextMenu = (e: MouseEvent, instName: string, isLocal: boolean, cloudSlug: string | null = null) => {
     e.preventDefault();
     e.stopPropagation();
     store.cloudTarget = instName;
@@ -855,11 +859,12 @@ _clearHorizonUpdateBadges = () => {
     if (tabBadge) tabBadge.style.display = "none";
 };
 
-_horizonOpFailed = (result: any) => {
+_horizonOpFailed = (result: unknown) => {
     if (result == null) return true;
     if (typeof result === "number") return result !== 0;
-    if (result.exitCode !== 0) return true;
-    if (result.lastJson?.type === "ERROR") return true;
+    const r = result as { exitCode?: number; lastJson?: { type?: string } };
+    if (r.exitCode !== 0) return true;
+    if (r.lastJson?.type === "ERROR") return true;
     return false;
 };
 

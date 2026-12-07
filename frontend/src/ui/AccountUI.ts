@@ -1,4 +1,4 @@
-import { SkinViewer, WalkingAnimation } from "skinview3d";
+import type { SkinViewer } from "skinview3d";
 import { store } from "../store";
 import { getBootInfo, ipcInvoke, pathUtils, toolsUtils, writeSecureJson } from "../tauri/client";
 import { escapeHTML, safeWriteJSONAsync, showCustomConfirm, showToast, t } from "../utils";
@@ -509,7 +509,9 @@ export async function openSkinModal(): Promise<void> {
             if (seq !== skinModalSeq) return;
             if (!fullscreenSkinViewer && canvas) {
                 try {
-                    fullscreenSkinViewer = new SkinViewer({
+                    const { SkinViewer: SkinViewerCtor, WalkingAnimation } = await import("skinview3d");
+                    if (seq !== skinModalSeq) return;
+                    fullscreenSkinViewer = new SkinViewerCtor({
                         canvas,
                         width: 200,
                         height: 300,

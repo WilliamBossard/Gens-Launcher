@@ -1,5 +1,5 @@
 import { getBootInfo, pathUtils } from "./tauri/client";
-import type { MinecraftAccount, MinecraftInstance } from "./types/models";
+import type { HorizonCloudRichItem, MinecraftAccount, MinecraftInstance } from "./types/models";
 
 const dataDir = pathUtils.join(getBootInfo().appData, "GensLauncher");
 
@@ -43,8 +43,8 @@ export const store = {
     selectedAccountIdx: null as number | null,
     uiSelectedAccRow: null as any,
     isGameRunning: false,
-    activeInstances: new Set<any>(),
-    busyInstances: new Set<any>(),
+    activeInstances: new Set<string>(),
+    busyInstances: new Set<string>(),
     sessionStartTime: 0,
     maxSafeRam: 4096,
     pendingIconPath: null as string | null,
@@ -66,12 +66,12 @@ export const store = {
     _lastCloudGridHtml: "",
     _lastQuotaHtml: "",
     _cloudInstances: [] as string[],
-    _cloudRichData: [] as any[],
-    _pendingAutoLaunch: null as any,
-    _serverStatusInterval: null as any,
+    _cloudRichData: [] as HorizonCloudRichItem[],
+    _pendingAutoLaunch: null as string | null,
+    _serverStatusInterval: null as ReturnType<typeof setInterval> | null,
     lastLoadedSkinUrl: null as string | null,
-    ctxTargetIdx: null as any,
-    activeModal: null as any,
+    ctxTargetIdx: null as number | null,
+    activeModal: null as string | null,
     _pendingQuickPlay: null as { type: string; identifier: string; path?: string } | null,
     defaultIcons: {
         vanilla:
@@ -84,5 +84,11 @@ export const store = {
             "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%237c3aed'/%3E%3Crect x='0' y='0' width='8' height='8' fill='%239f67f5'/%3E%3Crect x='8' y='8' width='8' height='8' fill='%239f67f5'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%23fff'/%3E%3Crect x='11' y='11' width='2' height='2' fill='%23fff'/%3E%3C/svg%3E",
         neoforge:
             "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f48a21'/%3E%3Cpath d='M3 4h10v3H3zM6 7h4v2H6zM4 9h8v2H4zM2 11h12v3H2z' fill='%23ffffff'/%3E%3C/svg%3E",
+    } as Record<string, string> & {
+        vanilla: string;
+        forge: string;
+        fabric: string;
+        quilt: string;
+        neoforge: string;
     },
 };

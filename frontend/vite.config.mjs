@@ -23,13 +23,6 @@ function copyStaticRuntimeAssets() {
       copyDir(path.join(root, "src/locales"), path.join(dist, "src/locales"));
       copyDir(path.join(root, "assets"), path.join(dist, "assets"));
 
-      const skinBundleSrc = path.join(root, "src/gens-core/components/skinview3d.bundle.min.js");
-      const skinBundleDst = path.join(dist, "src/gens-core/components/skinview3d.bundle.min.js");
-      if (fs.existsSync(skinBundleSrc)) {
-        fs.mkdirSync(path.dirname(skinBundleDst), { recursive: true });
-        fs.copyFileSync(skinBundleSrc, skinBundleDst);
-      }
-
       const icoSrc = path.join(root, "assets/icon.ico");
       if (fs.existsSync(icoSrc)) {
         fs.copyFileSync(icoSrc, path.join(dist, "favicon.ico"));
@@ -38,14 +31,40 @@ function copyStaticRuntimeAssets() {
   };
 }
 
+function htmlPartialsPlugin() {
+  const root = process.cwd();
+  const resolveIncludes = (html) =>
+    html.replace(/<!--\s*@include\s+([^\s]+)\s*-->/g, (_m, relPath) => {
+      const fullPath = path.resolve(root, relPath);
+      if (!fullPath.startsWith(root + path.sep) || !fs.existsSync(fullPath)) {
+        throw new Error(`Missing HTML partial: ${relPath}`);
+      }
+      return resolveIncludes(fs.readFileSync(fullPath, "utf8"));
+    });
+
+  return {
+    name: "html-partials",
+    transformIndexHtml(html) {
+      return resolveIncludes(html);
+    },
+    handleHotUpdate({ file, server }) {
+      if (file.endsWith(".html") && file.includes(`${path.sep}partials${path.sep}`)) {
+        server.ws.send({ type: "full-reload" });
+      }
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [copyStaticRuntimeAssets()],
+  plugins: [htmlPartialsPlugin(), copyStaticRuntimeAssets()],
   server: {
     port: 5173,
     strictPort: true
   },
   build: {
     outDir: "dist",
-    emptyOutDir: true
+    emptyOutDir: true,
+    // skinview3d (~517 kB) is already code-split into a lazy chunk via dynamic import()
+    chunkSizeWarningLimit: 600
   }
 });

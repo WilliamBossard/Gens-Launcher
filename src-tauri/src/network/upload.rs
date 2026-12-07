@@ -3,10 +3,10 @@
 
 use crate::encoding::base64_decode;
 use crate::sandbox::{
-    assert_renderer_write_sandbox, assert_write_sandbox, normalize_lexical, safe_data_dir,
-    write_atomic, AccessMode,
+    AccessMode, assert_renderer_write_sandbox, assert_write_sandbox, normalize_lexical,
+    safe_data_dir, write_atomic,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
@@ -188,7 +188,10 @@ fn validate_ext_for_kind(name_or_path: &str, is_image: bool) -> Result<(), Strin
         return Err(if is_image {
             format!("Extension d'image non autorisée (.{}).", ext)
         } else {
-            format!("Extension de fichier non autorisée pour l'import (.{}).", ext)
+            format!(
+                "Extension de fichier non autorisée pour l'import (.{}).",
+                ext
+            )
         });
     }
     Ok(())
@@ -311,7 +314,8 @@ pub fn save_temp_copy(
         .and_then(|e| e.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
-    let safe_name = ensure_dest_extension(sanitize_sandbox_dest_name(dest_name)?, &src_ext, is_image);
+    let safe_name =
+        ensure_dest_extension(sanitize_sandbox_dest_name(dest_name)?, &src_ext, is_image);
     let dst = assert_renderer_write_sandbox(
         &safe_dir.join(&safe_name).to_string_lossy(),
         AccessMode::Write,

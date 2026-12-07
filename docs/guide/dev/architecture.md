@@ -34,10 +34,10 @@ The architecture strictly separates privileged native operations from the UI acr
                Strict Whitelist   |
                                   v
 +-------------------------------------------------------------------+
-|            SECURITY BRIDGE (frontend/src/tauri-bridge.js)         |
+|            SECURITY BRIDGE (frontend/src/tauri/client.ts)          |
 |  - Static channel whitelists (SEND / INVOKE / RECEIVE)            |
 |  - asset:// protocol mapping scoped to $APPDATA/GensLauncher/**   |
-|  - window.api: Exclusive surface exposed to the DOM               |
+|  - Typed IPC surface (no global window.api bridge)                |
 +---------------------------------+---------------------------------+
                                   |
                                   v
@@ -65,11 +65,11 @@ Compiled natively (Rust edition 2024, LTO + strip, ~11 MB binary) with Tokio asy
 - **`crypto.rs`**: Windows DPAPI (direct FFI to `crypt32.dll`), native macOS Keychain / Linux Secret Service keyring support (with transparent fallback), decryption of legacy Electron `safeStorage:` (`Local State`), **PBKDF2 (600,000 iterations) + AES-256-GCM**, and O(1)-memory 64 KiB streaming file hashing.
 - **`updater.rs`**: Native auto-updater compatible with `electron-updater` manifests (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) with mandatory SHA-512 verification and Linux APT `.deb` support.
 
-### 2. The Security Bridge (`frontend/src/tauri-bridge.js`)
+### 2. The Tauri IPC Client (`frontend/src/tauri/client.ts`)
 
-- Exposes a hardened `window.api` object over Tauri v2 (`__TAURI__.core.invoke` / `__TAURI__.event.listen`).
+- Exposes typed TypeScript wrappers over Tauri v2 (`__TAURI__.core.invoke` / `__TAURI__.event.listen`), with no global `window.api` bridge.
 - Enforces static IPC whitelists (`VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, `VALID_RECEIVE_CHANNELS`).
-- Scopes encrypted JSON writes (`window.api.security.writeJSON`) exclusively to `accounts.json` and `cf_api_key.enc`.
+- Scopes encrypted JSON writes (`writeSecureJson`) exclusively to `accounts.json` and `cf_api_key.enc`.
 - Rewrites local asset paths via `convertFileSrc` (`asset://`) scoped to `$APPDATA/GensLauncher/**`.
 
 ### 3. WebView Frontend (`frontend/`)

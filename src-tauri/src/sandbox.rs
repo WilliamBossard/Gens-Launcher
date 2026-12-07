@@ -70,9 +70,10 @@ pub fn safe_data_dir() -> PathBuf {
     #[cfg(test)]
     {
         if let Ok(guard) = TEST_DATA_DIR.lock()
-            && let Some(ref custom) = *guard {
-                return custom.clone();
-            }
+            && let Some(ref custom) = *guard
+        {
+            return custom.clone();
+        }
     }
     app_data_root().join("GensLauncher")
 }
@@ -254,7 +255,10 @@ pub fn assert_write_sandbox(raw: &str) -> Result<PathBuf, String> {
     }
     let root = safe_data_dir();
     if !is_under(&p, &root) {
-        return Err(format!("Accès en écriture hors sandbox refusé : {}", p.display()));
+        return Err(format!(
+            "Accès en écriture hors sandbox refusé : {}",
+            p.display()
+        ));
     }
     let real_root = resolve_nearest_real_path(&root);
     let real_target = resolve_nearest_real_path(&p);
@@ -285,7 +289,11 @@ fn allowed_read_roots() -> Vec<PathBuf> {
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
         let h = PathBuf::from(home);
         roots.push(h.join(".minecraft"));
-        roots.push(h.join("Library").join("Application Support").join("minecraft"));
+        roots.push(
+            h.join("Library")
+                .join("Application Support")
+                .join("minecraft"),
+        );
     }
     roots
 }
@@ -305,12 +313,16 @@ pub fn assert_read_sandbox_opts(
         return Err("Chemin invalide.".into());
     }
     if is_unc_path(raw) {
-        return Err("Accès aux partages réseau UNC refusé par le système de sécurité du Launcher.".into());
+        return Err(
+            "Accès aux partages réseau UNC refusé par le système de sécurité du Launcher.".into(),
+        );
     }
     let p = normalize_lexical(Path::new(raw.trim()));
     #[cfg(target_os = "windows")]
     if p.to_string_lossy().starts_with(r"\\") {
-        return Err("Accès aux partages réseau UNC refusé par le système de sécurité du Launcher.".into());
+        return Err(
+            "Accès aux partages réseau UNC refusé par le système de sécurité du Launcher.".into(),
+        );
     }
 
     let roots = allowed_read_roots();
@@ -352,7 +364,10 @@ pub fn assert_read_sandbox_opts(
         }
     }
 
-    Err(format!("Accès en lecture hors sandbox refusé : {}", p.display()))
+    Err(format!(
+        "Accès en lecture hors sandbox refusé : {}",
+        p.display()
+    ))
 }
 
 pub fn rename_with_retry(src: &Path, dest: &Path) -> Result<(), String> {

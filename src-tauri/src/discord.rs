@@ -1,7 +1,7 @@
 //! Pure-Rust Discord Rich Presence IPC client (0 external crate).
 //! Supports PING/PONG/CLOSE opcodes, rate-limiting (15s), and exponential backoff.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -411,11 +411,7 @@ fn peek_windows_pipe_available(file: &std::fs::File) -> Result<u32, ()> {
             std::ptr::null_mut(),
         )
     };
-    if ok == 0 {
-        Err(())
-    } else {
-        Ok(avail)
-    }
+    if ok == 0 { Err(()) } else { Ok(avail) }
 }
 
 #[cfg(target_os = "windows")]
@@ -436,7 +432,10 @@ fn open_ipc_socket(idx: u8) -> std::io::Result<IpcStream> {
     if let Some(ref x) = xdg {
         let base = x.trim_end_matches('/');
         candidates.push(format!("{}/discord-ipc-{}", base, idx));
-        candidates.push(format!("{}/app/com.discordapp.Discord/discord-ipc-{}", base, idx));
+        candidates.push(format!(
+            "{}/app/com.discordapp.Discord/discord-ipc-{}",
+            base, idx
+        ));
         candidates.push(format!("{}/snap.discord/discord-ipc-{}", base, idx));
     }
     candidates.push(format!("{}/discord-ipc-{}", tmp.trim_end_matches('/'), idx));

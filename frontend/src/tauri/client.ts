@@ -1,3 +1,5 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { InvokeChannel, ReceiveChannel, SendChannel, Unsubscribe } from "../types/ipc";
 
 export interface BootInfo {
@@ -14,21 +16,6 @@ export interface BootInfo {
     cpuCount: number;
     isAutoLaunch: boolean;
     isAppImage: boolean;
-}
-
-interface TauriGlobal {
-    core: {
-        invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-        convertFileSrc?: (path: string) => string;
-    };
-    event: {
-        listen: <T = unknown>(event: string, handler: (ev: { payload: T }) => void) => Promise<() => void>;
-    };
-}
-
-function getTauri(): TauriGlobal | null {
-    const tauri = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
-    return tauri?.core?.invoke ? tauri : null;
 }
 
 export function getBootInfo(): BootInfo {
@@ -53,22 +40,15 @@ export function getBootInfo(): BootInfo {
 }
 
 export async function tauriInvoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-    const tauri = getTauri();
-    if (!tauri) {
-        throw new Error(`Tauri runtime unavailable while invoking "${cmd}"`);
-    }
-    return tauri.core.invoke<T>(cmd, args);
+    return invoke<T>(cmd, args);
 }
 
 export function tauriListen<T = unknown>(event: string, handler: (payload: T) => void): Unsubscribe {
-    const tauri = getTauri();
-    if (!tauri?.event?.listen) return () => {};
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    tauri.event
-        .listen<T>(event, (ev) => {
-            if (!cancelled) handler(ev.payload);
-        })
+    listen<T>(event, (ev) => {
+        if (!cancelled) handler(ev.payload);
+    })
         .then((fn) => {
             if (cancelled) {
                 try {
@@ -490,6 +470,56 @@ const TYPED_COMMANDS: Record<string, (arg: any) => Promise<any>> = {
     "list-instance-worlds": (p) => tauriInvoke("cmd_list_instance_worlds", { instanceDir: String(p?.instanceDir || "") }),
 };
 
+const TYPED_FS_COMMANDS: Record<string, (...args: any[]) => Promise<any>> = {
+    "fs:exists": (path) => tauriInvoke("cmd_fs_exists", { path: String(path || "") }),
+    "fs:readFile": (path, encoding) =>
+        tauriInvoke("cmd_fs_read_file", { path: String(path || ""), encoding: encoding ?? null }),
+    "fs:readTail": (path, maxBytes) =>
+        tauriInvoke("cmd_fs_read_tail", {
+            path: String(path || ""),
+            maxBytes: typeof maxBytes === "number" ? maxBytes : null,
+        }),
+    "fs:writeFile": (path, data, encoding) =>
+        tauriInvoke("cmd_fs_write_file", {
+            path: String(path || ""),
+            data: encodeFsPayload(data),
+            encoding: encoding ?? null,
+        }),
+    "fs:appendFile": (path, data, encoding) =>
+        tauriInvoke("cmd_fs_append_file", {
+            path: String(path || ""),
+            data: encodeFsPayload(data),
+            encoding: encoding ?? null,
+        }),
+    "fs:readdir": (path) => tauriInvoke("cmd_fs_readdir", { path: String(path || "") }),
+    "fs:stat": (path) => tauriInvoke("cmd_fs_stat", { path: String(path || "") }),
+    "fs:mkdir": (path, opts) =>
+        tauriInvoke("cmd_fs_mkdir", {
+            path: String(path || ""),
+            recursive: typeof opts?.recursive === "boolean" ? opts.recursive : null,
+        }),
+    "fs:rm": (path, opts) =>
+        tauriInvoke("cmd_fs_rm", {
+            path: String(path || ""),
+            recursive: typeof opts?.recursive === "boolean" ? opts.recursive : null,
+            force: typeof opts?.force === "boolean" ? opts.force : null,
+        }),
+    "fs:unlink": (path) => tauriInvoke("cmd_fs_unlink", { path: String(path || "") }),
+    "fs:rename": (oldPath, newPath) =>
+        tauriInvoke("cmd_fs_rename", { oldPath: String(oldPath || ""), newPath: String(newPath || "") }),
+    "fs:copyFile": (src, dest) =>
+        tauriInvoke("cmd_fs_copy_file", { src: String(src || ""), dest: String(dest || "") }),
+    "fs:cp": (src, dest) => tauriInvoke("cmd_fs_cp", { src: String(src || ""), dest: String(dest || "") }),
+    "fs:access": (path) => tauriInvoke("cmd_fs_access", { path: String(path || "") }),
+    "fs:chmod": (path, mode) => tauriInvoke("cmd_fs_chmod", { path: String(path || ""), mode: mode ?? null }),
+};
+
+function encodeFsPayload(data: unknown): unknown {
+    if (data instanceof Uint8Array) return { __bytes_b64: bytesToBase64(data) };
+    if (data instanceof ArrayBuffer) return { __bytes_b64: bytesToBase64(new Uint8Array(data)) };
+    return data ?? null;
+}
+
 const _uploadedFiles = new Map<string, File>();
 const MAX_CACHED_UPLOAD_FILES = 64;
 let _uploadSeq = 0;
@@ -498,13 +528,8 @@ async function invokeChannelRaw(channel: string, ...args: any[]): Promise<any> {
     if (Object.hasOwn(TYPED_COMMANDS, channel)) {
         return TYPED_COMMANDS[channel](args[0]);
     }
-    if (channel.startsWith("fs:")) {
-        const mapped = args.map((a) => {
-            if (a instanceof Uint8Array) return { __bytes_b64: bytesToBase64(a) };
-            if (a instanceof ArrayBuffer) return { __bytes_b64: bytesToBase64(new Uint8Array(a)) };
-            return a;
-        });
-        return tauriInvoke("cmd_fs_op", { channel, args: mapped });
+    if (Object.hasOwn(TYPED_FS_COMMANDS, channel)) {
+        return TYPED_FS_COMMANDS[channel](...args);
     }
     throw new Error(`Canal non implémenté: ${channel}`);
 }
@@ -524,9 +549,30 @@ async function copyMaybeUploaded(channel: string, srcPath: string, destName?: st
     return invokeChannelRaw(channel, { srcPath, destName, subDir });
 }
 
+const TYPED_SEND_COMMANDS: Record<string, (payload?: any) => Promise<void>> = {
+    "set-auto-download": (enabled) => tauriInvoke("cmd_set_auto_download", { enabled: Boolean(enabled) }),
+    "set-offline-mode": (offline) => tauriInvoke("cmd_set_offline_mode", { offline: Boolean(offline) }),
+    "download-update": () => tauriInvoke("cmd_download_update"),
+    "confirm-update": () => tauriInvoke("cmd_confirm_update"),
+    "hide-window": () => tauriInvoke("cmd_hide_window"),
+    "minimize-window": () => tauriInvoke("cmd_minimize_window"),
+    "show-window": () => tauriInvoke("cmd_show_window"),
+    "overlay-ready": () => tauriInvoke("cmd_overlay_ready"),
+    "restore-main-window": () => tauriInvoke("cmd_restore_main_window"),
+    "restart_app": () => tauriInvoke("cmd_restart_app"),
+    "relaunch-app": () => tauriInvoke("cmd_relaunch_app"),
+    "quit-app": () => tauriInvoke("cmd_quit_app"),
+    "update-jump-list": (data) => tauriInvoke("cmd_update_jump_list", { data: data ?? null }),
+    "launch-game": (data) => tauriInvoke("cmd_launch_game", { data: data ?? null }),
+    "update-discord": (data) => tauriInvoke("cmd_update_discord", { data: data ?? null }),
+    "cancel-login-microsoft": () => tauriInvoke("cmd_cancel_login_microsoft"),
+    "set-taskbar-progress": (progress) =>
+        tauriInvoke("cmd_set_taskbar_progress", { progress: typeof progress === "number" ? progress : -1.0 }),
+};
+
 export function ipcSend(channel: SendChannel | (string & {}), payload?: unknown): void {
-    if (!VALID_SEND_CHANNELS.has(channel)) return;
-    tauriInvoke("ipc_send", { channel, data: payload ?? null }).catch((err) => {
+    if (!VALID_SEND_CHANNELS.has(channel) || !Object.hasOwn(TYPED_SEND_COMMANDS, channel)) return;
+    TYPED_SEND_COMMANDS[channel](payload).catch((err) => {
         console.warn(`[tauri/client] ipcSend("${channel}") failed:`, err);
     });
 }
@@ -644,8 +690,10 @@ interface FsOpResult<T = unknown> {
 }
 
 export async function fsCall<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
-    const mapped = args.map((a) => (a instanceof Uint8Array ? { __bytes_b64: bytesToBase64(a) } : a));
-    const res = await tauriInvoke<FsOpResult<T>>("cmd_fs_op", { channel, args: mapped });
+    if (!Object.hasOwn(TYPED_FS_COMMANDS, channel)) {
+        throw new Error(`Canal FS non autorisé: ${channel}`);
+    }
+    const res = await TYPED_FS_COMMANDS[channel](...args) as FsOpResult<T>;
     if (!res?.ok) {
         const err = new Error(res?.error?.message || "Erreur FS") as Error & { code?: string };
         if (res?.error?.code) err.code = res.error.code;
@@ -895,7 +943,6 @@ export function pathToFileUrl(p: string): string {
     if (p.startsWith("data:") || p.startsWith("http://") || p.startsWith("https://") || p.startsWith("asset://")) {
         return p;
     }
-    const convertFileSrc = getTauri()?.core?.convertFileSrc;
     if (typeof convertFileSrc === "function") {
         return convertFileSrc(p);
     }

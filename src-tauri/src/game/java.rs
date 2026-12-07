@@ -6,12 +6,12 @@ use crate::game_validation::validate_java_executable;
 use crate::sandbox::safe_data_dir;
 use futures_util::StreamExt;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
@@ -245,10 +245,7 @@ fn chmod_java_binaries(dir: &Path) {
                         continue;
                     }
                     if m.is_dir() {
-                        let is_bin = e
-                            .file_name()
-                            .to_str()
-                            .is_some_and(|n| n == "bin");
+                        let is_bin = e.file_name().to_str().is_some_and(|n| n == "bin");
                         if is_bin {
                             if let Ok(bins) = fs::read_dir(&p) {
                                 for b in bins.flatten() {
@@ -282,7 +279,10 @@ pub async fn install_adoptium_java(
     http: &Client,
     payload: &Value,
 ) -> Result<Value, String> {
-    let version = payload.get("version").and_then(|v| v.as_u64()).unwrap_or(21);
+    let version = payload
+        .get("version")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(21);
     if !(8..=30).contains(&version) {
         return Ok(json!({ "success": false, "error": "Version Java invalide (attendu 8..=30)." }));
     }
@@ -291,13 +291,17 @@ pub async fn install_adoptium_java(
         .and_then(|v| v.as_str())
         .unwrap_or("jre");
     if img_type != "jre" && img_type != "jdk" {
-        return Ok(json!({ "success": false, "error": "Type Java invalide (attendu jre ou jdk)." }));
+        return Ok(
+            json!({ "success": false, "error": "Type Java invalide (attendu jre ou jdk)." }),
+        );
     }
     if JAVA_INSTALL_IN_PROGRESS
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Ok(json!({ "success": false, "error": "Une installation Java est déjà en cours." }));
+        return Ok(
+            json!({ "success": false, "error": "Une installation Java est déjà en cours." }),
+        );
     }
     let _guard = JavaInstallGuard;
 
@@ -349,7 +353,9 @@ pub async fn install_adoptium_java(
         || link_host == "api.adoptium.net"
         || link_host.ends_with(".adoptium.net"))
     {
-        return Ok(json!({ "success": false, "error": format!("Domaine Adoptium non autorisé: {}", link_host) }));
+        return Ok(
+            json!({ "success": false, "error": format!("Domaine Adoptium non autorisé: {}", link_host) }),
+        );
     }
     let sha256 = pkg
         .get("checksum")
@@ -429,8 +435,18 @@ pub async fn install_adoptium_java(
     }
 
     let extract_dir = java_dir.join(format!("{}{}", img_type, version));
-    let staging_dir = java_dir.join(format!("{}{}.staging.{}", img_type, version, std::process::id()));
-    let backup_dir = java_dir.join(format!("{}{}.bak.{}", img_type, version, std::process::id()));
+    let staging_dir = java_dir.join(format!(
+        "{}{}.staging.{}",
+        img_type,
+        version,
+        std::process::id()
+    ));
+    let backup_dir = java_dir.join(format!(
+        "{}{}.bak.{}",
+        img_type,
+        version,
+        std::process::id()
+    ));
     let tmp_c = tmp_path.clone();
     let arch_c = archive_path.clone();
     let ext_c = extract_dir.clone();
@@ -456,7 +472,10 @@ pub async fn install_adoptium_java(
             let _ = fs::remove_dir_all(&backup_dir);
             if let Err(e) = fs::rename(&ext_c, &backup_dir) {
                 let _ = fs::remove_dir_all(&staging_dir);
-                return Err(format!("Impossible de sauvegarder l'ancien runtime Java: {}", e));
+                return Err(format!(
+                    "Impossible de sauvegarder l'ancien runtime Java: {}",
+                    e
+                ));
             }
         }
         if let Err(e) = fs::rename(&staging_dir, &ext_c) {
@@ -464,7 +483,10 @@ pub async fn install_adoptium_java(
                 let _ = fs::rename(&backup_dir, &ext_c);
             }
             let _ = fs::remove_dir_all(&staging_dir);
-            return Err(format!("Impossible de finaliser l'installation Java: {}", e));
+            return Err(format!(
+                "Impossible de finaliser l'installation Java: {}",
+                e
+            ));
         }
         let mut found = Vec::new();
         let bin_name = if cfg!(target_os = "windows") {

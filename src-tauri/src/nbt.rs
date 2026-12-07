@@ -2,7 +2,7 @@
 //! compatible with prismarine-nbt JSON format).
 
 use flate2::read::GzDecoder;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::io::Read;
 
 const MAX_NBT_DECOMPRESSED_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB (parité Node)
@@ -175,7 +175,10 @@ impl<'a> Cursor<'a> {
                     }
                     let name = self.read_string()?;
                     let v = self.read_payload(child_tag, depth + 1)?;
-                    map.insert(name, json!({ "type": Self::type_name(child_tag), "value": v }));
+                    map.insert(
+                        name,
+                        json!({ "type": Self::type_name(child_tag), "value": v }),
+                    );
                 }
                 Ok(Value::Object(map))
             }
@@ -333,8 +336,10 @@ pub fn sync_servers_dat(
     if !replace && servers.is_empty() {
         return Ok(false);
     }
-    let root_dir =
-        crate::sandbox::assert_renderer_write_sandbox(instance_dir, crate::sandbox::AccessMode::Write)?;
+    let root_dir = crate::sandbox::assert_renderer_write_sandbox(
+        instance_dir,
+        crate::sandbox::AccessMode::Write,
+    )?;
     let dat_path = root_dir.join("servers.dat");
 
     let mut parsed = if dat_path.is_file() {
@@ -405,7 +410,11 @@ pub fn sync_servers_dat(
     } else {
         let existing_ips: Vec<String> = list
             .iter()
-            .filter_map(|s| s.pointer("/ip/value").and_then(|v| v.as_str()).map(|x| x.to_string()))
+            .filter_map(|s| {
+                s.pointer("/ip/value")
+                    .and_then(|v| v.as_str())
+                    .map(|x| x.to_string())
+            })
             .collect();
         for ip in servers {
             if !ip.is_empty() && !existing_ips.iter().any(|e| e == ip) {

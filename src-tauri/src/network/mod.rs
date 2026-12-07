@@ -1,23 +1,24 @@
 //! HTTPS client, streamed & hash-verified downloads with domain allowlist,
 //! Modrinth/CurseForge/Mojang proxies, Microsoft OAuth + Refresh, and sandboxed uploads.
 
-mod apis;
 mod download;
+mod modrinth_cf;
+mod mojang;
 mod ms_auth;
 mod upload;
 
-pub use apis::{
-    check_mod_updates, download_curseforge_files, fetch_curseforge, fetch_mojang_profile,
-    fetch_mojang_raw_skin, search_modrinth, upload_mojang_skin,
-};
 pub use download::{download_file_stream, download_mrpack_files};
+pub use modrinth_cf::{
+    check_mod_updates, download_curseforge_files, fetch_curseforge, search_modrinth,
+};
+pub use mojang::{fetch_mojang_profile, fetch_mojang_raw_skin, upload_mojang_skin};
 pub use ms_auth::{delete_msa_cache, login_microsoft, refresh_microsoft};
+pub use upload::{approve_copy_source, save_temp_copy, save_uploaded_bytes};
 #[cfg(test)]
 pub use upload::{is_approved_copy_source, is_valid_image_magic, is_valid_zip_magic};
-pub use upload::{approve_copy_source, save_temp_copy, save_uploaded_bytes};
 
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 
 pub fn build_http_client() -> Client {

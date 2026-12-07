@@ -2,7 +2,7 @@ import { updateRPC } from "../discord";
 import { writeInstanceMetaForCloud } from "../launch/launchCore";
 import { clearConsoleLogBuffer, resetLogLineCount, updateLaunchButton } from "../launch/launchUI";
 import { store } from "../store";
-import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, isPathInsideDir, pathToFileUrl, resolveHorizonFilePath, safeDir, safeWriteJSONAsync, sameFolderSlug, sameFsPath, showCustomConfirm, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
+import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, isPathInsideDir, isSafeIconDataUri, pathToFileUrl, resolveHorizonFilePath, safeDir, safeWriteJSONAsync, sameFolderSlug, sameFsPath, showCustomConfirm, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { getCachedScreenshot as _getCachedScreenshotImpl, invalidateScreenshotCache, sortSemverDesc } from "./instances/InstanceHelpers";
 import { copyFileToSandbox, copyImageToSandbox, fsUtils, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
@@ -1283,8 +1283,6 @@ export function setupInstances(): void {
         searchTimer = setTimeout(() => renderUI(), 200);
     };
 
-    const isSafeIconDataUri = (raw: string): boolean => (typeof isSafeIconDataUri === "function" ? isSafeIconDataUri(raw) : false);
-
     _updateIconCache = async (inst: any) => {
         if (!store.defaultIcons) return;
         const fallbackIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
@@ -1817,7 +1815,7 @@ export function setupInstances(): void {
         openDir("");
     };
     _ctxEdit = () => {
-        const inst = store.allInstances[store.ctxTargetIdx];
+        const inst = store.ctxTargetIdx !== null ? store.allInstances[store.ctxTargetIdx] : undefined;
         if (inst && store.activeInstances.has(inst.name)) {
             showToast(t("msg_cannot_edit_running", "Impossible d'éditer une instance en cours d'exécution."), "error");
             return;
@@ -1882,7 +1880,7 @@ export function setupInstances(): void {
     }
 
     _ctxShortcut = async () => {
-        const inst: any = store.allInstances[store.ctxTargetIdx];
+        const inst: any = store.ctxTargetIdx !== null ? store.allInstances[store.ctxTargetIdx] : undefined;
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
         const iconPath = await getOrGenerateIconPath(inst);
@@ -1901,7 +1899,7 @@ export function setupInstances(): void {
     };
 
     _ctxDeleteShortcut = async () => {
-        const inst: any = store.allInstances[store.ctxTargetIdx];
+        const inst: any = store.ctxTargetIdx !== null ? store.allInstances[store.ctxTargetIdx] : undefined;
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
         const res = await ipcInvoke("delete-desktop-shortcut", { instanceName: inst.name });

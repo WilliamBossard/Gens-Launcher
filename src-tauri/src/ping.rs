@@ -1,10 +1,10 @@
 //! Pure-Rust Minecraft Server List Ping (TCP + VarInt + anti-SSRF + MOTD HTML, 0 extra crate).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{lookup_host, TcpStream};
+use tokio::net::{TcpStream, lookup_host};
 
 const MAX_PACKET_LEN: usize = 2 * 1024 * 1024;
 
@@ -37,19 +37,21 @@ pub fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
 pub fn parse_address(raw: &str) -> (String, u16) {
     let s = raw.trim();
     if let Some(rest) = s.strip_prefix('[')
-        && let Some(end) = rest.find(']') {
-            let host = rest[..end].to_string();
-            let port = rest[end + 1..]
-                .strip_prefix(':')
-                .and_then(|p| p.parse::<u16>().ok())
-                .unwrap_or(25565);
-            return (host, port);
-        }
+        && let Some(end) = rest.find(']')
+    {
+        let host = rest[..end].to_string();
+        let port = rest[end + 1..]
+            .strip_prefix(':')
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(25565);
+        return (host, port);
+    }
     if let Some(idx) = s.rfind(':')
         && s.find(':') == Some(idx)
-            && let Ok(port) = s[idx + 1..].parse::<u16>() {
-                return (s[..idx].to_string(), port);
-            }
+        && let Ok(port) = s[idx + 1..].parse::<u16>()
+    {
+        return (s[..idx].to_string(), port);
+    }
     (s.to_string(), 25565)
 }
 
@@ -169,18 +171,21 @@ pub fn parse_srv_response(resp: &[u8]) -> Option<(String, u16)> {
         off += rdlen;
     }
     records.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
-    records.into_iter().next().map(|(_, _, port, target)| (target, port))
+    records
+        .into_iter()
+        .next()
+        .map(|(_, _, port, target)| (target, port))
 }
 
 /// Native Windows system DNS SRV lookup via `DnsQuery_W` (respects corporate/local DNS & hosts).
 #[cfg(target_os = "windows")]
 fn resolve_minecraft_srv_win32(qname: &str) -> Option<(String, u16)> {
-    use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::WIN32_ERROR;
     use windows::Win32::NetworkManagement::Dns::{
-        DnsFree, DnsFreeRecordList, DnsQuery_W, DNS_QUERY_STANDARD, DNS_RECORDA, DNS_RECORDW,
-        DNS_TYPE_SRV,
+        DNS_QUERY_STANDARD, DNS_RECORDA, DNS_RECORDW, DNS_TYPE_SRV, DnsFree, DnsFreeRecordList,
+        DnsQuery_W,
     };
+    use windows::core::{HSTRING, PCWSTR};
 
     let q_h = HSTRING::from(qname);
     let mut results: *mut DNS_RECORDW = std::ptr::null_mut();
@@ -223,13 +228,19 @@ fn resolve_minecraft_srv_win32(qname: &str) -> Option<(String, u16)> {
     }
 
     records.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
-    records.into_iter().next().map(|(_, _, port, target)| (target, port))
+    records
+        .into_iter()
+        .next()
+        .map(|(_, _, port, target)| (target, port))
 }
 
 /// Pure-Rust RFC 2782 DNS SRV lookup for `_minecraft._tcp.<host>` (system DNS first, then UDP fallback).
 async fn resolve_minecraft_srv(host: &str) -> Option<(String, u16)> {
     // Skip IPs and localhost
-    if host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok() || !host.contains('.') {
+    if host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok()
+        || !host.contains('.')
+    {
         return None;
     }
     let qname = format!("_minecraft._tcp.{}", host.trim_end_matches('.'));
@@ -247,7 +258,9 @@ async fn resolve_minecraft_srv(host: &str) -> Option<(String, u16)> {
         }
     }
     let mut pkt = Vec::with_capacity(64);
-    pkt.extend_from_slice(&[0x47, 0x4c, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    pkt.extend_from_slice(&[
+        0x47, 0x4c, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ]);
     for label in qname.split('.') {
         let b = label.as_bytes();
         if b.is_empty() || b.len() > 63 {
@@ -260,7 +273,11 @@ async fn resolve_minecraft_srv(host: &str) -> Option<(String, u16)> {
     pkt.extend_from_slice(&[0x00, 0x21, 0x00, 0x01]); // QTYPE=SRV (33), QCLASS=IN (1)
 
     for resolver in dns_resolver_addrs() {
-        let bind_addr = if resolver.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+        let bind_addr = if resolver.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
         let Ok(sock) = tokio::net::UdpSocket::bind(bind_addr).await else {
             continue;
         };
@@ -497,10 +514,21 @@ pub async fn ping_server(raw_address: &str) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
 
     let parsed: Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
-    let online = parsed.pointer("/players/online").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
-    let max = parsed.pointer("/players/max").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+    let online = parsed
+        .pointer("/players/online")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0);
+    let max = parsed
+        .pointer("/players/max")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0);
     let favicon = parsed.get("favicon").and_then(|v| v.as_str()).unwrap_or("");
-    let description = parsed.get("description").cloned().unwrap_or(Value::String(String::new()));
+    let description = parsed
+        .get("description")
+        .cloned()
+        .unwrap_or(Value::String(String::new()));
     let motd_html = parse_motd_html(&description);
 
     // Format exact attendu par src/ui/ServerUI.js

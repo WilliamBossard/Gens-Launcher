@@ -3,7 +3,7 @@
 use super::{ensure_horizon_dirs, horizon_dir, horizon_exe, is_semver_newer};
 use crate::sandbox::{safe_data_dir, write_atomic};
 use reqwest::Client;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::fs;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -16,14 +16,8 @@ fn release_tag_cache() -> &'static StdMutex<Option<(String, Instant)>> {
 }
 const ALLOWED_PROVIDERS: &[&str] = &["google", "dropbox", "onedrive"];
 const ALLOWED_SYNC_MODES: &[&str] = &["SMART", "FULL"];
-const ALLOWED_SELECTIVE_PROFILES: &[&str] = &[
-    "",
-    "FULL",
-    "ESSENTIAL",
-    "WORLDS_ONLY",
-    "WORLDS_MODS_PACKS",
-];
-
+const ALLOWED_SELECTIVE_PROFILES: &[&str] =
+    &["", "FULL", "ESSENTIAL", "WORLDS_ONLY", "WORLDS_MODS_PACKS"];
 
 pub fn get_horizon_settings() -> Value {
     for p in [
@@ -31,9 +25,10 @@ pub fn get_horizon_settings() -> Value {
         safe_data_dir().join("bin").join("horizon_settings.json"),
     ] {
         if let Ok(txt) = fs::read_to_string(&p)
-            && let Ok(v) = serde_json::from_str::<Value>(&txt) {
-                return v;
-            }
+            && let Ok(v) = serde_json::from_str::<Value>(&txt)
+        {
+            return v;
+        }
     }
     json!({
         "systemEnabled": true,
@@ -67,9 +62,10 @@ pub fn save_horizon_settings(settings: &Value) -> Result<Value, String> {
 
     let mut normalized = obj.clone();
     if !normalized.contains_key("deltaCleanupThreshold")
-        && let Some(dt) = normalized.get("deltaThreshold").cloned() {
-            normalized.insert("deltaCleanupThreshold".into(), dt);
-        }
+        && let Some(dt) = normalized.get("deltaThreshold").cloned()
+    {
+        normalized.insert("deltaCleanupThreshold".into(), dt);
+    }
 
     let mut safe = Map::new();
     for (k, v) in &normalized {
@@ -84,7 +80,10 @@ pub fn save_horizon_settings(settings: &Value) -> Result<Value, String> {
             "syncMode" => {
                 let s = v.as_str().unwrap_or("");
                 if !ALLOWED_SYNC_MODES.contains(&s) {
-                    return Err(format!("Mode de synchronisation Horizon non autorisé : {}", s));
+                    return Err(format!(
+                        "Mode de synchronisation Horizon non autorisé : {}",
+                        s
+                    ));
                 }
                 safe.insert(k.clone(), Value::String(s.to_string()));
             }
@@ -107,9 +106,12 @@ pub fn save_horizon_settings(settings: &Value) -> Result<Value, String> {
                             continue;
                         }
                         if let Some(pv) = prof_val.as_str()
-                            && ALLOWED_SELECTIVE_PROFILES.contains(&pv) && !pv.is_empty() && pv != "FULL" {
-                                clean_profiles.insert(tk.to_string(), Value::String(pv.to_string()));
-                            }
+                            && ALLOWED_SELECTIVE_PROFILES.contains(&pv)
+                            && !pv.is_empty()
+                            && pv != "FULL"
+                        {
+                            clean_profiles.insert(tk.to_string(), Value::String(pv.to_string()));
+                        }
                     }
                 }
                 safe.insert(k.clone(), Value::Object(clean_profiles));
@@ -119,9 +121,14 @@ pub fn save_horizon_settings(settings: &Value) -> Result<Value, String> {
                     .as_i64()
                     .or_else(|| v.as_f64().map(|f| f as i64))
                     .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
-                    .ok_or("Valeur numérique invalide pour deltaCleanupThreshold (attendu 3..50).")?;
+                    .ok_or(
+                        "Valeur numérique invalide pour deltaCleanupThreshold (attendu 3..50).",
+                    )?;
                 if !(3..=50).contains(&n) {
-                    return Err("Valeur numérique invalide pour deltaCleanupThreshold (attendu 3..50).".into());
+                    return Err(
+                        "Valeur numérique invalide pour deltaCleanupThreshold (attendu 3..50)."
+                            .into(),
+                    );
                 }
                 safe.insert(k.clone(), json!(n));
             }
@@ -138,9 +145,10 @@ pub fn save_horizon_settings(settings: &Value) -> Result<Value, String> {
             }
             "retryBaseDelay" => {
                 if let Some(n) = v.as_u64()
-                    && n <= 60_000 {
-                        safe.insert(k.clone(), json!(n));
-                    }
+                    && n <= 60_000
+                {
+                    safe.insert(k.clone(), json!(n));
+                }
             }
             _ => {}
         }
@@ -187,11 +195,12 @@ pub fn check_horizon_status() -> Value {
     ] {
         if let Ok(txt) = fs::read_to_string(&vpath)
             && let Ok(v) = serde_json::from_str::<Value>(&txt)
-                && let Some(ver) = v.get("version").and_then(|s| s.as_str())
-                    && !ver.trim().is_empty() {
-                        local_version = ver.trim().to_string();
-                        break;
-                    }
+            && let Some(ver) = v.get("version").and_then(|s| s.as_str())
+            && !ver.trim().is_empty()
+        {
+            local_version = ver.trim().to_string();
+            break;
+        }
     }
 
     json!({
@@ -230,7 +239,13 @@ pub async fn check_horizon_status_online(
             .lock()
             .ok()
             .and_then(|c| c.clone())
-            .and_then(|(t, ts)| if ts.elapsed() < RELEASE_CACHE_TTL { Some(t) } else { None })
+            .and_then(|(t, ts)| {
+                if ts.elapsed() < RELEASE_CACHE_TTL {
+                    Some(t)
+                } else {
+                    None
+                }
+            })
     } else {
         None
     };
@@ -293,7 +308,8 @@ pub fn disconnect_horizon(provider_opt: Option<&str>) -> Value {
         dir.join("auth").join(&token_file),
         dir.join(&token_file),
         legacy_bin.join(&token_file),
-        dir.join("cache").join(format!("horizon_cache_{}.json", provider)),
+        dir.join("cache")
+            .join(format!("horizon_cache_{}.json", provider)),
         dir.join("cache").join("horizon_cloud_cache.json"),
         dir.join("cache").join("horizon_cloud_html_cache.txt"),
         dir.join("cache").join("horizon_quota_cache.json"),
@@ -305,7 +321,10 @@ pub fn disconnect_horizon(provider_opt: Option<&str>) -> Value {
         }
     }
     if provider == "google" {
-        for legacy_tok in [dir.join("auth").join("token.json"), legacy_bin.join("token.json")] {
+        for legacy_tok in [
+            dir.join("auth").join("token.json"),
+            legacy_bin.join("token.json"),
+        ] {
             if legacy_tok.is_file() && fs::remove_file(&legacy_tok).is_ok() {
                 removed.push(legacy_tok.to_string_lossy().to_string());
             }
@@ -335,7 +354,10 @@ pub fn rename_horizon_instance_state(
     let legacy_bin = safe_data_dir().join("bin");
     let mut updated = false;
 
-    let sync_candidates = [dir.join("last_sync.json"), legacy_bin.join("last_sync.json")];
+    let sync_candidates = [
+        dir.join("last_sync.json"),
+        legacy_bin.join("last_sync.json"),
+    ];
     for sync_path in &sync_candidates {
         if sync_path.is_file()
             && let Ok(txt) = fs::read_to_string(sync_path)
@@ -344,8 +366,8 @@ pub fn rename_horizon_instance_state(
         {
             map.insert(new_safe_name.to_string(), val);
             let target = dir.join("last_sync.json");
-            let out = serde_json::to_string_pretty(&Value::Object(map))
-                .map_err(|e| e.to_string())?;
+            let out =
+                serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
             write_atomic(&target, out.as_bytes())?;
             updated = true;
             break;
@@ -421,9 +443,13 @@ pub fn write_horizon_json(category: &str, file: &str, data: &Value) -> Result<()
     let target = match category {
         "cache" | "manifests" | "metadata" => dir.join(category).join(file),
         "root" => dir.join(file),
-        _ => return Err(format!("Catégorie d'écriture Horizon non autorisée: {}", category)),
+        _ => {
+            return Err(format!(
+                "Catégorie d'écriture Horizon non autorisée: {}",
+                category
+            ));
+        }
     };
     let txt = serde_json::to_string(data).map_err(|e| e.to_string())?;
     write_atomic(&target, txt.as_bytes())
 }
-

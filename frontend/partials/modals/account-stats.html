@@ -1,0 +1,483 @@
+    <div id="modal-account" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="lbl_accounts_title">Comptes</div>
+
+        <div class="mmc-layout">
+          <div class="mmc-list-container" id="account-list"></div>
+
+          <div class="mmc-actions">
+            <button type="button"
+              class="btn-microsoft"
+              id="btn-ms-login"
+              data-i18n="lbl_add_microsoft"
+            >
+              Ajouter Microsoft
+            </button>
+            <button type="button"
+              id="btn-toggle-offline"
+              class="btn-secondary"
+              data-i18n="lbl_add_offline"
+            >
+              Ajouter Hors-Ligne
+            </button>
+
+            <div
+              id="offline-input-container"
+              class="mmc-offline-input is-hidden"
+            >
+              <input type="text" id="acc-name" placeholder="Pseudo..." />
+              <button type="button"
+                id="btn-save-offline"
+                class="btn-secondary"
+                data-i18n="modal_apply"
+              >
+                Valider
+              </button>
+            </div>
+
+            <div class="acc-divider"></div>
+
+            <button type="button"
+              class="btn-secondary"
+              id="btn-use-acc"
+              disabled
+              data-i18n="lbl_use_account"
+            >
+              Utiliser le compte
+            </button>
+            <button type="button"
+              class="btn-secondary"
+              id="btn-skin-acc"
+              disabled
+              data-i18n="lbl_skin_cape"
+            >
+              Skin & Cape
+            </button>
+            <button type="button"
+              class="btn-secondary u-s006"
+              id="btn-del-acc"
+              disabled
+              data-i18n="btn_delete"
+            >
+              Supprimer
+            </button>
+
+            <div class="u-s007"></div>
+            <button type="button"
+              id="btn-close-account-modal"
+              class="btn-secondary"
+              data-i18n="modal_close"
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <input
+      type="file"
+      id="import-upload"
+      accept=".zip,.mrpack"
+     class="is-hidden"/>
+    <datalist id="java-paths-list"></datalist>
+    <datalist id="group-paths-list"></datalist>
+
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <button type="button"
+          id="btn-open-instance-modal"
+          class="tool-btn"
+          data-i18n="toolbar_add"
+        >
+          Ajouter une instance
+        </button>
+        <button type="button"
+          class="tool-btn"
+          id="btn-toolbar-builder"
+          data-i18n="toolbar_builder"
+        >
+          Créer un Modpack
+        </button>
+        <button type="button"
+          id="btn-import-upload"
+          class="tool-btn"
+          data-i18n="toolbar_import"
+        >
+          Importer
+        </button>
+        <button type="button"
+          class="tool-btn"
+          id="btn-toolbar-catalog"
+          data-i18n="toolbar_catalog"
+        >
+          Catalogue de Contenu
+        </button>
+
+        <button type="button"
+          id="btn-open-global-settings"
+          class="tool-btn u-s008"
+        >
+          <span data-i18n="toolbar_settings">Paramètres Globaux</span>
+          <span
+            id="settings-update-badge"
+           class="u-s009"></span>
+          <span
+            id="horizon-update-badge"
+            data-i18n-title="horizon_update_available"
+           class="u-s010"></span>
+        </button>
+
+        <button type="button" id="btn-show-console" class="tool-btn" data-i18n="toolbar_logs">
+          Afficher les logs
+        </button>
+        <button type="button"
+          id="btn-open-stats"
+          class="tool-btn u-s011"
+          data-i18n="toolbar_stats"
+        >
+          Statistiques
+        </button>
+      </div>
+
+      <div class="toolbar-group">
+        <img
+          id="active-skin"
+         class="u-s012"/>
+        <select
+          id="account-dropdown"
+          class="tool-select u-s013"
+        ></select>
+        <button type="button"
+          id="btn-open-account-modal"
+          class="tool-btn"
+          data-i18n="toolbar_manage"
+        >
+          Gérer
+        </button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <div class="main-area">
+        <div class="search-bar-container">
+          <input
+            type="text"
+            id="search-bar"
+            data-i18n="search_inst"
+            placeholder="Rechercher une instance..."
+           class="u-s014"/>
+          <select id="sort-dropdown" class="tool-select u-s015">
+            <option value="name" data-i18n="sort_name">Trier par Nom</option>
+            <option value="lastPlayed" data-i18n="sort_last">
+              Dernière utilisation
+            </option>
+            <option value="playTime" data-i18n="sort_time">Temps de jeu</option>
+          </select>
+        </div>
+
+        <div id="news-container"></div>
+
+        <div id="server-banner-container"></div>
+
+        <div id="instances-container"></div>
+
+        <div id="console-container">
+          <div id="console-header">
+            <div class="u-s016">
+              <span data-i18n="lbl_mc_console">Console Minecraft</span>
+              <input
+                type="text"
+                id="console-filter"
+                data-i18n="ph_filter_logs"
+                placeholder="Filtrer les logs..."
+               class="u-s017"/>
+              <div class="console-level-group" role="group" aria-label="Filtrer par niveau">
+                <button type="button" class="console-level-btn active" data-log-level="all" data-i18n="btn_log_all">Tous</button>
+                <button type="button" class="console-level-btn" data-log-level="info">INFO</button>
+                <button type="button" class="console-level-btn" data-log-level="warn">WARN</button>
+                <button type="button" class="console-level-btn" data-log-level="error">ERROR</button>
+              </div>
+            </div>
+            <div class="console-actions">
+              <button
+                type="button"
+                id="btn-pause-logs"
+                class="btn-secondary u-s018"
+                data-i18n="btn_pause_logs"
+                title="Mettre en pause le défilement automatique"
+              >
+                Pause
+              </button>
+              <button
+                type="button"
+                id="btn-clear-logs"
+                class="btn-secondary u-s018"
+                data-i18n="btn_clear_logs"
+                title="Vider la console"
+              >
+                Vider
+              </button>
+              <button type="button"
+                id="btn-copy-logs"
+                class="btn-secondary u-s018"
+                data-i18n="btn_copy_logs"
+              >
+                Copier
+              </button>
+              <span
+                id="btn-hide-console"
+                 class="u-s019">X</span
+              >
+            </div>
+          </div>
+          <div id="log-output"></div>
+        </div>
+      </div>
+
+      <div
+        class="action-panel u-s020"
+        id="action-panel"
+      >
+        <div class="panel-header" id="panel-title" data-i18n="panel_title">
+          Sélectionnez une instance
+        </div>
+        <div id="panel-stats" class="panel-stats is-hidden">
+          <span data-i18n="panel_time">Temps :</span>
+          <span id="stat-time" class="u-s021"></span
+          ><br />
+          <span data-i18n="panel_last">Dernier :</span>
+          <span id="stat-last" class="u-s022"></span>
+        </div>
+
+        <button type="button"
+          id="launch-btn"
+          class="action-btn u-s023"
+          disabled
+          data-i18n="btn_launch"
+        >
+          Lancer
+        </button>
+        <div class="panel-divider"></div>
+        <button type="button" class="action-btn" id="btn-edit" data-i18n="btn_settings">
+          Paramètres de l'instance
+        </button>
+        <button type="button" class="action-btn" id="btn-mods" data-i18n="btn_mods">
+          Gestionnaire de Mods
+        </button>
+        <button type="button" class="action-btn" id="btn-saves" data-i18n="btn_saves">
+          Voir les mondes
+        </button>
+        <button type="button" class="action-btn" id="btn-screens" data-i18n="btn_gallery">
+          Galerie de Captures
+        </button>
+        <div class="panel-divider"></div>
+        <button type="button" class="action-btn" id="btn-folder" data-i18n="btn_folder">
+          Dossier de l'instance
+        </button>
+        <div class="panel-divider"></div>
+        <button type="button"
+          class="action-btn u-s006"
+          id="btn-delete"
+          data-i18n="btn_delete"
+        >
+          Supprimer
+        </button>
+        <button type="button" class="action-btn" id="btn-copy" data-i18n="btn_copy">
+          Copier l'instance
+        </button>
+        <button type="button" class="action-btn" id="btn-repair" data-i18n="btn_repair">
+          Vérifier & Réparer
+        </button>
+        <button type="button" class="action-btn" id="btn-export" data-i18n="btn_export">
+          Exporter l'instance
+        </button>
+        <button type="button"
+          class="action-btn"
+          id="btn-update-modpack"
+          data-i18n="btn_update_modpack"
+        >
+          Mettre à jour le modpack
+        </button>
+        <input
+          type="file"
+          id="update-modpack-input"
+          accept=".zip,.mrpack"
+         class="is-hidden"/>
+      </div>
+    </div>
+
+    <div class="statusbar">
+      <progress id="progress-bar" max="100" value="0"></progress>
+      <div class="status-left">
+        <span id="status-text" data-i18n="status_ready">Prêt</span>
+      </div>
+      <div class="status-right">
+        <span id="app-version" class="u-s024"></span>
+      </div>
+    </div>
+
+    <div id="modal-stats" class="modal">
+      <div class="modal-card">
+        <div class="modal-header" data-i18n="modal_stats_title">
+          Tableau de Bord
+        </div>
+        <div
+          class="modal-body u-s025"
+        >
+          <div class="u-s026">
+            <div class="stat-box">
+              <div class="stat-value" id="dashboard-time">0h</div>
+              <div class="stat-label" data-i18n="stat_total_time">
+                Temps de jeu total
+              </div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-value" id="dashboard-instances">0</div>
+              <div class="stat-label" data-i18n="stat_total_instances">
+                Instances créées
+              </div>
+            </div>
+          </div>
+          <div class="u-s027">
+            <div class="stat-box">
+              <div class="stat-value" id="dashboard-mods">0</div>
+              <div class="stat-label" data-i18n="stat_total_mods">
+                Mods installés
+              </div>
+            </div>
+            <div class="stat-box">
+              <div
+                class="stat-value u-s028"
+                id="dashboard-disk"
+              >
+                Calcul...
+              </div>
+              <div class="stat-label" data-i18n="stat_disk_usage">
+                Espace disque utilisé
+              </div>
+            </div>
+          </div>
+          <div class="u-s029">
+            <div class="stat-box">
+              <div
+                class="stat-value u-s030"
+                id="dashboard-sessions"
+              >
+                0
+              </div>
+              <div class="stat-label" data-i18n="stat_total_sessions">
+                Sessions de jeu
+              </div>
+            </div>
+            <div class="stat-box">
+              <div
+                class="stat-value u-s031"
+                id="dashboard-longest"
+              >
+                -
+              </div>
+              <div class="stat-label" data-i18n="stat_longest_session">
+                Session la plus longue
+              </div>
+            </div>
+          </div>
+
+          <div
+           class="u-s032">
+            <div class="stat-box u-s033">
+              <div class="stat-value u-s031" id="stat-mobs">
+                0
+              </div>
+              <div class="stat-label" data-i18n="stat_mobs">Mobs Tués</div>
+            </div>
+            <div class="stat-box u-s033">
+              <div class="stat-value u-s031" id="stat-walk">
+                0
+              </div>
+              <div class="stat-label" data-i18n="stat_distance">
+                Distance (Marche)
+              </div>
+            </div>
+            <div class="stat-box u-s033">
+              <div class="stat-value u-s031" id="stat-jumps">
+                0
+              </div>
+              <div class="stat-label" data-i18n="stat_jumps">Sauts</div>
+            </div>
+          </div>
+
+          <div
+           class="u-s034">
+            <div>
+              <div
+                data-i18n="lbl_cache_title"
+               class="u-s035">
+                Fichiers temporaires (Cache)
+              </div>
+              <div class="u-s036">
+                <span data-i18n="txt_cache_desc"
+                  >Installeurs Forge, archives Java et anciens exports.</span
+                ><br />
+                <span data-i18n="lbl_freed_space">Espace libérable :</span>
+                <span
+                  id="dashboard-cache-size"
+                   class="u-s037">Calcul...</span
+                >
+              </div>
+            </div>
+            <button type="button"
+              id="btn-clean-cache"
+              class="btn-secondary u-s038"
+              data-i18n="btn_clean"
+            >
+              Nettoyer
+            </button>
+          </div>
+
+          <div
+           class="u-s039">
+            <span
+              data-i18n="stat_fav_instance"
+               class="u-s040">Instance favorite :
+            </span>
+            <strong
+              id="dashboard-fav"
+               class="u-s041">-</strong
+            >
+          </div>
+
+          <div class="u-s042">
+            <div
+              data-i18n="lbl_graph_title"
+             class="u-s043">
+              ⏱ Temps de jeu — 7 derniers jours
+            </div>
+            <div
+              id="dashboard-graph"
+             class="u-s044"></div>
+          </div>
+
+          <div class="u-s042">
+            <div
+              data-i18n="lbl_achievements"
+             class="u-s043">
+              Vos Progrès
+            </div>
+            <div
+              id="dashboard-achievements"
+             class="u-s045"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-stats"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+

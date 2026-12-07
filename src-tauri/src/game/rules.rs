@@ -31,7 +31,10 @@ pub fn parse_mc_version(version_str: &str) -> (u32, u32, u32) {
         let parts: Vec<&str> = tok.split('.').filter(|p| !p.is_empty()).collect();
         if parts.len() >= 2 && parts[0] == "1" {
             let minor = parts[1].parse::<u32>().unwrap_or(0);
-            let patch = parts.get(2).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+            let patch = parts
+                .get(2)
+                .and_then(|p| p.parse::<u32>().ok())
+                .unwrap_or(0);
             return (1, minor, patch);
         }
     }
@@ -42,7 +45,10 @@ pub fn parse_mc_version(version_str: &str) -> (u32, u32, u32) {
         if parts.len() >= 2 {
             let maj = parts[0].parse::<u32>().unwrap_or(0);
             let min = parts[1].parse::<u32>().unwrap_or(0);
-            let pat = parts.get(2).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+            let pat = parts
+                .get(2)
+                .and_then(|p| p.parse::<u32>().ok())
+                .unwrap_or(0);
             if maj > 0 {
                 return (maj, min, pat);
             }
@@ -109,7 +115,9 @@ pub(super) fn current_arch_name() -> &'static str {
 
 pub(super) fn default_os_jvm_arg(os_name: &str) -> &'static str {
     match os_name {
-        "windows" => "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump",
+        "windows" => {
+            "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump"
+        }
         "osx" => "-XstartOnFirstThread",
         _ => "-Xss1M",
     }
@@ -202,9 +210,7 @@ pub fn eval_rules_full(
                 matches = false;
             }
         }
-        if matches
-            && let Some(feat_obj) = r.get("features").and_then(|v| v.as_object())
-        {
+        if matches && let Some(feat_obj) = r.get("features").and_then(|v| v.as_object()) {
             for (k, v) in feat_obj {
                 let want = v.as_bool().unwrap_or(false);
                 if want != features.contains(k) {

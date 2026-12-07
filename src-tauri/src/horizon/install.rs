@@ -8,7 +8,7 @@ use crate::sandbox::{rename_with_retry, safe_data_dir, write_atomic};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
@@ -82,9 +82,16 @@ fn pick_horizon_assets(assets: &[Value]) -> (String, String, String) {
     // 1. Find matching binary asset (matching Node ipc-horizon.js:432-471)
     for a in assets {
         let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let dl = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+        let dl = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let low = name.to_lowercase();
-        if low.ends_with(".sha256") || low.contains("checksum") || low.ends_with(".txt") || low.ends_with(".sig") {
+        if low.ends_with(".sha256")
+            || low.contains("checksum")
+            || low.ends_with(".txt")
+            || low.ends_with(".sig")
+        {
             continue;
         }
         let os_match = if cfg!(target_os = "windows") {
@@ -112,7 +119,10 @@ fn pick_horizon_assets(assets: &[Value]) -> (String, String, String) {
     let exact_sha_name = format!("{}.sha256", bin_name).to_lowercase();
     for a in assets {
         let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let dl = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+        let dl = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let low = name.to_lowercase();
         if !bin_name.is_empty() && low == exact_sha_name {
             checksums_url = dl.to_string();
@@ -168,7 +178,6 @@ fn integrity_cache() -> &'static StdMutex<IntegrityCache> {
     })
 }
 
-
 fn platform_asset_keywords() -> (&'static str, &'static str, &'static str) {
     let os_kw = if cfg!(target_os = "windows") {
         "windows"
@@ -208,7 +217,10 @@ pub(super) fn read_local_horizon_version() -> Option<String> {
     None
 }
 
-pub(super) async fn verify_horizon_binary_integrity(client: &Client, exe: &Path) -> Result<(), String> {
+pub(super) async fn verify_horizon_binary_integrity(
+    client: &Client,
+    exe: &Path,
+) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Ok(());
     }
@@ -250,7 +262,13 @@ pub(super) async fn verify_horizon_binary_integrity(client: &Client, exe: &Path)
             .lock()
             .ok()
             .and_then(|c| c.expected_sha256.clone())
-            .and_then(|(h, ts)| if ts.elapsed() < HASH_CACHE_TTL { Some(h) } else { None })
+            .and_then(|(h, ts)| {
+                if ts.elapsed() < HASH_CACHE_TTL {
+                    Some(h)
+                } else {
+                    None
+                }
+            })
     };
 
     let expected = if let Some(h) = expected_opt {
@@ -270,7 +288,8 @@ pub(super) async fn verify_horizon_binary_integrity(client: &Client, exe: &Path)
                     tag
                 )
             }
-            _ => "https://api.github.com/repos/WilliamBossard/Gens-Horizon/releases/latest".to_string(),
+            _ => "https://api.github.com/repos/WilliamBossard/Gens-Horizon/releases/latest"
+                .to_string(),
         };
         // Try GitHub release checksums first; if offline/unreachable, fall back ONLY to HMAC-sealed hash (fail-closed!)
         let fetched = async {
@@ -286,7 +305,10 @@ pub(super) async fn verify_horizon_binary_integrity(client: &Client, exe: &Path)
             let rel: Value = resp.json().await.ok()?;
             let assets = rel.get("assets")?.as_array()?;
             let (bin_name, _, checksums_url) = pick_horizon_assets(assets);
-            if checksums_url.is_empty() || bin_name.is_empty() || !is_trusted_github_url(&checksums_url) {
+            if checksums_url.is_empty()
+                || bin_name.is_empty()
+                || !is_trusted_github_url(&checksums_url)
+            {
                 return None;
             }
             let chk_resp = client
@@ -352,12 +374,16 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
         return Ok(json!({ "success": false, "error": "Binaire Horizon compatible introuvable." }));
     }
     if !is_trusted_github_url(&bin_url) {
-        return Ok(json!({ "success": false, "error": "URL de téléchargement Horizon non autorisée." }));
+        return Ok(
+            json!({ "success": false, "error": "URL de téléchargement Horizon non autorisée." }),
+        );
     }
 
     // Fail-closed in release builds: checksums file is mandatory
     if checksums_url.is_empty() && !cfg!(debug_assertions) {
-        return Ok(json!({ "success": false, "error": "Fichier checksums SHA-256 Horizon manquant (fail-closed)." }));
+        return Ok(
+            json!({ "success": false, "error": "Fichier checksums SHA-256 Horizon manquant (fail-closed)." }),
+        );
     }
     if !checksums_url.is_empty() && !is_trusted_github_url(&checksums_url) {
         return Ok(json!({ "success": false, "error": "URL de checksums Horizon non autorisée." }));
@@ -373,7 +399,11 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
     let tmp_path = exe_path.with_extension(format!("tmp.{}", std::process::id()));
 
     // Stream binary directly to disk with incremental SHA-256
-    let resp = client.get(&bin_url).send().await.map_err(|e| e.to_string())?;
+    let resp = client
+        .get(&bin_url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Ok(json!({ "success": false, "error": format!("HTTP {}", resp.status()) }));
     }
@@ -415,13 +445,17 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
         let Some(expected) = extract_sha256_from_checksums(&chk_txt, &bin_name) else {
             let _ = tokio::fs::remove_file(&tmp_path).await;
             if !cfg!(debug_assertions) {
-                return Ok(json!({ "success": false, "error": "Entrée SHA-256 introuvable pour le binaire Horizon." }));
+                return Ok(
+                    json!({ "success": false, "error": "Entrée SHA-256 introuvable pour le binaire Horizon." }),
+                );
             }
             return Ok(json!({ "success": false, "error": "Entrée SHA-256 introuvable." }));
         };
         if !actual_sha.eq_ignore_ascii_case(&expected) {
             let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Ok(json!({ "success": false, "error": "Empreinte SHA-256 Horizon invalide !" }));
+            return Ok(
+                json!({ "success": false, "error": "Empreinte SHA-256 Horizon invalide !" }),
+            );
         }
     }
 
@@ -453,4 +487,3 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
     let _ = app.emit("horizon-install-progress", 100);
     Ok(json!({ "success": true, "version": tag }))
 }
-

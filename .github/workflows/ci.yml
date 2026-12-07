@@ -50,6 +50,10 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Check Rust Formatting (rustfmt)
+        working-directory: src-tauri
+        run: cargo fmt --check
+
       - name: Run Clippy (Zero Warnings)
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
@@ -90,8 +94,15 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Verify HTML Partials Resolved in Bundle
+        run: node -e "const fs=require('fs'); const html=fs.readFileSync('frontend/dist/index.html','utf8'); if(html.includes('@include') || !html.includes('id=\"modal-settings\"')) process.exit(1);"
+
+      - name: Run Frontend Security Audit (npm audit)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run IPC Contract & Frontend E2E Tests
-        run: node --test tests/ipc-contract.test.mjs tests/frontend-e2e.test.mjs
+        run: node --test tests/ipc-contract.test.mjs tests/frontend-e2e.test.mjs tests/horizon-contract.test.mjs
 
   security-audit:
     name: Rust Dependency Security Audit

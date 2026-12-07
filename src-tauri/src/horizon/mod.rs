@@ -56,7 +56,11 @@ pub fn migrate_legacy_bin() {
         fs::read_to_string(p)
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("version")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
     });
     let can_purge_legacy = installed_ver
         .as_deref()
@@ -129,7 +133,6 @@ pub fn migrate_legacy_bin() {
     }
 }
 
-
 const ALLOWED_PUBLIC_COMMANDS: &[&str] = &[
     "--check",
     "--sync",
@@ -145,7 +148,6 @@ const ALLOWED_PUBLIC_COMMANDS: &[&str] = &[
 ];
 
 const ALLOWED_INTERNAL_COMMANDS: &[&str] = &["--logout", "--set-e2e-key", "--get-e2e-key"];
-
 
 pub fn horizon_dir() -> PathBuf {
     safe_data_dir().join("Horizon")
@@ -210,9 +212,9 @@ pub fn validate_horizon_args(args: &[String], allow_internal: bool) -> Result<()
                     || !val
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
-                {
-                    return Err(format!("Valeur de flag Horizon non autorisée : {}", arg));
-                }
+            {
+                return Err(format!("Valeur de flag Horizon non autorisée : {}", arg));
+            }
         } else if arg.starts_with('-') {
             return Err(format!("Option courte Horizon non autorisée : {}", arg));
         } else {
@@ -251,8 +253,14 @@ pub fn is_semver_newer(candidate: &str, current: &str) -> bool {
             return None;
         }
         let maj = parts[0].parse::<u64>().ok()?;
-        let min = parts.get(1).and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
-        let pat = parts.get(2).and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+        let min = parts
+            .get(1)
+            .and_then(|p| p.parse::<u64>().ok())
+            .unwrap_or(0);
+        let pat = parts
+            .get(2)
+            .and_then(|p| p.parse::<u64>().ok())
+            .unwrap_or(0);
         Some((maj, min, pat))
     };
     match (parse(candidate), parse(current)) {
@@ -260,4 +268,3 @@ pub fn is_semver_newer(candidate: &str, current: &str) -> bool {
         _ => candidate.trim() != current.trim(),
     }
 }
-

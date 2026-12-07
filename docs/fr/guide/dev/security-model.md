@@ -13,7 +13,7 @@ La conception de Gens-Launcher repose sur le principe de **Défense en Profondeu
 ## 1. Isolation WebView Native et Exposition Scellée
 
 - **Aucun runtime Node.js dans l'UI :** Le frontend s'exécute dans la WebView native du système sans accès direct au système de fichiers, aux variables d'environnement ni au shell.
-- **Liste blanche IPC statique (`frontend/src/tauri-bridge.js`) :** Seuls les canaux déclarés dans `VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS` et `VALID_RECEIVE_CHANNELS` peuvent être invoqués.
+- **Liste blanche IPC statique (`frontend/src/tauri/client.ts`) :** Seuls les canaux déclarés dans `VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS` et `VALID_RECEIVE_CHANNELS` peuvent être invoqués.
 - **Protocole `asset://` confiné (`tauri.conf.json`) :** L'accès aux fichiers locaux via `asset://` est strictement limité à `$APPDATA/GensLauncher/**`.
 
 ---

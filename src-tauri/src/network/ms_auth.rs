@@ -5,7 +5,7 @@ use crate::crypto::{decrypt_string, encrypt_string};
 use crate::encoding::hex_encode;
 use crate::sandbox::{safe_data_dir, write_atomic};
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,7 +52,6 @@ fn gen_uuid_v4() -> String {
     )
 }
 
-
 async fn exchange_ms_token_for_mc(
     client: &Client,
     ms_access_token: &str,
@@ -75,7 +74,10 @@ async fn exchange_ms_token_for_mc(
         .await
         .map_err(|e| e.to_string())?;
     if !xbl_resp.status().is_success() {
-        return Err(format!("Échec authentification Xbox Live: HTTP {}", xbl_resp.status().as_u16()));
+        return Err(format!(
+            "Échec authentification Xbox Live: HTTP {}",
+            xbl_resp.status().as_u16()
+        ));
     }
     let xbl: Value = xbl_resp.json().await.map_err(|e| e.to_string())?;
     let xbl_tok = xbl
@@ -109,7 +111,10 @@ async fn exchange_ms_token_for_mc(
                     return Err("Le compte Xbox Live est bloqué dans une région où il n'est pas disponible.".into());
                 }
                 Some(2148916238) => {
-                    return Err("Le compte est un compte enfant. Vous devez l'ajouter à une famille.".into());
+                    return Err(
+                        "Le compte est un compte enfant. Vous devez l'ajouter à une famille."
+                            .into(),
+                    );
                 }
                 _ => {}
             }
@@ -117,7 +122,10 @@ async fn exchange_ms_token_for_mc(
         return Err("Échec authentification XSTS (HTTP 401)".into());
     }
     if !xsts_resp.status().is_success() {
-        return Err(format!("Échec authentification XSTS: HTTP {}", xsts_resp.status().as_u16()));
+        return Err(format!(
+            "Échec authentification XSTS: HTTP {}",
+            xsts_resp.status().as_u16()
+        ));
     }
     let xsts: Value = xsts_resp.json().await.map_err(|e| e.to_string())?;
     let xsts_tok = xsts
@@ -147,7 +155,10 @@ async fn exchange_ms_token_for_mc(
         .and_then(|v| v.as_str())
         .ok_or("MC access_token manquant")?
         .to_string();
-    let expires_in = mc.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(86400);
+    let expires_in = mc
+        .get("expires_in")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(86400);
 
     let profile_resp = client
         .get("https://api.minecraftservices.com/minecraft/profile")
@@ -202,7 +213,10 @@ pub async fn login_microsoft(
         .await
         .map_err(|e| e.to_string())?;
     if !dc_http.status().is_success() {
-        return Err(format!("Échec obtention du code Microsoft: HTTP {}", dc_http.status().as_u16()));
+        return Err(format!(
+            "Échec obtention du code Microsoft: HTTP {}",
+            dc_http.status().as_u16()
+        ));
     }
     let dc_resp: Value = dc_http.json().await.map_err(|e| e.to_string())?;
 
@@ -225,9 +239,21 @@ pub async fn login_microsoft(
         .get("message")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("Please go to {} and enter code {}", verification_uri, user_code));
-    let expires_in = dc_resp.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(900);
-    let mut interval = dc_resp.get("interval").and_then(|v| v.as_u64()).unwrap_or(5).max(1);
+        .unwrap_or_else(|| {
+            format!(
+                "Please go to {} and enter code {}",
+                verification_uri, user_code
+            )
+        });
+    let expires_in = dc_resp
+        .get("expires_in")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(900);
+    let mut interval = dc_resp
+        .get("interval")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5)
+        .max(1);
 
     let _ = app.emit(
         "microsoft-device-code",
@@ -330,15 +356,16 @@ pub async fn login_microsoft(
     }
     let session_label = format!("gens-{}", gen_uuid_v4());
     if !refresh_token.is_empty()
-        && let Ok(enc) = encrypt_string(&refresh_token) {
-            let cache_path = safe_data_dir()
-                .join("msa-cache")
-                .join(format!("{}.json", session_label));
-            let _ = write_atomic(
-                &cache_path,
-                json!({ "refreshToken": enc }).to_string().as_bytes(),
-            );
-        }
+        && let Ok(enc) = encrypt_string(&refresh_token)
+    {
+        let cache_path = safe_data_dir()
+            .join("msa-cache")
+            .join(format!("{}.json", session_label));
+        let _ = write_atomic(
+            &cache_path,
+            json!({ "refreshToken": enc }).to_string().as_bytes(),
+        );
+    }
 
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -383,7 +410,9 @@ pub async fn refresh_microsoft(client: &Client, session_label: &str) -> Result<V
     let raw = match fs::read_to_string(&cache_path) {
         Ok(s) => s,
         Err(_) => {
-            return Ok(json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }));
+            return Ok(
+                json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
+            );
         }
     };
     let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
@@ -394,7 +423,9 @@ pub async fn refresh_microsoft(client: &Client, session_label: &str) -> Result<V
     let refresh_tok = match decrypt_string(enc) {
         Ok(t) => t,
         Err(_) => {
-            return Ok(json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }));
+            return Ok(
+                json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
+            );
         }
     };
 
@@ -414,19 +445,22 @@ pub async fn refresh_microsoft(client: &Client, session_label: &str) -> Result<V
         .map_err(|e| e.to_string())?;
 
     let Some(ms_access) = tok.get("access_token").and_then(|v| v.as_str()) else {
-        return Ok(json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }));
+        return Ok(
+            json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
+        );
     };
     // Only overwrite refresh_token when Microsoft returns a new non-empty one
     if let Some(new_ref) = tok
         .get("refresh_token")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        && let Ok(enc_new) = encrypt_string(new_ref) {
-            let _ = write_atomic(
-                &cache_path,
-                json!({ "refreshToken": enc_new }).to_string().as_bytes(),
-            );
-        }
+        && let Ok(enc_new) = encrypt_string(new_ref)
+    {
+        let _ = write_atomic(
+            &cache_path,
+            json!({ "refreshToken": enc_new }).to_string().as_bytes(),
+        );
+    }
 
     let (mc_token, _name, _uuid, expires_in) = exchange_ms_token_for_mc(client, ms_access).await?;
     let now_ms = SystemTime::now()
@@ -453,4 +487,3 @@ pub fn delete_msa_cache(session_label: &str) -> Value {
     }
     json!({ "success": true })
 }
-

@@ -1,0 +1,558 @@
+    <div id="modal-edit" class="modal">
+      <div class="modal-card">
+        <div
+          class="modal-header"
+          id="edit-modal-title"
+          data-i18n="btn_settings"
+        >
+          Paramètres de l'instance
+        </div>
+        <div class="settings-layout">
+          <div class="settings-sidebar">
+            <div
+              id="tab-btn-general"
+              class="settings-tab active"
+              data-i18n="tab_gen"
+            >
+              Général
+            </div>
+            <div id="tab-btn-mods" class="settings-tab" data-i18n="tab_mods">
+              Mods
+            </div>
+            <div
+              id="tab-btn-shaders"
+              class="settings-tab"
+              data-i18n="tab_shaders"
+            >
+              Shaders
+            </div>
+            <div
+              id="tab-btn-resourcepacks"
+              class="settings-tab"
+              data-i18n="tab_resourcepacks"
+            >
+              Packs de Textures
+            </div>
+            <div
+              id="tab-btn-servers"
+              class="settings-tab"
+              data-i18n="tab_servers"
+            >
+              Serveurs
+            </div>
+            <div
+              id="tab-btn-backups"
+              class="settings-tab"
+              data-i18n="tab_backups"
+            >
+              Sauvegardes
+            </div>
+            <div id="tab-btn-java" class="settings-tab" data-i18n="tab_java">
+              Configuration
+            </div>
+            <div id="tab-btn-notes" class="settings-tab" data-i18n="tab_notes">
+              Notes
+            </div>
+          </div>
+
+          <div id="tab-general" class="settings-content active">
+            <div class="u-s099">
+              <div
+               class="u-s100">
+                <div id="btn-edit-icon-upload" class="icon-wrapper">
+                  <img id="edit-icon-preview" />
+                  <input
+                    type="file"
+                    id="edit-icon-upload"
+                    accept="image/png, image/jpeg, image/jpg"
+                   class="is-hidden"/>
+                </div>
+                <button type="button"
+                  id="btn-open-icon-gallery"
+                  class="btn-secondary u-s101"
+                  data-i18n="btn_icon_gallery"
+                >
+                  Galerie
+                </button>
+              </div>
+              <div class="u-s007">
+                <label data-i18n="lbl_inst_name">Nom de l'instance</label>
+                <input
+                  type="text"
+                  id="edit-name"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+            </div>
+
+            <div class="u-s076">
+              <label data-i18n="lbl_group"
+                >Dossier / Catégorie de l'instance</label
+              >
+              <input
+                type="text"
+                id="edit-group"
+                list="group-paths-list"
+                placeholder="Ex: Modpacks"
+              />
+            </div>
+
+            <div
+             class="u-s102">
+              <div
+                data-i18n="lbl_change_version"
+               class="u-s103">
+                Version &amp; Loader
+              </div>
+              <div
+               class="u-s104">
+                <div
+                 class="u-s105">
+                  <label
+                    data-i18n="lbl_mc_version"
+                     class="u-s036">Version MC</label
+                  >
+                  <select
+                    id="edit-mc-version"
+                   class="u-s106"></select>
+                </div>
+                <div
+                 class="u-s107">
+                  <input type="checkbox" id="edit-show-snapshots" />
+                  <label
+                    for="edit-show-snapshots"
+                    data-i18n="lbl_beta"
+                     class="u-s108">Bêtas</label
+                  >
+                </div>
+                <div
+                 class="u-s105">
+                  <label
+                    data-i18n="lbl_loader"
+                     class="u-s036">Loader</label
+                  >
+                  <select
+                    id="edit-loader-type"
+                   class="u-s106">
+                    <option value="vanilla">Vanilla</option>
+                    <option value="fabric">Fabric</option>
+                    <option value="forge">Forge</option>
+                    <option value="neoforge">NeoForge</option>
+                    <option value="quilt">Quilt</option>
+                  </select>
+                </div>
+                <div
+                  id="edit-loader-version-container"
+                 class="u-s109">
+                  <label
+                    data-i18n="lbl_loader_version"
+                     class="u-s036">Version loader</label
+                  >
+                  <select
+                    id="edit-loader-version"
+                   class="u-s106"></select>
+                </div>
+              </div>
+              <div
+                data-i18n="txt_version_warning"
+               class="u-s110">
+                ⚠ Changer la version supprimera les fichiers du jeu et forcera
+                leur retéléchargement.
+              </div>
+            </div>
+
+            <div
+             class="u-s077">
+              <div class="u-s111">
+                <label data-i18n="lbl_ram">Mémoire RAM allouée (Mo) :</label>
+              </div>
+              <div class="u-s112">
+                <input
+                  type="number"
+                  id="edit-ram-input"
+                  min="1024"
+                  max="32768"
+                 class="u-s067"/>
+              </div>
+            </div>
+            <input
+              type="range"
+              id="edit-ram-slider"
+              min="1024"
+              max="32768"
+              step="128"
+            />
+
+            <div
+             class="u-s113">
+              <div>
+                <div
+                  data-i18n="lbl_sync_options"
+                 class="u-s114">
+                  Touches & Options
+                </div>
+                <div
+                  data-i18n="txt_sync_options"
+                 class="u-s115">
+                  Écrase les paramètres avec votre profil par défaut.
+                </div>
+              </div>
+              <button type="button"
+                id="btn-force-inject-options"
+                class="btn-secondary u-s116"
+                data-i18n="btn_sync_now"
+              >
+                Injecter
+              </button>
+            </div>
+          </div>
+
+          <div id="tab-mods" class="settings-content u-s117">
+            <div
+             class="u-s118">
+              <span
+                data-i18n="lbl_installed_mods"
+                 class="u-s119">Vos Mods Installés</span
+              >
+              <div class="u-s120">
+                <button type="button"
+                  class="btn-secondary u-s121"
+                  id="btn-check-mod-updates"
+                  data-i18n="btn_check_updates"
+                >
+                  Vérifier les MAJ
+                </button>
+                <button type="button"
+                  id="btn-open-dir-mods"
+                  class="btn-secondary u-s121"
+                  data-i18n="btn_folder"
+                >
+                  Dossier
+                </button>
+              </div>
+            </div>
+            <div
+             class="u-s122">
+              <input
+                type="text"
+                id="local-mod-search"
+                data-i18n="ph_search_local_mod"
+                placeholder="Rechercher un mod installé..."
+               class="u-s123"/>
+              <select id="mods-update-channel" class="mods-channel-select">
+                <option value="release" data-i18n="opt_channel_release">Stables</option>
+                <option value="beta" data-i18n="opt_channel_beta">Stables + Bêta</option>
+                <option value="alpha" data-i18n="opt_channel_alpha">Toutes (Alpha)</option>
+              </select>
+            </div>
+            <div
+              id="mods-list"
+             class="u-s124"></div>
+            <button type="button"
+              id="btn-open-catalog-mods"
+              class="btn-primary u-s125"
+              data-i18n="btn_dl_mods"
+            >
+              Télécharger de nouveaux mods
+            </button>
+          </div>
+
+          <div id="tab-shaders" class="settings-content u-s117">
+            <div
+             class="u-s118">
+              <span
+                data-i18n="lbl_installed_shaders"
+                 class="u-s119">Vos Shaders</span
+              >
+              <button type="button"
+                id="btn-open-dir-shaderpacks"
+                class="btn-secondary u-s121"
+                data-i18n="btn_folder"
+              >
+                Dossier
+              </button>
+            </div>
+            <div
+              id="shaders-list"
+             class="u-s124"></div>
+            <button type="button"
+              id="btn-open-catalog-shaders"
+              class="btn-primary u-s125"
+              data-i18n="btn_dl_shaders"
+            >
+              Télécharger de nouveaux shaders
+            </button>
+          </div>
+
+          <div
+            id="tab-resourcepacks"
+            class="settings-content u-s117"
+          >
+            <div
+             class="u-s118">
+              <span
+                data-i18n="lbl_installed_rps"
+                 class="u-s119">Vos Packs de Textures</span
+              >
+              <button type="button"
+                id="btn-open-dir-resourcepacks"
+                class="btn-secondary u-s121"
+                data-i18n="btn_folder"
+              >
+                Dossier
+              </button>
+            </div>
+            <div
+              id="resourcepacks-list"
+             class="u-s124"></div>
+            <button type="button"
+              id="btn-open-catalog-resourcepacks"
+              class="btn-primary u-s125"
+              data-i18n="btn_dl_rps"
+            >
+              Télécharger de nouveaux packs
+            </button>
+          </div>
+
+          <div id="tab-servers" class="settings-content">
+            <div class="u-s126">
+              <input
+                type="text"
+                id="new-server-ip"
+                placeholder="Ex: play.hypixel.net"
+              />
+              <button type="button"
+                id="btn-add-server"
+                class="btn-primary"
+                data-i18n="modal_add"
+              >
+                Ajouter
+              </button>
+            </div>
+            <div
+              id="server-list"
+             class="u-s127"></div>
+          </div>
+
+          <div id="tab-backups" class="settings-content">
+            <label data-i18n="lbl_backup_mode"
+              >Sauvegarde Automatique des Mondes</label
+            >
+            <select id="edit-backup-mode">
+              <option value="none" data-i18n="opt_none">Désactivé</option>
+              <option value="on_launch" data-i18n="opt_launch">
+                Au lancement du jeu
+              </option>
+              <option value="on_close" data-i18n="opt_close">
+                À la fermeture du jeu
+              </option>
+            </select>
+            <label data-i18n="lbl_backup_limit"
+               class="u-s125">Nombre de sauvegardes à conserver :</label
+            >
+            <input
+              type="number"
+              id="edit-backup-limit"
+              min="1"
+              max="100"
+              value="5"
+             class="u-s128"/>
+            <div
+              data-i18n="txt_backup_desc"
+             class="u-s129">
+              Le launcher conservera automatiquement vos sauvegardes dans le
+              dossier 'backups'.
+            </div>
+            <button type="button"
+              id="btn-open-dir-backups-edit"
+              class="btn-secondary u-s076"
+              data-i18n="btn_open_backups"
+            >
+              Ouvrir le dossier des sauvegardes
+            </button>
+
+            <div
+             class="u-s130">
+              <label
+                data-i18n="lbl_horizon_instance"
+                 class="u-s131">☁ Gens Horizon (Cloud)</label
+              >
+              <div
+               class="u-s132">
+                <input
+                  type="checkbox"
+                  id="edit-disable-horizon"
+                 class="u-s133"/>
+                <label
+                  for="edit-disable-horizon"
+                  data-i18n="lbl_disable_horizon_instance"
+                   class="u-s134">Désactiver la synchronisation Cloud pour cette
+                  instance</label
+                >
+              </div>
+              <div
+                data-i18n="txt_disable_horizon_desc"
+               class="u-s135">
+                Si activé, cette instance ne sera jamais uploadée ni
+                synchronisée via Horizon, même si la synchronisation globale est
+                active.
+              </div>
+              <div id="edit-horizon-selective-row" class="u-s132">
+                <div class="u-s324">
+                  <label
+                    for="edit-horizon-selective-profile"
+                    data-i18n="lbl_horizon_selective_profile"
+                    class="u-s131"
+                    >Profil de sauvegarde Cloud</label
+                  >
+                  <span id="edit-horizon-selective-badge" class="u-s314"></span>
+                  <div
+                    class="ram-help-icon custom-tooltip-trigger u-s326"
+                    data-i18n-tooltip="horizon_selective_profile_help"
+                    data-tooltip="Choisissez ce qui est sauvegardé sur le Cloud : Complet (tout), Essentiel (mondes + réglages + configs), Mondes uniquement, ou Mondes, Mods & Packs."
+                  >?</div>
+                </div>
+                <select id="edit-horizon-selective-profile" class="u-s323">
+                  <option value="FULL" data-i18n="horizon_profile_full">
+                    Complet (Tout sauvegarder)
+                  </option>
+                  <option value="ESSENTIAL" data-i18n="horizon_profile_essential">
+                    Essentiel (Mondes & Réglages)
+                  </option>
+                  <option value="WORLDS_ONLY" data-i18n="horizon_profile_worlds_only">
+                    Mondes uniquement
+                  </option>
+                  <option value="WORLDS_MODS_PACKS" data-i18n="horizon_profile_worlds_mods_packs">
+                    Mondes, Mods & Packs
+                  </option>
+                </select>
+              </div>
+              <div id="edit-horizon-selective-notice" class="u-s135 is-hidden"></div>
+            </div>
+          </div>
+
+          <div id="tab-java" class="settings-content">
+            <label data-i18n="lbl_java"
+              >Chemin de l'exécutable Java local</label
+            >
+            <div class="u-s078">
+              <select id="edit-javapath" class="u-s007"></select>
+              <button type="button"
+                id="btn-scan-java-edit"
+                class="btn-secondary"
+                data-i18n="btn_scan"
+              >
+                Scanner
+              </button>
+              <button type="button" id="btn-custom-edit-java-browse" class="btn-secondary">
+                Parcourir
+              </button>
+              <input
+                type="file"
+                id="custom-edit-java-file"
+                accept=".exe"
+               class="is-hidden"/>
+            </div>
+            <div class="u-s136">
+              <div class="u-s033">
+                <label data-i18n="lbl_width">Largeur</label
+                ><input type="number" id="edit-res-w" placeholder="854" />
+              </div>
+              <div class="u-s033">
+                <label data-i18n="lbl_height">Hauteur</label
+                ><input type="number" id="edit-res-h" placeholder="480" />
+              </div>
+            </div>
+
+            <label
+              data-i18n="lbl_java_opti"
+               class="u-s137">Profil d'Optimisation Java (Anti-Lag)</label
+            >
+            <select id="edit-jvm-profile" class="u-s138">
+              <option value="none" data-i18n="opt_java_none">
+                Aucun (Standard)
+              </option>
+              <option value="aikar" data-i18n="opt_java_aikar">
+                Aikar's Flags (Recommandé pour la majorité)
+              </option>
+              <option value="zgc" data-i18n="opt_java_zgc">
+                ZGC (Basse latence - Java 21+ requis)
+              </option>
+            </select>
+
+            <div
+              id="jvm-desc-none"
+              class="jvm-desc u-s139"
+              data-i18n="desc_java_none"
+            >
+              Standard : Laisse le jeu gérer la mémoire avec les paramètres par
+              défaut de votre version de Java.
+            </div>
+            <div
+              id="jvm-desc-aikar"
+              class="jvm-desc u-s139"
+              data-i18n="desc_java_aikar"
+            >
+              Aikar's Flags : Les arguments les plus célèbres de la communauté
+              Minecraft. Ils forcent le jeu à nettoyer la mémoire RAM en
+              permanence et de façon intelligente. Avantage : Supprime presque
+              totalement les "pics de lag" (freezes d'une seconde). Parfait pour
+              les gros modpacks.
+            </div>
+            <div
+              id="jvm-desc-zgc"
+              class="jvm-desc u-s139"
+              data-i18n="desc_java_zgc"
+            >
+              Z Generational (ZGC) : Une technologie ultra-moderne de Java. Elle
+              divise le temps de traitement de la RAM par 10. Avantage : Temps
+              de pause quasiment invisibles. Idéal pour le PvP compétitif et la
+              fluidité absolue. (Attention : Ne fonctionne que si l'instance
+              utilise Java 21 ou supérieur).
+            </div>
+
+            <div class="u-s071">
+              <label data-i18n="lbl_jvm"
+                 class="u-s072">Arguments JVM manuels (Avancé)</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_jvm_args"
+              >
+                ?
+              </div>
+            </div>
+            <input
+              type="text"
+              id="edit-jvmargs"
+              placeholder="-XX:HeapDumpPath=... "
+            />
+          </div>
+
+          <div id="tab-notes" class="settings-content">
+            <label data-i18n="tab_notes">Notes sur cette instance</label>
+            <textarea
+              id="edit-notes"
+             class="u-s140"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button"
+            id="btn-close-edit-modal"
+            class="btn-secondary"
+            data-i18n="modal_close"
+          >
+            Fermer
+          </button>
+          <button type="button"
+            id="btn-save-edit"
+            class="btn-primary"
+            data-i18n="modal_apply"
+          >
+            Appliquer
+          </button>
+        </div>
+      </div>
+    </div>
+

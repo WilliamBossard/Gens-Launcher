@@ -3,12 +3,12 @@
 use super::rules::is_modern_forge;
 use crate::game_validation::validate_java_executable;
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, is_under, resolve_nearest_real_path,
-    safe_data_dir, write_atomic, AccessMode,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, is_under,
+    resolve_nearest_real_path, safe_data_dir, write_atomic,
 };
 use futures_util::future::join_all;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -16,8 +16,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 const DEFAULT_FW_VERSION: &str = "1.6.0";
-const DEFAULT_FW_BASE_URL: &str =
-    "https://github.com/ZekerZhayard/ForgeWrapper/releases/download/";
+const DEFAULT_FW_BASE_URL: &str = "https://github.com/ZekerZhayard/ForgeWrapper/releases/download/";
 const DEFAULT_FW_SHA1: &str = "035a51fe6439792a61507630d89382f621da0f1f";
 const DEFAULT_FW_SIZE: u64 = 28679;
 
@@ -85,9 +84,12 @@ pub(super) async fn resolve_forged_wrapped(
         let _ = entry.read_to_string(&mut install_txt);
     }
 
-    let mut doc: Value =
-        serde_json::from_str(if version_txt.is_empty() { "{}" } else { &version_txt })
-            .map_err(|e| format!("version.json Forge invalide: {}", e))?;
+    let mut doc: Value = serde_json::from_str(if version_txt.is_empty() {
+        "{}"
+    } else {
+        &version_txt
+    })
+    .map_err(|e| format!("version.json Forge invalide: {}", e))?;
     let inherits_1122 = doc.get("inheritsFrom").and_then(|v| v.as_str()) == Some("1.12.2");
     if !install_txt.is_empty()
         && let Ok(inst_doc) = serde_json::from_str::<Value>(&install_txt)
@@ -102,16 +104,33 @@ pub(super) async fn resolve_forged_wrapped(
             for lib in inst_libs {
                 let mut cloned = lib.clone();
                 // Patch missing artifact URL for Forge / NeoForge mavenFiles
-                let lib_name = cloned.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let lib_name = cloned
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if inherits_1122
                     && ((lib_name.starts_with("net.minecraftforge:") && lib_name.contains("forge"))
-                        || (lib_name.starts_with("net.neoforged:") && lib_name.contains("neoforge")))
+                        || (lib_name.starts_with("net.neoforged:")
+                            && lib_name.contains("neoforge")))
                 {
                     continue;
                 }
-                if let Some(art) = cloned.pointer_mut("/downloads/artifact").and_then(|v| v.as_object_mut()) {
-                    let empty_url = art.get("url").and_then(|v| v.as_str()).unwrap_or("").is_empty();
-                    if empty_url && let Some(p) = art.get("path").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                if let Some(art) = cloned
+                    .pointer_mut("/downloads/artifact")
+                    .and_then(|v| v.as_object_mut())
+                {
+                    let empty_url = art
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .is_empty();
+                    if empty_url
+                        && let Some(p) = art
+                            .get("path")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    {
                         let repo = if lib_name.starts_with("net.neoforged:") {
                             "https://maven.neoforged.net/releases/"
                         } else {
@@ -131,11 +150,19 @@ pub(super) async fn resolve_forged_wrapped(
     if let Some(libs_arr) = doc.get_mut("libraries").and_then(|v| v.as_array_mut())
         && let Some(first) = libs_arr.first_mut()
     {
-        let fname = first.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let fname = first
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let is_forge = fname.starts_with("net.minecraftforge:forge:");
         let is_neoforge = fname.starts_with("net.neoforged:neoforge:");
         if is_forge || is_neoforge {
-            let suffix = if modern && !inherits_1122 { "launcher" } else { "universal" };
+            let suffix = if modern && !inherits_1122 {
+                "launcher"
+            } else {
+                "universal"
+            };
             let empty_url = first
                 .pointer("/downloads/artifact/url")
                 .and_then(|v| v.as_str())
@@ -146,14 +173,20 @@ pub(super) async fn resolve_forged_wrapped(
                 if let Some(obj) = first.as_object_mut() {
                     obj.insert("name".into(), Value::String(new_name));
                 }
-                if let Some(art) = first.pointer_mut("/downloads/artifact").and_then(|v| v.as_object_mut())
-                    && let Some(p) = art.get("path").and_then(|v| v.as_str()).map(|s| s.to_string())
+                if let Some(art) = first
+                    .pointer_mut("/downloads/artifact")
+                    .and_then(|v| v.as_object_mut())
+                    && let Some(p) = art
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
                 {
-                    let patched_p = if p.ends_with(".jar") && !p.ends_with(&format!("-{}.jar", suffix)) {
-                        format!("{}-{}.jar", &p[..p.len() - 4], suffix)
-                    } else {
-                        p
-                    };
+                    let patched_p =
+                        if p.ends_with(".jar") && !p.ends_with(&format!("-{}.jar", suffix)) {
+                            format!("{}-{}.jar", &p[..p.len() - 4], suffix)
+                        } else {
+                            p
+                        };
                     let repo = if is_neoforge {
                         "https://maven.neoforged.net/releases/"
                     } else {
@@ -207,7 +240,11 @@ pub(super) async fn resolve_forged_wrapped(
             let Some(obj) = lib.as_object_mut() else {
                 continue;
             };
-            let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let parts: Vec<&str> = name.split(':').collect();
             if parts.len() >= 3
                 && ((parts[0] == "net.minecraftforge" && parts[1].contains("forge"))
@@ -221,8 +258,14 @@ pub(super) async fn resolve_forged_wrapped(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let has_req = obj.get("serverreq").and_then(|v| v.as_bool()).unwrap_or(false)
-                || obj.get("clientreq").and_then(|v| v.as_bool()).unwrap_or(false);
+            let has_req = obj
+                .get("serverreq")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || obj
+                    .get("clientreq")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
             let is_legacy_prefix = name.starts_with("net.minecraftforge:")
                 || name.starts_with("de.oceanlabs.")
                 || name.starts_with("com.typesafe")
@@ -261,13 +304,17 @@ pub(super) async fn resolve_forged_wrapped(
         }
 
         if !probe_targets.is_empty() {
-            let checks = join_all(probe_targets.into_iter().map(|(idx, probe_url)| async move {
-                let is_404 = matches!(
-                    http.head(&probe_url).timeout(Duration::from_secs(8)).send().await,
-                    Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND
-                );
-                (idx, is_404)
-            }))
+            let checks = join_all(
+                probe_targets
+                    .into_iter()
+                    .map(|(idx, probe_url)| async move {
+                        let is_404 = matches!(
+                            http.head(&probe_url).timeout(Duration::from_secs(8)).send().await,
+                            Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND
+                        );
+                        (idx, is_404)
+                    }),
+            )
             .await;
             for (idx, is_404) in checks {
                 if is_404 && let Some(obj) = libs_arr.get_mut(idx).and_then(|v| v.as_object_mut()) {
@@ -344,7 +391,9 @@ pub async fn run_forge_installer(
             .as_deref()
             != Some("jar")
     {
-        return Err("Installeur Forge invalide : doit être un fichier .jar dans installers/.".into());
+        return Err(
+            "Installeur Forge invalide : doit être un fichier .jar dans installers/.".into(),
+        );
     }
     if !is_under(&safe_root, &instances_root) {
         return Err("Dossier cible Forge invalide : doit se trouver dans instances/.".into());
@@ -457,7 +506,9 @@ pub async fn prepare_forge_installer(
                     dir_name.contains(mc_ver) && dir_name.contains(loader_ver)
                 };
                 if matches {
-                    let custom_json = versions_dir.join(&dir_name).join(format!("{}.json", dir_name));
+                    let custom_json = versions_dir
+                        .join(&dir_name)
+                        .join(format!("{}.json", dir_name));
                     if custom_json.is_file() {
                         needs_install = false;
                         custom_version = Some(dir_name);
@@ -537,11 +588,12 @@ pub async fn prepare_forge_installer(
         && let Some(ref exp) = expected_sha1
     {
         let p_clone = installer_path.clone();
-        let actual = tokio::task::spawn_blocking(move || crate::crypto::hash_file(&p_clone, "sha1"))
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .map(|s| s.trim().to_lowercase());
+        let actual =
+            tokio::task::spawn_blocking(move || crate::crypto::hash_file(&p_clone, "sha1"))
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .map(|s| s.trim().to_lowercase());
         if actual.as_deref() != Some(exp.as_str()) {
             let _ = tokio::fs::remove_file(&installer_path).await;
         }

@@ -2,17 +2,17 @@ import { store } from "../store";
 import { getBootInfo, ipcInvoke } from "../tauri/client";
 import { showToast, t } from "../utils";
 
-let _checkCloudAtStartup: (...args: any[]) => any = () => {};
-export function checkCloudAtStartup(...args: any[]): any {
-    return _checkCloudAtStartup(...args);
+let _checkCloudAtStartup: () => Promise<void> = async () => {};
+export function checkCloudAtStartup(): Promise<void> {
+    return _checkCloudAtStartup();
 }
-let _checkHorizonUpdateAtStartup: (...args: any[]) => any = () => {};
-export function checkHorizonUpdateAtStartup(...args: any[]): any {
-    return _checkHorizonUpdateAtStartup(...args);
+let _checkHorizonUpdateAtStartup: () => Promise<void> = async () => {};
+export function checkHorizonUpdateAtStartup(): Promise<void> {
+    return _checkHorizonUpdateAtStartup();
 }
-let _invalidateCloudCache: (...args: any[]) => any = () => {};
-export function invalidateCloudCache(...args: any[]): any {
-    return _invalidateCloudCache(...args);
+let _invalidateCloudCache: () => void = () => {};
+export function invalidateCloudCache(): void {
+    _invalidateCloudCache();
 }
 
 

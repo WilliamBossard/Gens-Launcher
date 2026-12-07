@@ -4,12 +4,10 @@
 use super::rules::should_skip_lib;
 use crate::crypto::{hash_bytes, hash_file};
 use crate::encoding::hex_encode;
-use crate::sandbox::{
-    assert_renderer_write_sandbox, rename_with_retry, write_atomic, AccessMode,
-};
+use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, rename_with_retry, write_atomic};
 use futures_util::StreamExt;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,7 +32,10 @@ pub(super) async fn ensure_version_json(
     {
         return Ok(v);
     }
-    let cached = root.join("cache").join("json").join(format!("{}.json", version));
+    let cached = root
+        .join("cache")
+        .join("json")
+        .join(format!("{}.json", version));
     if cached.is_file()
         && let Ok(txt) = tokio::fs::read_to_string(&cached).await
         && let Ok(v) = serde_json::from_str::<Value>(&txt)
@@ -98,7 +99,10 @@ pub(super) async fn ensure_version_json(
     if let Some(exp) = expected_sha1 {
         let actual = hash_bytes(txt.as_bytes(), "sha1")?;
         if !actual.eq_ignore_ascii_case(exp) {
-            return Err(format!("SHA-1 invalide pour le JSON de version {}", version));
+            return Err(format!(
+                "SHA-1 invalide pour le JSON de version {}",
+                version
+            ));
         }
     }
     let bytes = txt.as_bytes().to_vec();
@@ -132,7 +136,10 @@ fn assert_public_https_url(raw_url: &str) -> Result<(), String> {
     let parsed = url::Url::parse(raw_url)
         .map_err(|_| format!("URL invalide pour le téléchargement: {}", raw_url))?;
     if parsed.scheme() != "https" {
-        return Err(format!("Protocole HTTPS requis pour le téléchargement: {}", raw_url));
+        return Err(format!(
+            "Protocole HTTPS requis pour le téléchargement: {}",
+            raw_url
+        ));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("Identifiants dans l'URL interdits.".into());
@@ -151,7 +158,10 @@ fn assert_public_https_url(raw_url: &str) -> Result<(), String> {
     if let Ok(ip) = low.parse::<std::net::IpAddr>()
         && crate::ping::is_private_or_reserved_ip(ip)
     {
-        return Err(format!("Adresse IP privée/locale interdite (SSRF): {}", host));
+        return Err(format!(
+            "Adresse IP privée/locale interdite (SSRF): {}",
+            host
+        ));
     }
     Ok(())
 }
@@ -186,9 +196,7 @@ async fn download_verified(
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
         .map_err(|e| e.to_string())?;
-    let mut hasher = expected_sha1
-        .filter(|s| !s.is_empty())
-        .map(|_| Sha1::new());
+    let mut hasher = expected_sha1.filter(|s| !s.is_empty()).map(|_| Sha1::new());
     let mut stream = resp.bytes_stream();
 
     while let Some(chunk_res) = stream.next().await {
@@ -354,8 +362,10 @@ pub async fn verify_repair_instance(
                     continue;
                 }
                 if let (Some(rel_path), Some(sha1)) = (
-                    lib.pointer("/downloads/artifact/path").and_then(|v| v.as_str()),
-                    lib.pointer("/downloads/artifact/sha1").and_then(|v| v.as_str()),
+                    lib.pointer("/downloads/artifact/path")
+                        .and_then(|v| v.as_str()),
+                    lib.pointer("/downloads/artifact/sha1")
+                        .and_then(|v| v.as_str()),
                 ) {
                     let url = lib
                         .pointer("/downloads/artifact/url")
@@ -377,9 +387,7 @@ pub async fn verify_repair_instance(
                 .join("assets")
                 .join("indexes")
                 .join(format!("{}.json", idx_id));
-            let idx_url = ver_json
-                .pointer("/assetIndex/url")
-                .and_then(|v| v.as_str());
+            let idx_url = ver_json.pointer("/assetIndex/url").and_then(|v| v.as_str());
             let idx_sha1 = ver_json
                 .pointer("/assetIndex/sha1")
                 .and_then(|v| v.as_str());
@@ -404,11 +412,7 @@ pub async fn verify_repair_instance(
                             "https://resources.download.minecraft.net/{}/{}",
                             prefix, hash
                         );
-                        targets.push((
-                            objects_dir.join(prefix).join(hash),
-                            url,
-                            hash.to_string(),
-                        ));
+                        targets.push((objects_dir.join(prefix).join(hash), url, hash.to_string()));
                     }
                 }
             }
@@ -558,8 +562,16 @@ pub async fn ensure_fabric_or_quilt_profile(
 ) -> Result<String, String> {
     let root = assert_renderer_write_sandbox(instance_dir, AccessMode::Write)?;
     let (prefix, meta_base, label) = match loader {
-        "fabric" => ("fabric-loader-", "https://meta.fabricmc.net/v2/versions/loader", "Fabric"),
-        "quilt" => ("quilt-loader-", "https://meta.quiltmc.org/v3/versions/loader", "Quilt"),
+        "fabric" => (
+            "fabric-loader-",
+            "https://meta.fabricmc.net/v2/versions/loader",
+            "Fabric",
+        ),
+        "quilt" => (
+            "quilt-loader-",
+            "https://meta.quiltmc.org/v3/versions/loader",
+            "Quilt",
+        ),
         _ => return Err(format!("Loader non supporté: {}", loader)),
     };
 
@@ -695,7 +707,10 @@ pub async fn get_mojang_versions(
         let Ok(data) = resp.json::<Value>().await else {
             continue;
         };
-        if let Some(versions) = data.get("versions").filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
+        if let Some(versions) = data
+            .get("versions")
+            .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+        {
             let out = versions.clone();
             if let Ok(bytes) = serde_json::to_vec(&out) {
                 let dest = cache_path.clone();

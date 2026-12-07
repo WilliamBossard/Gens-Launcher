@@ -2,21 +2,23 @@
 //! strict passive-file open_path, folder size, instance duplication, shortcuts, and diagnostics.
 
 mod diagnostics;
+mod process;
 mod shortcuts;
 
 #[cfg(test)]
 pub use diagnostics::redact_diagnostic_log;
 pub use diagnostics::{analyze_crash, collect_crash_logs, export_diagnostic};
-#[cfg(test)]
-pub use shortcuts::{percent_encode_component, sanitize_shortcut_name};
+pub use process::{is_pid_alive, is_pid_matching_names, terminate_pid};
 pub use shortcuts::{
     check_shortcut_exists, create_desktop_shortcut, delete_desktop_shortcut, update_jump_list,
 };
+#[cfg(test)]
+pub use shortcuts::{percent_encode_component, sanitize_shortcut_name};
 
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, folder_size, safe_data_dir, AccessMode,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, folder_size, safe_data_dir,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,7 +26,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 const ALLOWED_OPEN_EXTENSIONS: &[&str] = &[
@@ -305,12 +309,13 @@ pub fn is_trusted_external_host(hostname: &str) -> bool {
     }
     let trusted_file = safe_data_dir().join("trusted_external_domains.json");
     if let Ok(raw) = fs::read_to_string(&trusted_file)
-        && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw) {
-            return arr
-                .iter()
-                .filter_map(|v| v.as_str())
-                .any(|d| d.trim().eq_ignore_ascii_case(&h));
-        }
+        && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw)
+    {
+        return arr
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|d| d.trim().eq_ignore_ascii_case(&h));
+    }
     false
 }
 
@@ -382,7 +387,9 @@ pub fn open_external(app: &AppHandle, raw_url: &str) -> Result<Value, String> {
                 let _ = remember_trusted_external_host(host);
             }
             _ => {
-                return Ok(json!({ "success": false, "error": "Ouverture annulée par l'utilisateur." }));
+                return Ok(
+                    json!({ "success": false, "error": "Ouverture annulée par l'utilisateur." }),
+                );
             }
         }
     }

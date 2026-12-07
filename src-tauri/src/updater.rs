@@ -3,26 +3,29 @@
 //! Enables seamless Electron -> Rust upgrades and Rust -> Rust updates with SHA-512 verification.
 
 use crate::encoding::base64_encode;
-use crate::game_validation::{assert_allowed_https_url, is_allowed_domain, ALLOWED_DOWNLOAD_DOMAINS};
+use crate::game_validation::{
+    ALLOWED_DOWNLOAD_DOMAINS, assert_allowed_https_url, is_allowed_domain,
+};
 use crate::horizon::is_semver_newer;
 use crate::sandbox::{rename_with_retry, safe_data_dir};
 use futures_util::StreamExt;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use sha2::Sha256;
 use sha2::{Digest, Sha512};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::AsyncWriteExt;
 
 const REPO_BASE: &str = "https://github.com/WilliamBossard/Gens-Launcher/releases/latest/download";
-const API_LATEST: &str = "https://api.github.com/repos/WilliamBossard/Gens-Launcher/releases/latest";
+const API_LATEST: &str =
+    "https://api.github.com/repos/WilliamBossard/Gens-Launcher/releases/latest";
 #[cfg(target_os = "linux")]
 const APT_KEY_SHA256: &str = "9d9f654a0455664fdd3ce1b4fcdccf424fe3bd17614cc9c5ba5133710a7d8cd0";
 const MAX_UPDATE_BYTES: u64 = 512 * 1024 * 1024; // 512 MiB max
@@ -129,10 +132,8 @@ impl UpdateManager {
                             .trim_start_matches('v')
                             .to_string();
                         if !latest.is_empty() && is_semver_newer(&latest, current) {
-                            let _ = app.emit(
-                                "update-available-prompt",
-                                json!({ "version": latest }),
-                            );
+                            let _ =
+                                app.emit("update-available-prompt", json!({ "version": latest }));
                             return json!({ "success": true, "version": latest, "updateAvailable": true });
                         }
                         if is_manual {
@@ -174,7 +175,9 @@ impl UpdateManager {
             Ok(r) if r.status().is_success() => r,
             _ => {
                 // Fallback to GitHub Releases API if latest.yml is not present yet
-                return self.check_via_github_api_fallback(app, http, is_manual).await;
+                return self
+                    .check_via_github_api_fallback(app, http, is_manual)
+                    .await;
             }
         };
 
@@ -192,7 +195,9 @@ impl UpdateManager {
         };
 
         let Some(info) = parse_electron_yml(&yml_text) else {
-            return self.check_via_github_api_fallback(app, http, is_manual).await;
+            return self
+                .check_via_github_api_fallback(app, http, is_manual)
+                .await;
         };
 
         if is_semver_newer(&info.version, current) {
@@ -388,7 +393,9 @@ impl UpdateManager {
             if last_emit.elapsed() >= Duration::from_millis(120) {
                 last_emit = Instant::now();
                 let pct = if total > 0 {
-                    ((received as f64 / total as f64) * 100.0).min(100.0).round() as u64
+                    ((received as f64 / total as f64) * 100.0)
+                        .min(100.0)
+                        .round() as u64
                 } else {
                     0
                 };
@@ -456,10 +463,11 @@ impl UpdateManager {
         #[cfg(target_os = "windows")]
         {
             if let Some(installer) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
-                && installer.is_file() {
-                    let _ = std::process::Command::new(&installer).spawn();
-                    app.exit(0);
-                }
+                && installer.is_file()
+            {
+                let _ = std::process::Command::new(&installer).spawn();
+                app.exit(0);
+            }
             app.restart();
         }
 
@@ -481,7 +489,9 @@ impl UpdateManager {
         #[cfg(target_os = "linux")]
         {
             if !Self::is_deb_package_installation() {
-                return Ok(json!({ "success": false, "errorCode": "NOT_DEB", "error": "Not a .deb installation" }));
+                return Ok(
+                    json!({ "success": false, "errorCode": "NOT_DEB", "error": "Not a .deb installation" }),
+                );
             }
             let key_path = "/usr/share/keyrings/gens-launcher-keyring.gpg";
             let sources_path = "/etc/apt/sources.list.d/gens-launcher.list";
@@ -509,7 +519,9 @@ impl UpdateManager {
                     h.update(&key_bytes);
                     let actual = crate::encoding::hex_encode(&h.finalize());
                     if actual != APT_KEY_SHA256 {
-                        return Ok(json!({ "success": false, "error": format!("Empreinte SHA-256 invalide pour public.key ({})", actual) }));
+                        return Ok(
+                            json!({ "success": false, "error": format!("Empreinte SHA-256 invalide pour public.key ({})", actual) }),
+                        );
                     }
                     let tmp_dir = std::env::temp_dir().join(format!(
                         "gens-apt-{}-{}",
@@ -600,7 +612,9 @@ impl UpdateManager {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (app, http);
-            Ok(json!({ "success": false, "errorCode": "NOT_DEB", "error": "Not a .deb installation" }))
+            Ok(
+                json!({ "success": false, "errorCode": "NOT_DEB", "error": "Not a .deb installation" }),
+            )
         }
     }
 }

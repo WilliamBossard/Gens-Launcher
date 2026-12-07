@@ -1,12 +1,11 @@
 //! Zip-Slip-safe ZIP & pure-Rust .tar.gz extraction, inspection, and folder compression.
 
 use crate::sandbox::{
-    assert_read_sandbox_opts, assert_renderer_write_sandbox, assert_write_sandbox,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, assert_write_sandbox,
     copy_dir_no_symlinks, is_under, normalize_lexical, rename_with_retry, safe_data_dir,
-    AccessMode,
 };
 use flate2::read::GzDecoder;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -34,7 +33,18 @@ fn is_precompressed_ext(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "jar" | "zip" | "png" | "jpg" | "jpeg" | "webp" | "ogg" | "mp3" | "gz" | "7z" | "rar" | "mrpack"
+        "jar"
+            | "zip"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "ogg"
+            | "mp3"
+            | "gz"
+            | "7z"
+            | "rar"
+            | "mrpack"
     )
 }
 
@@ -85,9 +95,10 @@ fn extract_zip_internal(
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         // Reject symlinks inside ZIP archives (Unix mode S_IFLNK = 0o120000)
         if let Some(mode) = entry.unix_mode()
-            && (mode & 0o170000) == 0o120000 {
-                return Err("Zip-Slip bloqué : lien symbolique interdit dans l'archive.".into());
-            }
+            && (mode & 0o170000) == 0o120000
+        {
+            return Err("Zip-Slip bloqué : lien symbolique interdit dans l'archive.".into());
+        }
         let Some(rel) = entry.enclosed_name() else {
             return Err("Zip-Slip bloqué : chemin d'entrée invalide".into());
         };
@@ -118,13 +129,14 @@ fn extract_zip_internal(
             }
         }
         if let Some(handle) = app
-            && (i % 10 == 0 || i + 1 == total_entries) {
-                let pct = (((i + 1) as f64 / total_entries as f64) * 100.0).round() as u64;
-                let _ = handle.emit(
-                    "zip-progress",
-                    json!({ "percent": pct, "current": i + 1, "total": total_entries }),
-                );
-            }
+            && (i % 10 == 0 || i + 1 == total_entries)
+        {
+            let pct = (((i + 1) as f64 / total_entries as f64) * 100.0).round() as u64;
+            let _ = handle.emit(
+                "zip-progress",
+                json!({ "percent": pct, "current": i + 1, "total": total_entries }),
+            );
+        }
     }
     Ok(json!({ "success": true }))
 }
@@ -253,9 +265,10 @@ fn extract_tar_internal(
                 let text = String::from_utf8_lossy(&buf);
                 for line in text.lines() {
                     if let Some((_, kv)) = line.split_once(' ')
-                        && let Some(p) = kv.strip_prefix("path=") {
-                            next_long_name = Some(p.to_string());
-                        }
+                        && let Some(p) = kv.strip_prefix("path=")
+                    {
+                        next_long_name = Some(p.to_string());
+                    }
                 }
             }
             continue;
@@ -289,17 +302,26 @@ fn extract_tar_internal(
             }
             let link_target = parse_tar_cstr(&header[157..257]);
             if link_target.starts_with('/') || link_target.starts_with('\\') {
-                return Err(format!("Tar-Slip bloqué : lien symbolique absolu ({})", raw_name));
+                return Err(format!(
+                    "Tar-Slip bloqué : lien symbolique absolu ({})",
+                    raw_name
+                ));
             }
             if let Some(rel) = sanitize_tar_rel_path(&raw_name)? {
                 let target = normalize_lexical(&dst.join(&rel));
                 if !is_under(&target, &dst) {
-                    return Err(format!("Tar-Slip bloqué : sortie hors répertoire ({})", raw_name));
+                    return Err(format!(
+                        "Tar-Slip bloqué : sortie hors répertoire ({})",
+                        raw_name
+                    ));
                 }
                 if let Some(parent) = target.parent() {
                     let resolved_link = normalize_lexical(&parent.join(&link_target));
                     if !is_under(&resolved_link, &dst) {
-                        return Err(format!("Tar-Slip bloqué : lien symbolique sortant ({})", raw_name));
+                        return Err(format!(
+                            "Tar-Slip bloqué : lien symbolique sortant ({})",
+                            raw_name
+                        ));
                     }
                     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                     #[cfg(unix)]
@@ -324,7 +346,10 @@ fn extract_tar_internal(
         if let Some(rel) = rel_opt {
             let target = normalize_lexical(&dst.join(&rel));
             if !is_under(&target, &dst) {
-                return Err(format!("Tar-Slip bloqué : sortie hors répertoire ({})", raw_name));
+                return Err(format!(
+                    "Tar-Slip bloqué : sortie hors répertoire ({})",
+                    raw_name
+                ));
             }
             if typeflag == b'5' {
                 fs::create_dir_all(&target).map_err(|e| e.to_string())?;
@@ -478,10 +503,11 @@ pub fn compress_folder(
             return Err(e.to_string());
         }
         if let Some(handle) = app
-            && (idx % 10 == 0 || idx + 1 == total) {
-                let pct = (((idx + 1) as f64 / total as f64) * 100.0).round() as u64;
-                let _ = handle.emit("zip-progress", json!({ "percent": pct }));
-            }
+            && (idx % 10 == 0 || idx + 1 == total)
+        {
+            let pct = (((idx + 1) as f64 / total as f64) * 100.0).round() as u64;
+            let _ = handle.emit("zip-progress", json!({ "percent": pct }));
+        }
     }
     if let Err(e) = zip.finish() {
         let _ = fs::remove_file(&tmp_dst);
@@ -542,9 +568,7 @@ fn collect_files_recursive(
 
 /// Format a `SystemTime` as `YYYY-MM-DDTHH-MM-SS-mmmZ` (matching JS `toISOString().replace(/[:.]/g, "-")`).
 fn format_backup_timestamp(t: std::time::SystemTime) -> String {
-    let dur = t
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
+    let dur = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let total_secs = dur.as_secs();
     let millis = dur.subsec_millis();
     let days = (total_secs / 86_400) as i64;
@@ -584,7 +608,10 @@ pub fn auto_backup_instance(
     }
 
     let mut save_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
-    for entry in fs::read_dir(&saves_dir).map_err(|e| e.to_string())?.flatten() {
+    for entry in fs::read_dir(&saves_dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let p = entry.path();
         if let Ok(meta) = fs::symlink_metadata(&p)
             && !meta.file_type().is_symlink()

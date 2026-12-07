@@ -34,10 +34,10 @@ L'architecture sépare strictement les opérations système privilégiées de l'
                Liste blanche      |
                                   v
 +-------------------------------------------------------------------+
-|          PONT DE SÉCURITÉ (frontend/src/tauri-bridge.js)          |
+|          PONT DE SÉCURITÉ (frontend/src/tauri/client.ts)           |
 |  - Listes blanches statiques (SEND / INVOKE / RECEIVE)            |
 |  - Protocole asset:// confiné à $APPDATA/GensLauncher/**          |
-|  - window.api : Surface exclusive exposée au DOM                  |
+|  - Surface IPC typée (aucun bridge global window.api)             |
 +---------------------------------+---------------------------------+
                                   |
                                   v
@@ -65,11 +65,11 @@ Compilé nativement (Rust édition 2024, LTO + strip, binaire ~11 Mo) avec le ru
 - **`crypto.rs`** : DPAPI Windows (FFI direct `crypt32.dll`), trousseau natif macOS Keychain / Linux Secret Service (avec fallback transparent), déchiffrement de l'ancien format Electron `safeStorage:` (`Local State`), **PBKDF2 (600 000 itérations) + AES-256-GCM** et hachage de fichiers en streaming (64 Kio).
 - **`updater.rs`** : Auto-updater natif compatible avec les manifestes `electron-updater` (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) avec vérification SHA-512 obligatoire et support APT `.deb` sur Linux.
 
-### 2. Pont de Sécurité (`frontend/src/tauri-bridge.js`)
+### 2. Client IPC Tauri (`frontend/src/tauri/client.ts`)
 
-- Expose un objet `window.api` durci au-dessus de Tauri v2 (`__TAURI__.core.invoke` / `__TAURI__.event.listen`).
+- Expose des wrappers TypeScript typés au-dessus de Tauri v2 (`__TAURI__.core.invoke` / `__TAURI__.event.listen`), sans bridge global `window.api`.
 - Applique des listes blanches statiques (`VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, `VALID_RECEIVE_CHANNELS`).
-- Restreint les écritures chiffrées (`window.api.security.writeJSON`) exclusivement à `accounts.json` et `cf_api_key.enc`.
+- Restreint les écritures chiffrées (`writeSecureJson`) exclusivement à `accounts.json` et `cf_api_key.enc`.
 - Convertit les chemins locaux via `convertFileSrc` (`asset://`) dans le périmètre `$APPDATA/GensLauncher/**`.
 
 ### 3. Frontend WebView (`frontend/`)

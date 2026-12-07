@@ -13,7 +13,7 @@ The design of Gens-Launcher is founded on the **Defense in Depth** principle. Mu
 ## 1. Native WebView Isolation & Sealed Exposure
 
 - **Zero Node.js Runtime in UI:** The frontend runs inside the OS WebView with no direct access to the filesystem, environment, or shell.
-- **Static IPC Whitelist (`frontend/src/tauri-bridge.js`):** Only channels explicitly listed in `VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, and `VALID_RECEIVE_CHANNELS` can be invoked.
+- **Static IPC Whitelist (`frontend/src/tauri/client.ts`):** Only channels explicitly listed in `VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, and `VALID_RECEIVE_CHANNELS` can be invoked.
 - **Scoped Asset Protocol (`tauri.conf.json`):** `asset://` file serving is strictly confined to `$APPDATA/GensLauncher/**`.
 
 ---
