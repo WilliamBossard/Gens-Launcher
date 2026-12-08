@@ -1,7 +1,7 @@
 import type { MinecraftInstance } from "../types/models";
 import { store } from "../store";
 import { escapeHTML, et, safeDir, safeWriteJSONAsync, showToast, sysLog, t } from "../utils";
-import { ipcInvoke, pathUtils } from "../tauri/client";
+import { gameApi, instanceApi, pathUtils } from "../tauri/client";
 
 let _addServer: (...args: any[]) => any = () => {};
 export function addServer(...args: any[]): any {
@@ -31,11 +31,7 @@ export function setup(): void {
     async function syncServersDat(inst: MinecraftInstance): Promise<void> {
         try {
             const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-            await ipcInvoke("sync-servers-dat", {
-                instanceDir: instDir,
-                servers: Array.isArray(inst.servers) ? inst.servers : [],
-                replace: true,
-            });
+            await instanceApi.syncServersDat(instDir, Array.isArray(inst.servers) ? inst.servers : [], true);
         } catch (e: any) {
             sysLog(`Erreur sync servers.dat : ${e.message || e}`, true);
         }
@@ -93,7 +89,7 @@ export function setup(): void {
     async function syncServersDatToStore(inst: MinecraftInstance): Promise<boolean> {
         try {
             const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-            const ips = await ipcInvoke("read-servers-dat-ips", { instanceDir: instDir });
+            const ips = await instanceApi.readServersDatIps(instDir);
             if (!Array.isArray(ips) || ips.length === 0) return false;
             if (!inst.servers) inst.servers = [];
             let changed = false;
@@ -191,7 +187,7 @@ export function setup(): void {
             const statusDiv = document.getElementById(`srv-ping-${i}`);
             if (!statusDiv || signal.aborted) return;
             try {
-                const res = await ipcInvoke("ping-server", ip);
+                const res = await gameApi.pingServer(ip);
                 if (signal.aborted) return;
                 if (store.selectedInstanceIdx === null) return;
                 const currentInst = store.allInstances[store.selectedInstanceIdx];

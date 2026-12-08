@@ -11,35 +11,81 @@ use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+fn find_case_insensitive_at(haystack: &str, needle: &str, start: usize) -> Option<(usize, usize)> {
+    if needle.is_empty() || start > haystack.len() {
+        return None;
+    }
+    let slice = &haystack[start..];
+    if needle.is_ascii() {
+        let nb = needle.as_bytes();
+        let sb = slice.as_bytes();
+        if sb.len() < nb.len() {
+            return None;
+        }
+        for i in 0..=sb.len() - nb.len() {
+            if sb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
+                return Some((start + i, start + i + nb.len()));
+            }
+        }
+        return None;
+    }
+    let needle_low = needle.to_lowercase();
+    for (byte_idx, _) in slice.char_indices() {
+        let sub = &slice[byte_idx..];
+        let mut h_chars = sub.char_indices();
+        let mut matched_end = None;
+        let mut built = String::new();
+        for (ci, ch) in h_chars.by_ref() {
+            for lc in ch.to_lowercase() {
+                built.push(lc);
+            }
+            if built == needle_low {
+                matched_end = Some(ci + ch.len_utf8());
+                break;
+            }
+            if built.len() >= needle_low.len() && !needle_low.starts_with(&built) {
+                break;
+            }
+        }
+        if let Some(end_rel) = matched_end {
+            return Some((start + byte_idx, start + byte_idx + end_rel));
+        }
+    }
+    None
+}
+
+fn replace_case_insensitive(text: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let mut rebuilt = String::with_capacity(text.len());
+    let mut idx = 0usize;
+    while let Some((start, end)) = find_case_insensitive_at(text, needle, idx) {
+        rebuilt.push_str(&text[idx..start]);
+        rebuilt.push_str(replacement);
+        idx = end;
+    }
+    if idx == 0 {
+        return text.to_string();
+    }
+    rebuilt.push_str(&text[idx..]);
+    rebuilt
+}
+
 pub fn redact_diagnostic_log(raw: &str, homedir: &str, username: &str) -> String {
     let mut out = raw.to_string();
     if homedir.len() >= 3 {
-        out = out.replace(homedir, "<USER_HOME>");
+        out = replace_case_insensitive(&out, homedir, "<USER_HOME>");
         let slash_home = homedir.replace('\\', "/");
         if slash_home != homedir {
-            out = out.replace(&slash_home, "<USER_HOME>");
+            out = replace_case_insensitive(&out, &slash_home, "<USER_HOME>");
         }
     }
     if username.len() >= 2 {
         for sep in ['\\', '/'] {
             let pat = format!("{}{}{}", sep, username, sep);
             let rep = format!("{}<USER>{}", sep, sep);
-            out = out.replace(&pat, &rep);
-            // Case-insensitive replacement for Windows paths
-            let low_out = out.to_lowercase();
-            let low_pat = pat.to_lowercase();
-            if low_pat != pat && low_out.contains(&low_pat) {
-                let mut rebuilt = String::with_capacity(out.len());
-                let mut idx = 0usize;
-                while let Some(rel) = low_out[idx..].find(&low_pat) {
-                    let pos = idx + rel;
-                    rebuilt.push_str(&out[idx..pos]);
-                    rebuilt.push_str(&rep);
-                    idx = pos + pat.len();
-                }
-                rebuilt.push_str(&out[idx..]);
-                out = rebuilt;
-            }
+            out = replace_case_insensitive(&out, &pat, &rep);
         }
     }
 
@@ -746,8 +792,7 @@ pub fn analyze_crash_from_logs(
     // 10. Suspected mod in crash report
     let mut suspected_mod: Option<String> = None;
     for line in latest_report.lines() {
-        let low = line.to_lowercase();
-        if let Some(pos) = low.find("suspected mod")
+        if let Some((pos, _)) = find_case_insensitive_at(line, "suspected mod", 0)
             && let Some(colon) = line[pos..].find(':')
         {
             let raw = line[pos + colon + 1..].trim();

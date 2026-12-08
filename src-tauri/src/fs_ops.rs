@@ -127,9 +127,13 @@ pub fn fs_read_tail(path_str: &str, max_bytes: Option<u64>) -> Value {
         Ok(mut f) => {
             let len = f.metadata().map(|m| m.len()).unwrap_or(0);
             let start = len.saturating_sub(limit);
-            let _ = f.seek(SeekFrom::Start(start));
+            if let Err(e) = f.seek(SeekFrom::Start(start)) {
+                return err(e.to_string(), Some(io_err_code(&e)));
+            }
             let mut buf = Vec::new();
-            let _ = f.take(limit).read_to_end(&mut buf);
+            if let Err(e) = f.take(limit).read_to_end(&mut buf) {
+                return err(e.to_string(), Some(io_err_code(&e)));
+            }
             ok(json!(String::from_utf8_lossy(&buf).into_owned()))
         }
         Err(e) => err(e.to_string(), Some(io_err_code(&e))),

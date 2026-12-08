@@ -1,5 +1,5 @@
 import { store } from "../store.js";
-import { ipcInvoke, pathUtils } from "../tauri/client";
+import { instanceApi, pathUtils } from "../tauri/client";
 import { safeDir } from "../utils";
 
 let _deleteWorldDatapack: (...args: any[]) => any = () => {};
@@ -31,7 +31,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        return await ipcInvoke("list-instance-worlds", { instanceDir: instDir })
+        return await instanceApi.listWorlds(instDir)
             .catch(() => []);
     };
 
@@ -40,12 +40,8 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        const items = await ipcInvoke<Array<{ fileName: string; enabled: boolean }>>("list-instance-content", {
-                instanceDir: instDir,
-                subdir: `saves/${worldName}/datapacks`,
-                extensions: [".zip"],
-            })
-            .catch(() => []);
+        const items = (await instanceApi.listContent(instDir, `saves/${worldName}/datapacks`, [".zip"])
+            .catch(() => [])) as Array<{ fileName: string; enabled: boolean }>;
         return items.map((i) => i.fileName);
     };
 
@@ -58,12 +54,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        await ipcInvoke("toggle-instance-content", {
-            instanceDir: instDir,
-            subdir: `saves/${worldName}/datapacks`,
-            fileName: filename,
-            enabled: isEnabled,
-        });
+        await instanceApi.toggleContent(instDir, `saves/${worldName}/datapacks`, filename, isEnabled);
     };
 
     _deleteWorldDatapack = async (worldName: string, filename: string): Promise<void> => {
@@ -71,10 +62,6 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        await ipcInvoke("delete-instance-content", {
-            instanceDir: instDir,
-            subdir: `saves/${worldName}/datapacks`,
-            fileName: filename,
-        });
+        await instanceApi.deleteContent(instDir, `saves/${worldName}/datapacks`, filename);
     };
 }

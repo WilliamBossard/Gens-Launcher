@@ -257,9 +257,22 @@ pub async fn upload_mojang_skin(client: &Client, payload: &Value) -> Result<Valu
         Some("slim") => "slim",
         _ => "classic",
     };
+    const MAX_SKIN_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_SKIN_BASE64_LEN: usize = (MAX_SKIN_UPLOAD_BYTES * 4) / 3 + 128;
     let png_bytes: Vec<u8> = if let Some(s) = payload.get("skinData").and_then(|v| v.as_str()) {
-        base64_decode(s.split(',').next_back().unwrap_or(s))?
+        let b64_part = s.split(',').next_back().unwrap_or(s);
+        if b64_part.len() > MAX_SKIN_BASE64_LEN {
+            return Ok(
+                json!({ "success": false, "error": "Image de skin trop volumineuse (max 2 Mo)." }),
+            );
+        }
+        base64_decode(b64_part)?
     } else if let Some(arr) = payload.get("skinData").and_then(|v| v.as_array()) {
+        if arr.len() > MAX_SKIN_UPLOAD_BYTES {
+            return Ok(
+                json!({ "success": false, "error": "Image de skin trop volumineuse (max 2 Mo)." }),
+            );
+        }
         arr.iter()
             .filter_map(|x| x.as_u64().map(|n| n as u8))
             .collect()
@@ -267,12 +280,15 @@ pub async fn upload_mojang_skin(client: &Client, payload: &Value) -> Result<Valu
         .pointer("/skinData/__bytes_b64")
         .and_then(|v| v.as_str())
     {
+        if b64.len() > MAX_SKIN_BASE64_LEN {
+            return Ok(
+                json!({ "success": false, "error": "Image de skin trop volumineuse (max 2 Mo)." }),
+            );
+        }
         base64_decode(b64)?
     } else {
         return Ok(json!({ "success": false, "error": "skinData invalide" }));
     };
-
-    const MAX_SKIN_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
     if png_bytes.len() < 8 || png_bytes.len() > MAX_SKIN_UPLOAD_BYTES {
         return Ok(
             json!({ "success": false, "error": "Taille du fichier skin invalide (max 2 Mo)." }),

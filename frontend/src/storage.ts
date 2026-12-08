@@ -147,12 +147,12 @@ export function setupStorage(): void {
                                 loadedInstances = JSON.parse(content);
                             } catch {
                                 loadedInstances = await readSecureJson(store.instanceFile);
-                                if (loadedInstances) {
+                                if (Array.isArray(loadedInstances)) {
                                     safeWriteJSONAsync(store.instanceFile, loadedInstances);
                                     console.log("Fichier instances.json déchiffré et remis en clair.");
                                 }
                             }
-                            if (loadedInstances) {
+                            if (Array.isArray(loadedInstances)) {
                                 const initialCount = loadedInstances.length;
                                 store.allInstances = loadedInstances.filter((inst: any) => inst.version !== "...");
 

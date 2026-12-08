@@ -55,3 +55,4 @@ Si votre monde est corrompu ou si un mod endommage votre sauvegarde :
 
 - **Votre stockage personnel :** Vos sauvegardes sont stockées exclusivement sur votre propre compte cloud (Google, Dropbox, Microsoft). Aucun serveur tiers ne conserve vos fichiers.
 - **Protection par Verrouillage Atomique :** Si vous laissez votre jeu allumé sur un premier PC, un fichier de verrouillage (`horizon.lock`) empêche tout conflit d'écriture ou écrasement accidentel depuis un second ordinateur.
+- **Snapshots Rollback locaux :** Dans **Paramètres → Horizon**, cliquez sur **Lister les rollbacks disponibles** pour consulter vos snapshots locaux pré-synchronisation et en restaurer un à la demande.

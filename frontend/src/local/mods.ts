@@ -1,6 +1,7 @@
 import { store } from "../store.js";
 import { escapeHTML, existsSafe, safeDir, safeWriteJSONAsync, showCustomConfirm, showToast, t, yieldUI } from "../utils";
-import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { renderProgressiveList } from "../ui/components/VirtualList";
+import { archiveApi, fsUtils, pathUtils } from "../tauri/client";
 
 let _deleteMod: (...args: any[]) => any = () => {};
 export function deleteMod(...args: any[]): any {
@@ -109,10 +110,10 @@ export function setup(): void {
         for (let i = 0; i < pendingZipReads.length; i += BATCH_SIZE) {
             const batch = pendingZipReads.slice(i, i + BATCH_SIZE);
             try {
-                const batchRes = await ipcInvoke("read-zip-text-batch", {
-                    items: batch.map((b) => b.fullPath),
-                    entryNames: ["fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml"],
-                });
+                const batchRes = await archiveApi.readZipTextBatch(
+                    batch.map((b) => b.fullPath),
+                    ["fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml"],
+                );
                 const resultsMap = batchRes?.success && batchRes.results ? batchRes.results : {};
                 for (const { f, fullPath, fileKey } of batch) {
                     try {
@@ -207,50 +208,73 @@ export function setup(): void {
 
         const hasMods = files.length > 0;
 
-        function renderUI(warnings: Record<string, string[]> = {}): void {
-            let htmlBuilder = "";
-            files.forEach((f: string) => {
-                const isEnabled = !f.endsWith(".disabled");
-                const displayName = escapeHTML(f.replace(".disabled", ""));
-                const stateClass = isEnabled ? "item-enabled" : "item-disabled";
-                let warningHtml = "";
-                if (warnings[f] && isEnabled) {
-                    warningHtml = `<div class="mod-dep-warning">⚠ ${t("msg_warn_deps", "Dépendance manquante potentielle : ")} ${escapeHTML(warnings[f].join(", "))}</div>`;
-                }
-                htmlBuilder += `
-                <div class="mod-item mod-item-col" data-mod-file="${escapeHTML(f)}" data-search-text="${escapeHTML(f.toLowerCase())}">
-                    <div class="mod-item-row">
-                        <span class="item-name-col ${stateClass}">${displayName}</span>
-                        <div class="mod-item-actions">
-                            <input type="checkbox" ${isEnabled ? "checked" : ""} title="${t("lbl_toggle_enable", "Activer/Désactiver")}">
-                            <button class="btn-secondary mod-delete-btn item-delete-btn" title="${t("lbl_delete_permanent", "Supprimer définitivement")}">X</button>
-                        </div>
-                    </div>
-                    ${warningHtml}
-                </div>`;
+        if (modsListDiv && !modsListDiv.dataset.modsEventsBound) {
+            modsListDiv.dataset.modsEventsBound = "1";
+            modsListDiv.addEventListener("change", (e) => {
+                const target = e.target as HTMLInputElement | null;
+                if (target?.type !== "checkbox") return;
+                const item = target.closest(".mod-item[data-mod-file]") as HTMLElement | null;
+                const filename = item?.dataset.modFile;
+                if (filename) toggleMod(filename, target.checked);
             });
-            if (hasMods) {
+            modsListDiv.addEventListener("click", (e) => {
+                const target = e.target as HTMLElement | null;
+                const btn = target?.closest(".mod-delete-btn");
+                if (!btn) return;
+                const item = btn.closest(".mod-item[data-mod-file]") as HTMLElement | null;
+                const filename = item?.dataset.modFile;
+                if (filename) deleteMod(filename);
+            });
+        }
+
+        let _lastWarnings: Record<string, string[]> = {};
+        function renderUI(warnings: Record<string, string[]> = _lastWarnings): void {
+            _lastWarnings = warnings;
+            const searchInput = document.getElementById("local-mod-search") as HTMLInputElement | null;
+            const filter = searchInput ? searchInput.value.trim().toLowerCase() : "";
+            const filteredFiles = filter ? files.filter((f) => f.toLowerCase().includes(filter)) : files;
+            if (filteredFiles.length > 0) {
                 if (modsListDiv) {
-                    modsListDiv.innerHTML = htmlBuilder;
-                    modsListDiv.querySelectorAll(".mod-item[data-mod-file]").forEach((item) => {
-                        const htmlItem = item as HTMLElement;
-                        const filename = htmlItem.dataset.modFile;
-                        if (!filename) return;
-                        htmlItem.querySelector('input[type="checkbox"]')?.addEventListener("change", (e) => {
-                            const target = e.target as HTMLInputElement;
-                            toggleMod(filename, target.checked);
-                        });
-                        htmlItem.querySelector(".mod-delete-btn")?.addEventListener("click", () => deleteMod(filename));
-                    });
+                    renderProgressiveList(
+                        modsListDiv,
+                        filteredFiles,
+                        (f: string) => {
+                            const isEnabled = !f.endsWith(".disabled");
+                            const displayName = escapeHTML(f.replace(".disabled", ""));
+                            const stateClass = isEnabled ? "item-enabled" : "item-disabled";
+                            let warningHtml = "";
+                            if (warnings[f] && isEnabled) {
+                                warningHtml = `<div class="mod-dep-warning">⚠ ${escapeHTML(t("msg_warn_deps", "Dépendance manquante potentielle : "))} ${escapeHTML(warnings[f].join(", "))}</div>`;
+                            }
+                            const el = document.createElement("div");
+                            el.className = "mod-item mod-item-col";
+                            el.dataset.modFile = f;
+                            el.dataset.searchText = f.toLowerCase();
+                            el.innerHTML = `
+                                <div class="mod-item-row">
+                                    <span class="item-name-col ${stateClass}">${displayName}</span>
+                                    <div class="mod-item-actions">
+                                        <input type="checkbox" ${isEnabled ? "checked" : ""} title="${escapeHTML(t("lbl_toggle_enable", "Activer/Désactiver"))}">
+                                        <button class="btn-secondary mod-delete-btn item-delete-btn" title="${escapeHTML(t("lbl_delete_permanent", "Supprimer définitivement"))}">X</button>
+                                    </div>
+                                </div>
+                                ${warningHtml}`;
+                            return el;
+                        },
+                        { batchSize: 40 },
+                    );
                 }
-                filterLocalMods();
             } else if (modsListDiv) {
-                modsListDiv.innerHTML = `<div class="u-s224">${t("msg_no_mods", "Aucun mod local installé.")}</div>`;
+                modsListDiv.innerHTML = `<div class="u-s224">${escapeHTML(filter ? t("msg_no_results", "Aucun résultat.") : t("msg_no_mods", "Aucun mod local installé."))}</div>`;
             }
             if (modsListDiv) modsListDiv.scrollTop = savedScroll;
         }
 
-        renderUI();
+        renderUI({});
+
+        _filterLocalMods = () => {
+            renderUI(_lastWarnings);
+        };
 
         if (hasMods) {
             getModWarnings(inst).then((warnings) => {
@@ -260,17 +284,6 @@ export function setup(): void {
                 }
             });
         }
-    };
-
-    _filterLocalMods = () => {
-        const input = document.getElementById("local-mod-search") as HTMLInputElement | null;
-        const filter = input ? input.value.toLowerCase() : "";
-        const items = document.querySelectorAll("#mods-list .mod-item");
-        items.forEach((item) => {
-            const htmlItem = item as HTMLElement;
-            const text = htmlItem.dataset.searchText ?? (htmlItem.textContent || "").toLowerCase();
-            htmlItem.style.display = text.includes(filter) ? "flex" : "none";
-        });
     };
 
     _toggleMod = async (filename: string, isEnabled: boolean) => {
@@ -284,7 +297,12 @@ export function setup(): void {
         const destName = isEnabled ? safeName.replace(".disabled", "") : safeName + ".disabled";
         const destPath = path.resolve(modsPath, destName);
         if (path.dirname(srcPath) !== resolvedModsRoot || path.dirname(destPath) !== resolvedModsRoot) return;
-        await fs.promises.rename(srcPath, destPath);
+        try {
+            await fs.promises.rename(srcPath, destPath);
+            delete (inst as any)._modCountCache;
+        } catch (err: any) {
+            showToast(err?.message || t("msg_error", "Erreur lors de la modification du mod."), "error");
+        }
         renderModsManager();
     };
 

@@ -100,10 +100,12 @@ pub fn migrate_legacy_bin() {
             };
 
             if let Some(dst) = target {
-                if !dst.exists() {
-                    let _ = fs::copy(&old_path, &dst);
-                }
-                if can_purge_legacy {
+                let copied_or_exists = if !dst.exists() {
+                    fs::copy(&old_path, &dst).is_ok()
+                } else {
+                    true
+                };
+                if can_purge_legacy && copied_or_exists {
                     let _ = fs::remove_file(&old_path);
                 }
             }

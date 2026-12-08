@@ -396,10 +396,11 @@ pub fn create_desktop_shortcut(instance_name: &str, icon_path: Option<&str>) -> 
     {
         use std::os::unix::fs::PermissionsExt;
         let app_bundle = desktop_dir().join(format!("{}.app", clean));
+        let shell_single = exe.display().to_string().replace('\'', "'\\''");
+        let apple_escaped = shell_single.replace('\\', "\\\\").replace('"', "\\\"");
         let apple_script = format!(
             "do shell script \"'{}' '--auto-launch={}' > /dev/null 2>&1 &\"",
-            exe.display().to_string().replace('\'', "'\\''"),
-            encoded_arg
+            apple_escaped, encoded_arg
         );
         let compiled = std::process::Command::new("osacompile")
             .args(["-o", &app_bundle.to_string_lossy(), "-e", &apple_script])
@@ -412,9 +413,8 @@ pub fn create_desktop_shortcut(instance_name: &str, icon_path: Option<&str>) -> 
         // Fallback .command
         let p = desktop_dir().join(format!("{}.command", clean));
         let content = format!(
-            "#!/bin/sh\nexec \"{}\" \"--auto-launch={}\"\n",
-            exe.display(),
-            encoded_arg
+            "#!/bin/sh\nexec '{}' '--auto-launch={}'\n",
+            shell_single, encoded_arg
         );
         let ok = fs::write(&p, content).is_ok()
             && fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).is_ok();

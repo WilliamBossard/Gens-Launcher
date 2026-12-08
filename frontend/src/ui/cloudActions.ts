@@ -1,5 +1,5 @@
 import { store } from "../store";
-import { getBootInfo, ipcInvoke, ipcOn, pathUtils } from "../tauri/client";
+import { getBootInfo, horizonApi, instanceApi, ipcOn, pathUtils } from "../tauri/client";
 import type { HorizonCloudRichItem, HorizonQuotaData, HorizonQuotaInstance, HorizonStatusMessage } from "../types/models";
 import { appendLog, escapeHTML, hideLoading, pathToFileUrl, safeDir, safeWriteJSONAsync, sameFolderSlug, showCustomConfirm, showLoading, showToast, t } from "../utils";
 import { renderUI, selectInstance, updateIconCache } from "./InstancesUI";
@@ -67,7 +67,7 @@ _ctxSyncCloud = async () => {
         store._isManualHorizon = true;
         try {
             const slug = safeDir(inst.name);
-            await ipcInvoke("call-horizon", ["--sync", slug]);
+            await horizonApi.call(["--sync", slug]);
             await mergeInstanceConfigFromDisk(slug);
             inst._iconCacheBuster = Date.now();
             renderUI();
@@ -87,7 +87,7 @@ _ctxUploadCloud = async () => {
         store._isManualHorizon = true;
         try {
             await writeInstanceMetaForCloud(inst);
-            await ipcInvoke("call-horizon", ["--upload", safeDir(inst.name)]);
+            await horizonApi.call(["--upload", safeDir(inst.name)]);
             await horizonScheduleCloudRefresh({ refreshQuota: true });
         } finally {
             store._isManualHorizon = false;
@@ -110,7 +110,7 @@ const getRealName = async (safeName: string): Promise<string> => {
     }
     if (_realNameCache.has(safeName)) return _realNameCache.get(safeName) || safeName;
     try {
-        const res = await ipcInvoke("read-horizon-json", { category: "metadata", file: `meta_${safeName}.json` });
+        const res = await horizonApi.readJson("metadata", `meta_${safeName}.json`) as any;
         if (res?.exists && typeof res.data?.realName === "string" && res.data.realName) {
             _realNameCache.set(safeName, res.data.realName);
             return res.data.realName;
@@ -201,7 +201,7 @@ async function renderHorizonQuotaPanel(el: HTMLElement, data: HorizonQuotaData, 
     el.querySelector("#btn-refresh-quota")?.addEventListener("click", () => refreshHorizonQuota());
     if (persistCache) {
         try {
-            await ipcInvoke("write-horizon-json", { category: "cache", file: "horizon_quota_cache.json", data });
+            await horizonApi.writeJson("cache", "horizon_quota_cache.json", data);
         } catch (_) {}
     }
 }
@@ -251,10 +251,10 @@ ipcOn("horizon-status", async (rawData: unknown) => {
                 const instFolder = pathUtils.join(store.instancesRoot, safeDir(localInst.name));
                 const customIcon = localInst.icon || "";
 
-                if (customIcon && !customIcon.startsWith("file://")) {
+                if (customIcon && !customIcon.startsWith("file://") && /^(https?:\/\/asset\.localhost\/|asset:\/\/|data:image\/(png|jpeg|jpg|webp|gif);base64,)/i.test(customIcon)) {
                     iconSrc = customIcon;
                 } else {
-                    const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+                    const foundIcon = await instanceApi.findIcon(instFolder).catch(() => null);
                     if (foundIcon?.path) {
                         const baseUrl = pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
                         iconSrc = localInst._iconCacheBuster ? `${baseUrl}?t=${localInst._iconCacheBuster}` : baseUrl;
@@ -309,7 +309,7 @@ ipcOn("horizon-status", async (rawData: unknown) => {
             });
         });
         try {
-            await ipcInvoke("write-horizon-json", { category: "cache", file: "horizon_cloud_cache.json", data });
+            await horizonApi.writeJson("cache", "horizon_cloud_cache.json", data);
         } catch (_) {}
         return;
     }
@@ -338,9 +338,19 @@ ipcOn("horizon-status", async (rawData: unknown) => {
                     `<div class="u-s210">
                 <strong>${escapeHTML(r.instance)}</strong>
                 <span class="u-s211">${r.timestamp ? new Date(r.timestamp).toLocaleString() : "?"}</span>
+                <button class="btn-secondary btn-restore-rollback" data-rollback-inst="${escapeHTML(r.instance)}">${t("btn_restore", "Restaurer")}</button>
             </div>`,
             )
             .join("");
+        el.querySelectorAll(".btn-restore-rollback").forEach((btn: Element) => {
+            btn.addEventListener("click", async () => {
+                const targetInst = (btn as HTMLElement).dataset.rollbackInst;
+                if (!targetInst) return;
+                if (await showCustomConfirm(`${t("horizon_confirm_rollback", "Restaurer le snapshot rollback pour")} "${targetInst}" ?`, true)) {
+                    horizonApi.call(["--rollback", targetInst]).catch(() => {});
+                }
+            });
+        });
         return;
     }
     const instName = "instance" in data && data.instance ? String(data.instance).trim() : "";
@@ -401,7 +411,8 @@ ipcOn("horizon-status", async (rawData: unknown) => {
             });
             if (store._isAutoLaunch) {
                 const autoBar = $("auto-progress-bar");
-                if (autoBar) autoBar.style.width = p.val + "%";
+                if (autoBar instanceof HTMLProgressElement) autoBar.value = p.val;
+                else if (autoBar) autoBar.style.width = p.val + "%";
                 const autoStatus = $("auto-status-text");
                 if (autoStatus) {
                     let stepText = t("msg_loading", "Traitement...");
@@ -453,7 +464,7 @@ ipcOn("horizon-status", async (rawData: unknown) => {
                 const wantsRollback = await showCustomConfirm(msg, true);
                 if (wantsRollback) {
                     showLoading(t("msg_restore_loading", "Restauration de la sauvegarde..."), 0);
-                    if (data.instance) await ipcInvoke("call-horizon", ["--rollback", safeDir(data.instance)]);
+                    if (data.instance) await horizonApi.call(["--rollback", safeDir(data.instance)]);
                     hideLoading();
                     renderUI();
                 }
@@ -538,7 +549,7 @@ ipcOn("horizon-status", async (rawData: unknown) => {
                     showToast(t("horizon_uploading", "Envoi de") + " " + data.instance + "...", "info");
                     store._isManualHorizon = true;
                     try {
-                        await ipcInvoke("call-horizon", ["--upload", slug, "--force"]);
+                        await horizonApi.call(["--upload", slug, "--force"]);
                         await horizonScheduleCloudRefresh({ refreshQuota: true });
                     } finally {
                         store._isManualHorizon = false;
@@ -682,7 +693,7 @@ _ctxRestoreCloud = async () => {
         store._isManualHorizon = true;
         let syncResult: any;
         try {
-            syncResult = await ipcInvoke("call-horizon", ["--sync", targetSlug, "--force"]);
+            syncResult = await horizonApi.call(["--sync", targetSlug, "--force"]);
         } finally {
             store._isManualHorizon = false;
         }
@@ -702,7 +713,7 @@ _ctxRestoreCloud = async () => {
         const jsonPath = pathUtils.join(instFolder, "instance.json");
         let inspected: any = null;
         try {
-            inspected = await ipcInvoke("inspect-instance-folder", { instanceDir: instFolder });
+            inspected = await instanceApi.inspectFolder(instFolder);
         } catch (_) {}
         const realInst = inspected?.foundJson ? inspected.instanceJson : null;
         if (realInst) {
@@ -790,7 +801,7 @@ _ctxDeleteCloudOnly = async () => {
             store.cloudTargetSlug ||
             store._cloudRichData?.find((r: any) => r.name === store.cloudTarget || r.realName === store.cloudTarget)?.name ||
             safeDir(store.cloudTarget || "");
-        await ipcInvoke("call-horizon", ["--sync", "--delete", slug]);
+        await horizonApi.call(["--sync", "--delete", slug]);
         await horizonScheduleCloudRefresh({ refreshQuota: true });
     }
 };
@@ -812,7 +823,7 @@ _ctxSyncCloudFromMenu = async () => {
     showToast(t("horizon_downloading", "Téléchargement de") + " " + targetName + "...", "info");
     store._isManualHorizon = true;
     try {
-        await ipcInvoke("call-horizon", ["--sync", slug]);
+        await horizonApi.call(["--sync", slug]);
         await mergeInstanceConfigFromDisk(slug);
         const inst = store.allInstances.find((i) => safeDir(i.name) === slug);
         if (inst) {
@@ -840,7 +851,7 @@ _ctxUploadCloudFromMenu = async () => {
     try {
         const inst = store.allInstances.find((i) => safeDir(i.name) === slug);
         if (inst && writeInstanceMetaForCloud) await writeInstanceMetaForCloud(inst);
-        await ipcInvoke("call-horizon", ["--upload", slug]);
+        await horizonApi.call(["--upload", slug]);
         await horizonScheduleCloudRefresh({ refreshQuota: true });
     } finally {
         store._isManualHorizon = false;
@@ -871,7 +882,7 @@ _horizonOpFailed = (result: unknown) => {
 _horizonScheduleCloudRefresh = async (opts: any = {}) => {
     const { refreshQuota = false } = opts;
     try {
-        const listRes = await ipcInvoke("call-horizon", ["--sync", "--list"]);
+        const listRes = await horizonApi.call(["--sync", "--list"]) as any;
         const lastJson = listRes?.lastJson as any;
         const lastErrCode = lastJson && "errorCode" in lastJson ? lastJson.errorCode : undefined;
         const lastMsg = lastJson && "message" in lastJson && lastJson.message ? String(lastJson.message) : "";
@@ -888,7 +899,7 @@ _refreshHorizonQuota = async () => {
     if (!el) return;
     if (!store._lastQuotaHtml) {
         try {
-            const res = await ipcInvoke("read-horizon-json", { category: "cache", file: "horizon_quota_cache.json" });
+            const res = await horizonApi.readJson("cache", "horizon_quota_cache.json") as any;
             if (res?.exists && res.data && res.data.type === "QUOTA") {
                 await renderHorizonQuotaPanel(el, res.data, false);
             }
@@ -912,10 +923,10 @@ _refreshHorizonQuota = async () => {
             refreshHorizonQuota();
         });
     }
-    await ipcInvoke("call-horizon", ["--quota"]);
+    await horizonApi.call(["--quota"]);
 };
 
 _refreshHorizonQuotaSilent = async () => {
-    await ipcInvoke("call-horizon", ["--quota"]);
+    await horizonApi.call(["--quota"]);
 };
 export function setupCloudActions(): void {}

@@ -106,10 +106,8 @@ pub async fn run_horizon_args(
         Duration::from_secs(10 * 60)
     };
 
-    let cwd = exe
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(horizon_dir);
+    super::ensure_horizon_dirs();
+    let cwd = horizon_dir();
 
     // Check horizon.lock before write ops (symlink check + PID liveness + 10-min heartbeat staleness)
     if write_op {
@@ -157,6 +155,7 @@ pub async fn run_horizon_args(
     let instances_dir = safe_data_dir().join("instances");
 
     let mut cmd = Command::new(&exe);
+    cmd.kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(0x08000000);
@@ -231,6 +230,7 @@ pub async fn run_horizon_args(
                 let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
             }
             let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
             return Ok(json!({
                 "exitCode": -1,
                 "lastJson": { "type": "ERROR", "message": "Délai d'attente dépassé lors de l'opération Horizon." },

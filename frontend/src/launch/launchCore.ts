@@ -1,6 +1,6 @@
 import { store } from "../store";
 import { existsSafe, safeDir, safeWriteJSONAsync, showToast, sysLog, t, yieldUI } from "../utils";
-import { fsUtils, getBootInfo, ipcInvoke, ipcOn, osUtils, pathUtils } from "../tauri/client";
+import { fsUtils, gameApi, getBootInfo, horizonApi, ipcOn, javaApi, osUtils, pathUtils } from "../tauri/client";
 import { renderUI } from "../ui/InstancesUI";
 
 const fs = ({ promises: fsUtils });
@@ -233,7 +233,7 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
 
 export async function getCloudSettings(): Promise<{ systemEnabled: boolean; autoSync: boolean; autoUpload: boolean }> {
     try {
-        const hSettings = await ipcInvoke("get-horizon-settings");
+        const hSettings = await horizonApi.getSettings() as any;
         return {
             systemEnabled: hSettings.systemEnabled === true || hSettings.systemEnabled === "true",
             autoSync: hSettings.autoSync === true || hSettings.autoSync === "true",
@@ -266,7 +266,7 @@ export async function performAutoBackup(inst: any, mode: string, ui?: any): Prom
     };
     const cleanupProgress = ipcOn("zip-progress", onProg);
     try {
-        const res = await ipcInvoke("auto-backup-instance", { instDir, limit });
+        const res = await gameApi.autoBackup(instDir, limit) as any;
         if (res && Array.isArray(res.created)) {
             for (const zipPath of res.created) {
                 sysLog(`Auto-backup créé : ${zipPath}`);
@@ -312,11 +312,11 @@ export async function detectRequiredJavaVersion(inst: any, instancePath: string)
 
     const isOffline = store.globalSettings?.offlineMode || (typeof window !== "undefined" && store.isTrulyOnline === false);
     try {
-        const major = await ipcInvoke("detect-required-java-version", {
-            instanceDir: instancePath,
+        const major = await javaApi.detectRequiredVersion(
+            instancePath,
             mcVersion,
-            offline: Boolean(isOffline),
-        });
+            Boolean(isOffline),
+        ) as number;
         if (typeof major === "number" && major >= 8 && major <= 99) {
             return major;
         }
@@ -345,11 +345,11 @@ export async function analyzeCrash(instanceName: string, exitCode: number | null
     };
     try {
         const uiLogs = document.getElementById("log-output")?.textContent || "";
-        const analyzed = await ipcInvoke("analyze-crash", {
+        const analyzed = await gameApi.analyzeCrash(
             instDir,
-            uiLogs: uiLogs.slice(-60000),
-            exitCode: typeof exitCode === "number" ? exitCode : null,
-        });
+            uiLogs.slice(-60000),
+            typeof exitCode === "number" ? exitCode : null,
+        ) as any;
         if (analyzed) {
             let cause = t(analyzed.causeKey, analyzed.causeFallback);
             let action = t(analyzed.actionKey, analyzed.actionFallback);

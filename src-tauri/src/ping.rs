@@ -479,10 +479,19 @@ pub async fn ping_server(raw_address: &str) -> Result<Value, String> {
     }
 
     let start = Instant::now();
-    let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addrs[0]))
-        .await
-        .map_err(|_| "Timeout connexion serveur".to_string())?
-        .map_err(|e| e.to_string())?;
+    let mut stream_opt = None;
+    let mut last_err = "Timeout connexion serveur".to_string();
+    for addr in addrs {
+        match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await {
+            Ok(Ok(s)) => {
+                stream_opt = Some(s);
+                break;
+            }
+            Ok(Err(e)) => last_err = e.to_string(),
+            Err(_) => last_err = "Timeout connexion serveur".to_string(),
+        }
+    }
+    let mut stream = stream_opt.ok_or(last_err)?;
     let latency_ms = start.elapsed().as_millis() as u64;
 
     let mut hs = Vec::new();
@@ -492,8 +501,12 @@ pub async fn ping_server(raw_address: &str) -> Result<Value, String> {
     hs.push((connect_port >> 8) as u8);
     hs.push((connect_port & 0xff) as u8);
     write_varint(&mut hs, 1);
-    write_packet(&mut stream, &hs).await?;
-    write_packet(&mut stream, &[0x00]).await?;
+    tokio::time::timeout(Duration::from_secs(5), write_packet(&mut stream, &hs))
+        .await
+        .map_err(|_| "Timeout envoi handshake serveur".to_string())??;
+    tokio::time::timeout(Duration::from_secs(5), write_packet(&mut stream, &[0x00]))
+        .await
+        .map_err(|_| "Timeout envoi requête serveur".to_string())??;
 
     let packet_len = read_varint(&mut stream).await? as usize;
     if packet_len == 0 || packet_len > MAX_PACKET_LEN {

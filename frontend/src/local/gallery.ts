@@ -1,4 +1,6 @@
 import { store } from "../store.js";
+import { renderProgressiveList } from "../ui/components/VirtualList";
+import { closeManagedModal, openManagedModal } from "../ui/ModalManager";
 import { fsUtils, pathUtils } from "../tauri/client";
 import { escapeHTML, et, existsSafe, openSystemPath, pathToFileUrl, safeDir, showCustomConfirm, showToast, t } from "../utils";
 
@@ -37,40 +39,52 @@ export function setup(): void {
             if (files.length === 0) {
                 grid.innerHTML = `<div class="u-s218">${et("msg_no_screen", "Aucune capture d'écran.")}</div>`;
             } else {
-                const frag = document.createDocumentFragment();
-                files.forEach((f) => {
-                    const fullPath = path.join(screensDir, f);
-                    const fileUrl = pathToFileUrl
-                        ? pathToFileUrl(fullPath.replace(/\\/g, "/"))
-                        : `file:///${encodeURI(fullPath.replace(/\\/g, "/"))}`;
-                    const safeF = escapeHTML(f);
-                    const card = document.createElement("div");
-                    card.className = "gallery-screen-card";
-                    card.innerHTML = `
-                        <img src="${escapeHTML(fileUrl)}" loading="lazy" decoding="async" class="screen-open-btn u-s219">
-                        <div class="u-s220">${safeF}</div>
-                        <button class="btn-secondary btn-del-screen u-s221">X</button>`;
-                    card.querySelector(".screen-open-btn")?.addEventListener("click", () =>
-                        openSystemPath(path.join(screensDir, f))
-                    );
-                    card.querySelector(".btn-del-screen")?.addEventListener("click", () =>
-                        deleteScreenshot(f)
-                    );
-                    frag.appendChild(card);
-                });
-                grid.appendChild(frag);
+                if (!grid.dataset.galleryEventsBound) {
+                    grid.dataset.galleryEventsBound = "1";
+                    grid.addEventListener("click", (e) => {
+                        const target = e.target as HTMLElement | null;
+                        const card = target?.closest(".gallery-screen-card") as HTMLElement | null;
+                        const file = card?.dataset.file;
+                        if (!file) return;
+                        const currentScreensDir = grid.dataset.screensDir || "";
+                        if (target?.closest(".btn-del-screen")) {
+                            deleteScreenshot(file);
+                        } else if (target?.closest(".screen-open-btn")) {
+                            openSystemPath(path.join(currentScreensDir, file));
+                        }
+                    });
+                }
+                grid.dataset.screensDir = screensDir;
+                renderProgressiveList(
+                    grid,
+                    files,
+                    (f: string) => {
+                        const fullPath = path.join(screensDir, f);
+                        const fileUrl = pathToFileUrl
+                            ? pathToFileUrl(fullPath.replace(/\\/g, "/"))
+                            : `file:///${encodeURI(fullPath.replace(/\\/g, "/"))}`;
+                        const safeF = escapeHTML(f);
+                        const card = document.createElement("div");
+                        card.className = "gallery-screen-card";
+                        card.dataset.file = f;
+                        card.innerHTML = `
+                            <img src="${escapeHTML(fileUrl)}" loading="lazy" decoding="async" class="screen-open-btn u-s219">
+                            <div class="u-s220">${safeF}</div>
+                            <button class="btn-secondary btn-del-screen u-s221">X</button>`;
+                        return card;
+                    },
+                    { batchSize: 30 },
+                );
             }
         } else {
             if (seq !== _gallerySeq) return;
             grid.innerHTML = `<div class="u-s218">${et("msg_no_screen", "Aucune capture d'écran.")}</div>`;
         }
-        const modal = document.getElementById("modal-gallery");
-        if (modal) modal.style.display = "flex";
+        openManagedModal("modal-gallery");
     };
 
     _closeGalleryModal = () => {
-        const modal = document.getElementById("modal-gallery");
-        if (modal) modal.style.display = "none";
+        closeManagedModal("modal-gallery");
     };
 
     _deleteScreenshot = async (filename: string) => {

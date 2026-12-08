@@ -1,6 +1,6 @@
 import { updateRPC } from "./discord";
 import { store } from "./store";
-import { clipboardUtils, fsUtils, getBootInfo, ipcInvoke, ipcOn, pathToFileUrl, pathUtils, shellUtils } from "./tauri/client";
+import { appApi, clipboardUtils, fsUtils, getBootInfo, ipcOn, pathToFileUrl, pathUtils, shellUtils } from "./tauri/client";
 
 const fs = ({ promises: fsUtils });
 const path = pathUtils;
@@ -599,7 +599,7 @@ export const reconnectDiscord = async (): Promise<void> => {
     }
     showToast(t("msg_rpc_connecting", "Connexion à Discord en cours..."));
     try {
-        const res = await ipcInvoke("reconnect-discord");
+        const res = await appApi.reconnectDiscord();
         if (res?.success) {
             showToast(t("msg_rpc_success", "Discord RPC reconnecté avec succès !"), "success");
             updateRPC();

@@ -6,10 +6,11 @@ mod legacy_aes;
 
 pub use hash::{hash_bytes, hash_file};
 
-#[cfg(any(not(target_os = "windows"), test))]
-pub(crate) use legacy_aes::decrypt_chromium_os_crypt_aes128_cbc;
 #[cfg(test)]
-pub(crate) use legacy_aes::{aes128_encrypt_cbc_for_test, encrypt_legacy_aes256_cbc_for_test};
+pub(crate) use legacy_aes::{
+    aes128_encrypt_cbc_for_test, decrypt_chromium_os_crypt_aes128_cbc,
+    encrypt_legacy_aes256_cbc_for_test,
+};
 
 use crate::encoding::{hex_decode, hex_encode};
 use crate::sandbox::{
@@ -102,11 +103,15 @@ pub fn read_secure_json(file_path: &str) -> Result<Value, String> {
     }
     let raw = fs::read_to_string(&safe_path).map_err(|e| e.to_string())?;
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Null);
+    }
     let mut needs_migration = false;
-    let parsed: Option<Value> = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+    let parsed: Value = if trimmed.starts_with('{') || trimmed.starts_with('[') {
         needs_migration = true;
-        Some(serde_json::from_str(trimmed).map_err(|e| e.to_string())?)
-    } else if let Ok(dec) = decrypt_string(trimmed) {
+        serde_json::from_str(trimmed).map_err(|e| e.to_string())?
+    } else {
+        let dec = decrypt_string(trimmed)?;
         // Re-encrypt legacy Electron formats (aes:, v2:, Chromium v10/v11 os_crypt, or non-Windows safeStorage)
         // into native Rust format so future Rust -> Rust upgrades never depend on Electron's Local State / os_crypt.
         if trimmed.starts_with("aes:") || trimmed.starts_with("v2:") {
@@ -125,19 +130,14 @@ pub fn read_secure_json(file_path: &str) -> Result<Value, String> {
                 }
             }
         }
-        Some(serde_json::from_str(&dec).map_err(|e| e.to_string())?)
-    } else {
-        None
+        serde_json::from_str(&dec).map_err(|e| e.to_string())?
     };
 
-    if let Some(ref val) = parsed
-        && needs_migration
-        && is_allowed_secure_write_path(&safe_path)
-    {
-        let _ = write_secure_json(file_path, val);
+    if needs_migration && is_allowed_secure_write_path(&safe_path) {
+        let _ = write_secure_json(file_path, &parsed);
     }
 
-    Ok(parsed.unwrap_or(Value::Null))
+    Ok(parsed)
 }
 
 pub fn encrypt_string(plaintext: &str) -> Result<String, String> {
@@ -429,6 +429,8 @@ fn try_os_keyring_set(_secret_hex: &str) -> bool {
 }
 
 fn derive_pbkdf2_key_from_disk() -> Result<[u8; 32], String> {
+    static KEY_INIT_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = KEY_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = safe_data_dir();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let secret_path = dir.join(".secret_key");

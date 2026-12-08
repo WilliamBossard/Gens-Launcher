@@ -61,9 +61,11 @@ pub async fn cmd_install_adoptium_java(
 }
 
 #[tauri::command]
-pub fn cmd_delete_java(opts: JavaDeleteOpts) -> Value {
+pub async fn cmd_delete_java(opts: JavaDeleteOpts) -> Result<Value, String> {
     let val = serde_json::to_value(&opts).unwrap_or(Value::Null);
-    game::delete_java(&val)
+    tokio::task::spawn_blocking(move || game::delete_java(&val))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

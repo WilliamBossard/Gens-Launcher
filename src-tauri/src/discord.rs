@@ -264,43 +264,58 @@ impl DiscordRpc {
                         });
                     }
                     #[cfg(target_os = "windows")]
-                    {
+                    if let Ok(mut reader_stream) = stream.try_clone() {
                         let arc_clone = Arc::clone(inner_arc);
                         std::thread::spawn(move || {
                             loop {
                                 std::thread::sleep(Duration::from_millis(1000));
-                                let Ok(mut g) = arc_clone.lock() else {
-                                    break;
-                                };
-                                if g.conn_gen != gen_id {
+                                if let Ok(g) = arc_clone.lock()
+                                    && (g.conn_gen != gen_id || g.conn.is_none())
+                                {
                                     break;
                                 }
-                                let Some(stream_ref) = g.conn.as_mut() else {
-                                    break;
-                                };
-                                match peek_windows_pipe_available(stream_ref) {
+                                match peek_windows_pipe_available(&reader_stream) {
                                     Ok(0) => {}
-                                    Ok(_) => match read_frame(stream_ref) {
+                                    Ok(_) => match read_frame(&mut reader_stream) {
                                         Ok((op, pl)) => match classify_incoming_frame(op, pl) {
                                             IncomingFrameAction::Pong(p) => {
-                                                if write_frame(stream_ref, 4, &p).is_err() {
-                                                    g.conn = None;
-                                                    break;
+                                                if let Ok(mut g) = arc_clone.lock() {
+                                                    if g.conn_gen != gen_id {
+                                                        break;
+                                                    }
+                                                    if let Some(s) = g.conn.as_mut()
+                                                        && write_frame(s, 4, &p).is_err()
+                                                    {
+                                                        g.conn = None;
+                                                        break;
+                                                    }
                                                 }
                                             }
                                             IncomingFrameAction::Close => {
-                                                g.conn = None;
+                                                if let Ok(mut g) = arc_clone.lock()
+                                                    && g.conn_gen == gen_id
+                                                {
+                                                    g.conn = None;
+                                                }
                                                 break;
                                             }
                                             IncomingFrameAction::Ignore => {}
                                         },
                                         Err(_) => {
-                                            g.conn = None;
+                                            if let Ok(mut g) = arc_clone.lock()
+                                                && g.conn_gen == gen_id
+                                            {
+                                                g.conn = None;
+                                            }
                                             break;
                                         }
                                     },
                                     Err(_) => {
-                                        g.conn = None;
+                                        if let Ok(mut g) = arc_clone.lock()
+                                            && g.conn_gen == gen_id
+                                        {
+                                            g.conn = None;
+                                        }
                                         break;
                                     }
                                 }

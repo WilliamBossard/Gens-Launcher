@@ -207,10 +207,7 @@ pub async fn check_mod_updates(
         );
     }
 
-    let updates: Value = update_resp
-        .json()
-        .await
-        .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+    let updates: Value = update_resp.json().await.map_err(|e| e.to_string())?;
     let current_versions: Value = match current_res {
         Ok(r) if r.status().is_success() => r
             .json()
@@ -732,7 +729,7 @@ pub async fn download_curseforge_files(
     let failed = failed_count.load(std::sync::atomic::Ordering::Relaxed);
     let done = done_count.load(std::sync::atomic::Ordering::Relaxed);
     Ok(json!({
-        "success": true,
+        "success": failed == 0,
         "downloaded": done.saturating_sub(failed),
         "failed": failed,
         "total": total

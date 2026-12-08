@@ -1,5 +1,5 @@
 import { store } from "../store";
-import { getBootInfo, ipcInvoke } from "../tauri/client";
+import { getBootInfo, horizonApi } from "../tauri/client";
 import { showToast, t } from "../utils";
 
 let _checkCloudAtStartup: () => Promise<void> = async () => {};
@@ -27,7 +27,7 @@ async function readSettingsDirect(
     file: string
 ): Promise<{ exists: boolean; data: Record<string, unknown> }> {
     try {
-        const res = await ipcInvoke("read-horizon-json", { category: root, file });
+        const res = await horizonApi.readJson(root, file) as any;
         if (res && typeof res.exists === "boolean") {
             return {
                 exists: res.exists,
@@ -47,7 +47,7 @@ export function setupCloud(): void {
 
     const getCoalescedHorizonStatus = (): Promise<any> => {
         if (!_sharedStatusPromise) {
-            _sharedStatusPromise = ipcInvoke("check-horizon-status").finally(() => {
+            _sharedStatusPromise = horizonApi.checkStatus().finally(() => {
                 setTimeout(() => {
                     _sharedStatusPromise = null;
                 }, 2000);
@@ -89,7 +89,7 @@ export function setupCloud(): void {
 
             const status = await getCoalescedHorizonStatus();
             if (status.installed && status.linked && !status.offline) {
-                ipcInvoke("call-horizon", ["--check"]).catch(() => {});
+                horizonApi.call(["--check"]).catch(() => {});
             }
         } catch (e) {
             console.error("[Cloud] Erreur démarrage:", e);

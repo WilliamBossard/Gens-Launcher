@@ -236,54 +236,67 @@ pub async fn cmd_fs_chmod(path: String, mode: Option<Value>) -> Result<Value, St
 }
 
 #[tauri::command]
-pub fn cmd_hash_buffer(
+pub async fn cmd_hash_buffer(
     algo: Option<String>,
     buffer_b64: Option<String>,
     buffer: Option<Vec<u8>>,
 ) -> Result<Value, String> {
-    const MAX_HASH_BUFFER_BYTES: usize = 32 * 1024 * 1024;
-    let algo = algo.unwrap_or_else(|| "sha256".into());
-    let bytes = if let Some(b64) = buffer_b64 {
-        if b64.len() > (MAX_HASH_BUFFER_BYTES / 3 + 2) * 4 {
+    tokio::task::spawn_blocking(move || {
+        const MAX_HASH_BUFFER_BYTES: usize = 32 * 1024 * 1024;
+        let algo = algo.unwrap_or_else(|| "sha256".into());
+        let bytes = if let Some(b64) = buffer_b64 {
+            if b64.len() > (MAX_HASH_BUFFER_BYTES / 3 + 2) * 4 {
+                return Ok(
+                    json!({ "success": false, "error": "Buffer trop volumineux (> 32 Mo). Utilisez hash-file." }),
+                );
+            }
+            encoding::base64_decode(&b64)?
+        } else {
+            buffer.unwrap_or_default()
+        };
+        if bytes.len() > MAX_HASH_BUFFER_BYTES {
             return Ok(
                 json!({ "success": false, "error": "Buffer trop volumineux (> 32 Mo). Utilisez hash-file." }),
             );
         }
-        encoding::base64_decode(&b64)?
-    } else {
-        buffer.unwrap_or_default()
-    };
-    if bytes.len() > MAX_HASH_BUFFER_BYTES {
-        return Ok(
-            json!({ "success": false, "error": "Buffer trop volumineux (> 32 Mo). Utilisez hash-file." }),
-        );
-    }
-    match crypto::hash_bytes(&bytes, &algo) {
-        Ok(h) => Ok(json!({ "success": true, "hash": h })),
-        Err(e) => Ok(json!({ "success": false, "error": e })),
-    }
+        match crypto::hash_bytes(&bytes, &algo) {
+            Ok(h) => Ok(json!({ "success": true, "hash": h })),
+            Err(e) => Ok(json!({ "success": false, "error": e })),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn cmd_nbt_parse(data_b64: Option<String>, data: Option<Vec<u8>>) -> Result<Value, String> {
-    const MAX_NBT_INPUT_BYTES: usize = 5 * 1024 * 1024;
-    let bytes = if let Some(b64) = data_b64 {
-        if b64.len() > (MAX_NBT_INPUT_BYTES / 3 + 2) * 4 {
+pub async fn cmd_nbt_parse(
+    data_b64: Option<String>,
+    data: Option<Vec<u8>>,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        const MAX_NBT_INPUT_BYTES: usize = 5 * 1024 * 1024;
+        let bytes = if let Some(b64) = data_b64 {
+            if b64.len() > (MAX_NBT_INPUT_BYTES / 3 + 2) * 4 {
+                return Ok(
+                    json!({ "success": false, "error": "Fichier NBT trop volumineux (> 5 Mo)." }),
+                );
+            }
+            encoding::base64_decode(&b64)?
+        } else {
+            data.unwrap_or_default()
+        };
+        if bytes.len() > MAX_NBT_INPUT_BYTES {
             return Ok(
                 json!({ "success": false, "error": "Fichier NBT trop volumineux (> 5 Mo)." }),
             );
         }
-        encoding::base64_decode(&b64)?
-    } else {
-        data.unwrap_or_default()
-    };
-    if bytes.len() > MAX_NBT_INPUT_BYTES {
-        return Ok(json!({ "success": false, "error": "Fichier NBT trop volumineux (> 5 Mo)." }));
-    }
-    match nbt::parse_nbt(&bytes) {
-        Ok(parsed) => Ok(json!({ "success": true, "data": { "parsed": parsed } })),
-        Err(e) => Ok(json!({ "success": false, "error": e })),
-    }
+        match nbt::parse_nbt(&bytes) {
+            Ok(parsed) => Ok(json!({ "success": true, "data": { "parsed": parsed } })),
+            Err(e) => Ok(json!({ "success": false, "error": e })),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -314,51 +327,63 @@ fn copy_to_sandbox_inner(
 }
 
 #[tauri::command]
-pub fn cmd_copy_image_to_sandbox(
+pub async fn cmd_copy_image_to_sandbox(
     src_path: Option<String>,
     bytes_b64: Option<String>,
     dest_name: Option<String>,
     sub_dir: Option<String>,
 ) -> Value {
-    wrap_success_result(copy_to_sandbox_inner(
-        true, src_path, bytes_b64, dest_name, sub_dir,
-    ))
+    tokio::task::spawn_blocking(move || {
+        wrap_success_result(copy_to_sandbox_inner(
+            true, src_path, bytes_b64, dest_name, sub_dir,
+        ))
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "success": false, "error": e.to_string() }))
 }
 
 #[tauri::command]
-pub fn cmd_copy_file_to_sandbox(
+pub async fn cmd_copy_file_to_sandbox(
     src_path: Option<String>,
     bytes_b64: Option<String>,
     dest_name: Option<String>,
     sub_dir: Option<String>,
 ) -> Value {
-    wrap_success_result(copy_to_sandbox_inner(
-        false, src_path, bytes_b64, dest_name, sub_dir,
-    ))
+    tokio::task::spawn_blocking(move || {
+        wrap_success_result(copy_to_sandbox_inner(
+            false, src_path, bytes_b64, dest_name, sub_dir,
+        ))
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "success": false, "error": e.to_string() }))
 }
 
 #[tauri::command]
-pub fn cmd_bootstrap_storage() -> Result<Value, String> {
-    let root = sandbox::safe_data_dir();
-    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(root.join("instances")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(root.join("locales")).map_err(|e| e.to_string())?;
+pub async fn cmd_bootstrap_storage() -> Result<Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let root = sandbox::safe_data_dir();
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("instances")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("locales")).map_err(|e| e.to_string())?;
 
-    let settings_path = root.join("settings.json");
-    let has_settings_file = settings_path.is_file();
+        let settings_path = root.join("settings.json");
+        let has_settings_file = settings_path.is_file();
 
-    let read_opt = |p: &std::path::Path| -> Value {
-        if !p.is_file() {
-            return Value::Null;
-        }
-        crypto::read_secure_json(&p.to_string_lossy()).unwrap_or(Value::Null)
-    };
+        let read_opt = |p: &std::path::Path| -> Value {
+            if !p.is_file() {
+                return Value::Null;
+            }
+            crypto::read_secure_json(&p.to_string_lossy()).unwrap_or(Value::Null)
+        };
 
-    Ok(json!({
-        "hasSettingsFile": has_settings_file,
-        "settings": read_opt(&settings_path),
-        "instances": read_opt(&root.join("instances.json")),
-        "cfApiKey": read_opt(&root.join("cf_api_key.enc")),
-        "accounts": read_opt(&root.join("accounts.json")),
-    }))
+        Ok(json!({
+            "hasSettingsFile": has_settings_file,
+            "settings": read_opt(&settings_path),
+            "instances": read_opt(&root.join("instances.json")),
+            "cfApiKey": read_opt(&root.join("cf_api_key.enc")),
+            "accounts": read_opt(&root.join("accounts.json")),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

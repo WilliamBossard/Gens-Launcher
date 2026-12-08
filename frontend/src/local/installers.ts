@@ -1,7 +1,7 @@
 import { store } from "../store.js";
 import { verifyNewModCompatibility } from "../ui/ModsUI";
 import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, safeDir, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
-import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { fsUtils, modApi, pathUtils } from "../tauri/client";
 import { renderModsManager } from "./mods";
 
 let _checkModUpdates: (...args: any[]) => any = () => {};
@@ -60,12 +60,7 @@ export function setup(): void {
                   : ["release"];
 
         try {
-            const res = await ipcInvoke("check-mod-updates", {
-                modsDir: modsPath,
-                loaders,
-                gameVersion: inst.version,
-                versionTypes,
-            });
+            const res = await modApi.checkModUpdates(modsPath, loaders, inst.version, versionTypes);
             if (!res?.success) {
                 hideLoading();
                 if (res?.errorCode === "ERR_NO_HASHES") {
@@ -182,7 +177,7 @@ export function setup(): void {
                         throw new Error("Tentative d'écriture de mod hors du dossier mods bloquée.");
                     }
                     const oldPath = path.join(modsPath, path.basename(String(update.oldFile || "")));
-                    const dlRes = await ipcInvoke("download-file-stream", {
+                    const dlRes = await modApi.downloadFileStream({
                         url: dlUrl,
                         destPath: newPath,
                         expectedHash,
@@ -215,7 +210,7 @@ export function setup(): void {
                                         const altName = path.basename(String(altFile?.filename || "")).replace(/[^a-zA-Z0-9._\-+() ]/g, "_");
                                         if (altFile?.url && /^https:\/\//i.test(altFile.url) && altAlgo && altHash && altName.endsWith(".jar")) {
                                             const altPath = path.resolve(modsPath, altName);
-                                            const altDl = await ipcInvoke("download-file-stream", {
+                                            const altDl = await modApi.downloadFileStream({
                                                 url: altFile.url,
                                                 destPath: altPath,
                                                 expectedHash: altHash,

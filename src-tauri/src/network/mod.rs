@@ -7,12 +7,15 @@ mod mojang;
 mod ms_auth;
 mod upload;
 
+pub(crate) use download::{
+    HashVerify, StreamDownloadOpts, get_https_with_validated_redirects, stream_https_to_file,
+};
 pub use download::{download_file_stream, download_mrpack_files};
 pub use modrinth_cf::{
     check_mod_updates, download_curseforge_files, fetch_curseforge, search_modrinth,
 };
 pub use mojang::{fetch_mojang_profile, fetch_mojang_raw_skin, upload_mojang_skin};
-pub use ms_auth::{delete_msa_cache, login_microsoft, refresh_microsoft};
+pub use ms_auth::{delete_msa_cache, login_microsoft, notify_ms_auth_cancel, refresh_microsoft};
 pub use upload::{approve_copy_source, save_temp_copy, save_uploaded_bytes};
 #[cfg(test)]
 pub use upload::{is_approved_copy_source, is_valid_image_magic, is_valid_zip_magic};

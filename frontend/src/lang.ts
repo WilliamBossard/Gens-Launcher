@@ -65,15 +65,22 @@ export async function setupLang(): Promise<void> {
 
     const syncReadyPromise = (async () => {
         async function syncLangFile(filePath: string, defaultObj: Record<string, any>) {
-            let current: Record<string, any> = {};
+            const current: Record<string, any> = Object.create(null);
             if (await existsSafe(filePath)) {
                 try {
-                    current = JSON.parse(await fsReadText(filePath));
+                    const parsed = JSON.parse(await fsReadText(filePath));
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                        for (const [k, v] of Object.entries(parsed)) {
+                            if (k !== "__proto__" && k !== "constructor" && k !== "prototype") {
+                                current[k] = v;
+                            }
+                        }
+                    }
                 } catch (e: any) {
                     if (e && e.code !== "ENOENT") console.warn("Ignored error in lang.ts:", e);
                 }
             }
-            const merged = Object.assign({}, defaultObj, current);
+            const merged = Object.assign(Object.create(null), defaultObj, current);
             const dir = pathUtils.dirname(filePath);
             if (!(await existsSafe(dir))) {
                 await fsMkdir(dir, { recursive: true });
@@ -95,7 +102,16 @@ export async function setupLang(): Promise<void> {
         if (await existsSafe(p)) {
             try {
                 const content = await fsReadText(p);
-                store.currentLangObj = JSON.parse(content);
+                const parsed = JSON.parse(content);
+                const safeObj: Record<string, any> = Object.create(null);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    for (const [k, v] of Object.entries(parsed)) {
+                        if (k !== "__proto__" && k !== "constructor" && k !== "prototype") {
+                            safeObj[k] = v;
+                        }
+                    }
+                }
+                store.currentLangObj = safeObj;
                 applyTranslations();
             } catch (e) {
                 console.error("Erreur lecture fichier de langue:", e);

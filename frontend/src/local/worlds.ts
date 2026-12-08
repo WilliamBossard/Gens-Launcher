@@ -1,6 +1,9 @@
 import { store } from "../store.js";
 import { escapeHTML, existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t, yieldUI } from "../utils";
-import { fsUtils, getBootInfo, ipcInvoke, nbtUtils, osUtils, pathUtils } from "../tauri/client";
+import { renderProgressiveList } from "../ui/components/VirtualList";
+import { closeManagedModal, openManagedModal } from "../ui/ModalManager";
+import { archiveApi, fsUtils, getBootInfo, nbtUtils, osUtils, pathUtils } from "../tauri/client";
+import { deleteWorldDatapack, listWorldDatapacks, toggleWorldDatapack } from "./datapacks";
 
 let _backupSingleWorld: (...args: any[]) => any = () => {};
 export function backupSingleWorld(...args: any[]): any {
@@ -142,8 +145,7 @@ export function setup(): void {
         const listDiv = document.getElementById("worlds-list");
         if (!listDiv) return;
         listDiv.innerHTML = `<div class="u-s233">${t("msg_loading", "Chargement...")}</div>`;
-        const modal = document.getElementById("modal-worlds");
-        if (modal) modal.style.display = "flex";
+        openManagedModal("modal-worlds");
         if (!(await existsSafe(savesDir))) {
             listDiv.innerHTML = `<div class="u-s233">${t("msg_no_worlds", "Aucun monde trouvé.")}</div>`;
             return;
@@ -209,11 +211,13 @@ export function setup(): void {
                     <span class="u-s237">${t("lbl_created", "Créé le : ")}${created} | ${t("lbl_played", "Joué le : ")}${modified}</span>
                 </div>
                 <div class="u-s238">
+                    <button class="btn-secondary btn-world-datapacks u-s121" data-folder="${safeF}">${t("btn_datapacks", "Datapacks")}</button>
                     <button class="btn-secondary btn-restore-world u-s239" data-folder="${safeF}">${t("btn_restore", "Restaurer")}</button>
                     <button class="btn-secondary btn-backup-world u-s121" data-folder="${safeF}">${t("btn_world_backup", "Sauvegarder")}</button>
                     <button class="btn-secondary btn-copy-world u-s121" data-folder="${safeF}">${t("btn_world_copy", "Copier")}</button>
                     <button class="btn-secondary btn-delete-world u-s240" data-folder="${safeF}">${t("btn_delete", "Supprimer")}</button>
                 </div>
+                <div class="world-datapacks-panel is-hidden" data-dp-world="${safeF}"></div>
             </div>`;
                 }),
             );
@@ -221,36 +225,82 @@ export function setup(): void {
                 worldCards[i + j] = cards[j];
             }
         }
-        listDiv.innerHTML = worldCards.join("");
-        listDiv.querySelectorAll(".btn-restore-world").forEach((btn) => {
-            const htmlBtn = btn as HTMLElement;
-            htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) openRestoreModal(htmlBtn.dataset.folder);
+        if (!listDiv.dataset.worldsEventsBound) {
+            listDiv.dataset.worldsEventsBound = "1";
+            listDiv.addEventListener("click", (e) => {
+                const target = e.target as HTMLElement | null;
+                const btn = target?.closest("button[data-folder]") as HTMLElement | null;
+                const folder = btn?.dataset.folder;
+                if (!btn || !folder) return;
+                if (btn.classList.contains("btn-world-datapacks")) {
+                    const card = btn.closest(".u-s234");
+                    const panel = card?.querySelector(".world-datapacks-panel") as HTMLElement | null;
+                    if (!panel) return;
+                    if (!panel.classList.contains("is-hidden")) {
+                        panel.classList.add("is-hidden");
+                        return;
+                    }
+                    const renderDpPanel = async () => {
+                        const dps: string[] = await listWorldDatapacks(folder);
+                        panel.classList.remove("is-hidden");
+                        if (dps.length === 0) {
+                            panel.innerHTML = `<div class="u-s233">${escapeHTML(t("msg_no_datapacks", "Aucun datapack dans ce monde."))}</div>`;
+                            return;
+                        }
+                        panel.innerHTML = dps
+                            .map((dp) => {
+                                const enabled = !dp.endsWith(".disabled");
+                                const safeDp = escapeHTML(dp);
+                                return `<div class="mod-item" data-dp-file="${safeDp}">
+                                    <span class="item-name-col ${enabled ? "item-enabled" : "item-disabled"}">${escapeHTML(dp.replace(".disabled", ""))}</span>
+                                    <div class="mod-item-actions">
+                                        <input type="checkbox" ${enabled ? "checked" : ""} class="dp-toggle-cb">
+                                        <button class="btn-secondary item-delete-btn dp-del-btn">X</button>
+                                    </div>
+                                </div>`;
+                            })
+                            .join("");
+                        panel.querySelectorAll(".dp-toggle-cb").forEach((cb) => {
+                            cb.addEventListener("change", async (ev) => {
+                                const input = ev.target as HTMLInputElement;
+                                const file = (input.closest("[data-dp-file]") as HTMLElement | null)?.dataset.dpFile;
+                                if (!file) return;
+                                await toggleWorldDatapack(folder, file, input.checked);
+                                await renderDpPanel();
+                            });
+                        });
+                        panel.querySelectorAll(".dp-del-btn").forEach((delBtn) => {
+                            delBtn.addEventListener("click", async () => {
+                                const file = (delBtn.closest("[data-dp-file]") as HTMLElement | null)?.dataset.dpFile;
+                                if (!file) return;
+                                if (await showCustomConfirm(`${t("msg_delete_confirm", "Supprimer ce datapack ?")} (${file})`, true)) {
+                                    await deleteWorldDatapack(folder, file);
+                                    await renderDpPanel();
+                                }
+                            });
+                        });
+                    };
+                    renderDpPanel();
+                } else if (btn.classList.contains("btn-restore-world")) openRestoreModal(folder);
+                else if (btn.classList.contains("btn-backup-world")) backupSingleWorld(folder);
+                else if (btn.classList.contains("btn-copy-world")) copySingleWorld(folder);
+                else if (btn.classList.contains("btn-delete-world")) deleteSingleWorld(folder);
             });
-        });
-        listDiv.querySelectorAll(".btn-backup-world").forEach((btn) => {
-            const htmlBtn = btn as HTMLElement;
-            htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) backupSingleWorld(htmlBtn.dataset.folder);
-            });
-        });
-        listDiv.querySelectorAll(".btn-copy-world").forEach((btn) => {
-            const htmlBtn = btn as HTMLElement;
-            htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) copySingleWorld(htmlBtn.dataset.folder);
-            });
-        });
-        listDiv.querySelectorAll(".btn-delete-world").forEach((btn) => {
-            const htmlBtn = btn as HTMLElement;
-            htmlBtn.addEventListener("click", () => {
-                if (htmlBtn.dataset.folder) deleteSingleWorld(htmlBtn.dataset.folder);
-            });
-        });
+        }
+        renderProgressiveList(
+            listDiv,
+            worldCards,
+            (html: string) => {
+                const tpl = document.createElement("div");
+                tpl.innerHTML = html.trim();
+                return (tpl.firstElementChild as HTMLElement) || tpl;
+            },
+            { batchSize: 25 },
+        );
     };
 
     _closeWorldsModal = () => {
-        const modal = document.getElementById("modal-worlds");
-        if (modal) modal.style.display = "none";
+        closeManagedModal("modal-worlds");
     };
 
     _copySingleWorld = async (folderName: string) => {
@@ -328,7 +378,7 @@ export function setup(): void {
         showLoading(t("msg_backup", "Création de la sauvegarde..."));
         await yieldUI();
         try {
-            const res = await ipcInvoke("compress-folder", { src, dest: zipPath });
+            const res = await archiveApi.compressFolder(src, zipPath);
             if (res && !res.success) throw new Error(res.error || "Erreur de compression inconnue");
             showToast(t("msg_world_backedup", "Sauvegarde créée dans le dossier 'backups' !"), "success");
         } catch (e: any) {
@@ -353,14 +403,21 @@ export function setup(): void {
             if (modal) modal.style.display = "flex";
             return;
         }
-        const backupFiles = await fs.promises.readdir(backupDir);
-        const backupsObj: Array<{ name: string; mtime: number; size: number; mtimeDate: Date }> = [];
-        for (const f of backupFiles) {
-            if (f.startsWith(`${folderName}_backup_`) && f.endsWith(".zip")) {
-                const s = await fs.promises.stat(path.join(backupDir, f));
-                backupsObj.push({ name: f, mtime: s.mtime.getTime(), size: s.size, mtimeDate: s.mtime });
-            }
-        }
+        const backupFiles = (await fs.promises.readdir(backupDir)).filter(
+            (f: string) => f.startsWith(`${folderName}_backup_`) && f.endsWith(".zip"),
+        );
+        const backupsObj = (
+            await Promise.all(
+                backupFiles.map(async (f: string) => {
+                    try {
+                        const s = await fs.promises.stat(path.join(backupDir, f));
+                        return { name: f, mtime: s.mtime.getTime(), size: s.size, mtimeDate: s.mtime };
+                    } catch {
+                        return null;
+                    }
+                }),
+            )
+        ).filter((b): b is { name: string; mtime: number; size: number; mtimeDate: Date } => b !== null);
         backupsObj.sort((a, b) => b.mtime - a.mtime);
         if (backupsObj.length === 0) {
             listDiv.innerHTML = `<div class="u-s233">${t("msg_no_backups", "Aucune sauvegarde trouvée pour ce monde.")}</div>`;
@@ -425,7 +482,7 @@ export function setup(): void {
             const tmpExtractDir = path.join(savesDir, "_restore_tmp_" + stamp);
             const oldBackupDir = path.join(savesDir, "_restore_old_" + stamp);
             try {
-                const exRes = await ipcInvoke("extract-zip", { zipPath, destDir: tmpExtractDir });
+                const exRes = await archiveApi.extractZip(zipPath, tmpExtractDir);
                 if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur d'extraction ZIP");
                 let extractedWorld = path.join(tmpExtractDir, folderName);
                 let isDirect = false;

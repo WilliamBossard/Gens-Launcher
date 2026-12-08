@@ -163,3 +163,50 @@ export function showE2EKeyPromptModal(
         });
     });
 }
+
+const _modalStack: string[] = [];
+let _escapeBound = false;
+
+export function getActiveManagedModal(): string | null {
+    return _modalStack.length > 0 ? _modalStack[_modalStack.length - 1] : null;
+}
+
+export function openManagedModal(
+    modalId: string,
+    displayMode: "block" | "flex" = "flex",
+    options?: { replaceTop?: boolean },
+): void {
+    const top = getActiveManagedModal();
+    if (options?.replaceTop && top && top !== modalId) {
+        closeManagedModal(top);
+    }
+    const modal = document.getElementById(modalId);
+    if (modal) {
+        modal.style.display = displayMode;
+        const existingIdx = _modalStack.indexOf(modalId);
+        if (existingIdx !== -1) _modalStack.splice(existingIdx, 1);
+        _modalStack.push(modalId);
+    }
+    if (!_escapeBound && typeof document !== "undefined") {
+        _escapeBound = true;
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                const active = getActiveManagedModal();
+                if (active) closeManagedModal(active);
+            }
+        });
+    }
+}
+
+export function closeManagedModal(modalId = ""): void {
+    const id = modalId || getActiveManagedModal();
+    if (!id) return;
+    const modal = document.getElementById(id);
+    if (modal) {
+        modal.style.display = "none";
+    }
+    const idx = _modalStack.lastIndexOf(id);
+    if (idx !== -1) {
+        _modalStack.splice(idx, 1);
+    }
+}

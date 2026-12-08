@@ -57,7 +57,7 @@ The architecture strictly separates privileged native operations from the UI acr
 
 Compiled natively (Rust edition 2024, LTO + strip, ~11 MB binary) with Tokio async I/O:
 
-- **`main.rs` & `commands.rs`**: Application entry point. Initializes Tauri v2, system tray, single-instance plugin, `--auto-launch=` handling, `AppState`, typed `#[tauri::command]` handlers, and async IPC dispatch (`ipc_invoke` / `ipc_send`).
+- **`main.rs` & `commands/`**: Application entry point. Initializes Tauri v2, system tray, single-instance plugin, `--auto-launch=` handling, `AppState`, and typed `#[tauri::command]` handlers.
 - **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`) & `game_validation.rs`**: Modular native Minecraft launch engine (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper, Mojang OS/arch rules, concurrent SHA-1 verified downloads, Java scanner, async SHA-256 verified Adoptium JRE installer, and strict JVM/URL/override validators.
 - **`sandbox.rs` & `fs_ops.rs`**: Sandboxed filesystem service enforcing both lexical boundaries and canonical `realpath` symlink/junction checks, UNC path blocking, renderer denylist, and atomic file writes.
 - **`network/` (`mod.rs`, `apis.rs`, `download.rs`, `ms_auth.rs`, `upload.rs`)**: Streaming HTTPS downloads (`reqwest` + `rustls` + `tokio::fs`), Microsoft Device Code OAuth2, Mojang profile/skin proxy, Modrinth/CurseForge APIs, and Magic Bytes upload validation.
@@ -65,10 +65,10 @@ Compiled natively (Rust edition 2024, LTO + strip, ~11 MB binary) with Tokio asy
 - **`crypto.rs`**: Windows DPAPI (direct FFI to `crypt32.dll`), native macOS Keychain / Linux Secret Service keyring support (with transparent fallback), decryption of legacy Electron `safeStorage:` (`Local State`), **PBKDF2 (600,000 iterations) + AES-256-GCM**, and O(1)-memory 64 KiB streaming file hashing.
 - **`updater.rs`**: Native auto-updater compatible with `electron-updater` manifests (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) with mandatory SHA-512 verification and Linux APT `.deb` support.
 
-### 2. The Tauri IPC Client (`frontend/src/tauri/client.ts`)
+### 2. Modular Tauri API Layer (`frontend/src/tauri/`)
 
-- Exposes typed TypeScript wrappers over Tauri v2 (`__TAURI__.core.invoke` / `__TAURI__.event.listen`), with no global `window.api` bridge.
-- Enforces static IPC whitelists (`VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, `VALID_RECEIVE_CHANNELS`).
+- Exposes typed domain APIs (`api.ts`: `horizonApi`, `gameApi`, `instanceApi`, `authApi`, `javaApi`, `modApi`, `archiveApi`, `updaterApi`, `appApi`) and utilities (`core.ts`, `fs.ts`, `path.ts`, `system.ts`, `security.ts`) over Tauri v2 (`@tauri-apps/api`), re-exported by `client.ts` with no legacy `window.api` or Electron channel shim.
+- Enforces the static incoming event whitelist (`VALID_RECEIVE_CHANNELS` via `ipcOn`).
 - Scopes encrypted JSON writes (`writeSecureJson`) exclusively to `accounts.json` and `cf_api_key.enc`.
 - Rewrites local asset paths via `convertFileSrc` (`asset://`) scoped to `$APPDATA/GensLauncher/**`.
 

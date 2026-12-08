@@ -49,10 +49,14 @@ export function setupNews(): void {
 
             const newsController = new AbortController();
             const newsTimeout = setTimeout(() => newsController.abort(new Error("Timeout")), 5000);
-            const res = await fetch("https://launchercontent.mojang.com/v2/news.json", {
-                signal: newsController.signal,
-            });
-            clearTimeout(newsTimeout);
+            let res: Response;
+            try {
+                res = await fetch("https://launchercontent.mojang.com/v2/news.json", {
+                    signal: newsController.signal,
+                });
+            } finally {
+                clearTimeout(newsTimeout);
+            }
             if (!res.ok) throw new Error(`News HTTP ${res.status}`);
             const data = await res.json();
 

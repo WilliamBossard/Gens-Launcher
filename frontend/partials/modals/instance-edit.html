@@ -8,20 +8,24 @@
           Paramètres de l'instance
         </div>
         <div class="settings-layout">
-          <div class="settings-sidebar">
+          <div class="settings-sidebar" role="tablist">
             <div
               id="tab-btn-general"
               class="settings-tab active"
+              role="tab"
+              tabindex="0"
               data-i18n="tab_gen"
             >
               Général
             </div>
-            <div id="tab-btn-mods" class="settings-tab" data-i18n="tab_mods">
+            <div id="tab-btn-mods" class="settings-tab" role="tab" tabindex="0" data-i18n="tab_mods">
               Mods
             </div>
             <div
               id="tab-btn-shaders"
               class="settings-tab"
+              role="tab"
+              tabindex="0"
               data-i18n="tab_shaders"
             >
               Shaders
@@ -29,6 +33,8 @@
             <div
               id="tab-btn-resourcepacks"
               class="settings-tab"
+              role="tab"
+              tabindex="0"
               data-i18n="tab_resourcepacks"
             >
               Packs de Textures
@@ -36,6 +42,8 @@
             <div
               id="tab-btn-servers"
               class="settings-tab"
+              role="tab"
+              tabindex="0"
               data-i18n="tab_servers"
             >
               Serveurs
@@ -43,14 +51,19 @@
             <div
               id="tab-btn-backups"
               class="settings-tab"
+              role="tab"
+              tabindex="0"
               data-i18n="tab_backups"
             >
               Sauvegardes
             </div>
-            <div id="tab-btn-java" class="settings-tab" data-i18n="tab_java">
+            <div id="tab-btn-java" class="settings-tab" role="tab" tabindex="0" data-i18n="tab_java">
               Configuration
             </div>
-            <div id="tab-btn-notes" class="settings-tab" data-i18n="tab_notes">
+            <div id="tab-btn-logs" class="settings-tab" role="tab" tabindex="0" data-i18n="tab_logs">
+              Logs &amp; Config
+            </div>
+            <div id="tab-btn-notes" class="settings-tab" role="tab" tabindex="0" data-i18n="tab_notes">
               Notes
             </div>
           </div>
@@ -528,6 +541,14 @@
               id="edit-jvmargs"
               placeholder="-XX:HeapDumpPath=... "
             />
+          </div>
+
+          <div id="tab-logs" class="settings-content">
+            <div class="u-s071">
+              <select id="edit-log-config-select" class="u-s323"></select>
+              <button type="button" id="btn-save-log-config" class="btn-secondary is-hidden" data-i18n="btn_save_options_file">Enregistrer options.txt</button>
+            </div>
+            <textarea id="edit-log-config-viewer" class="u-s140" readonly></textarea>
           </div>
 
           <div id="tab-notes" class="settings-content">

@@ -1,6 +1,6 @@
 import { ACHIEVEMENTS, checkAchievement } from "./achievements";
 import { store } from "./store";
-import { fsUtils, ipcInvoke, pathUtils } from "./tauri/client";
+import { appApi, fsUtils, pathUtils } from "./tauri/client";
 import { existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t } from "./utils";
 
 let _openStatsModal: (...args: any[]) => any = () => {};
@@ -336,7 +336,7 @@ export function setupStats(): void {
             getCacheInfoAsync(),
             cacheStale
                 ? (async () => {
-                      const folderRes = await ipcInvoke("get-folder-size", store.dataDir).catch(() => null);
+                      const folderRes = await appApi.getFolderSize(store.dataDir).catch(() => null);
                       if (folderRes?.success && typeof folderRes.bytes === "number") {
                           return folderRes.bytes;
                       }

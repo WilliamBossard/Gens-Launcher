@@ -813,5 +813,18 @@
   "horizon_selective_global_off_badge": "Option globale désactivée",
   "horizon_selective_global_off_notice": "Activez d'abord « Sauvegarde sélective par instance » dans Paramètres → Horizon pour que ce profil soit appliqué.",
   "horizon_selective_need_v143_notice": "Mettez à jour Horizon vers la v1.4.3+ puis activez « Sauvegarde sélective par instance » dans Paramètres → Horizon.",
-  "ph_search_mods": "Rechercher des mods..."
+  "ph_search_mods": "Rechercher des mods...",
+  "horizon_rollbacks_title": "Snapshots Rollback locaux",
+  "horizon_btn_list_rollbacks": "Lister les rollbacks disponibles",
+  "horizon_confirm_rollback": "Restaurer le snapshot rollback pour",
+  "horizon_e2e_placeholder": "Passphrase E2E (min. 12 car. ou vide = auto)",
+  "btn_datapacks": "Datapacks",
+  "msg_no_datapacks": "Aucun datapack dans ce monde.",
+  "btn_pick_version": "Choisir une version",
+  "msg_mp_update_diff": "Mise à jour du modpack",
+  "msg_no_results": "Aucun résultat.",
+  "tab_logs": "Logs & Config",
+  "btn_save_options_file": "Enregistrer options.txt",
+  "modal_export_mrpack": "Export Modrinth (.mrpack)",
+  "txt_export_mrpack_desc": "Exporte un modpack standard Modrinth (modrinth.index.json + overrides)."
 }

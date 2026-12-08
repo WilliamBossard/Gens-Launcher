@@ -1136,3 +1136,16 @@
             transition: none;
             animation: none;
         }
+        .btn-pick-mod-ver {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 7px 8px;
+            min-width: 30px;
+        }
+        .catalog-ver-select {
+            max-width: 135px;
+            padding: 6px 8px;
+            font-size: 0.82rem;
+            border-radius: 6px;
+        }

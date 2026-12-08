@@ -1,6 +1,6 @@
 import { store } from "../store.js";
 import { existsSafe, hideLoading, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, t, updateLoadingPercent, yieldUI } from "../utils";
-import { fsUtils, getBootInfo, ipcInvoke, ipcOn, pathUtils } from "../tauri/client";
+import { archiveApi, copyFileToSandbox, fsUtils, getBootInfo, instanceApi, ipcOn, modApi, pathUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
 import { renderUI, updateIconCache } from "../ui/InstancesUI";
 import { writeInstanceMetaForCloud } from "../launch/launchUI";
@@ -28,7 +28,7 @@ async function ensureZipInSandbox(zipPath: string): Promise<{ path: string; isTe
     const isInSandbox = r.startsWith(s + (s.endsWith(sep) ? "" : sep)) || r === s;
     if (isInSandbox) return { path: zipPath, isTemp: false };
     const destName = "temp_mrpack_import_" + Date.now() + ".mrpack";
-    const res = await ipcInvoke("copy-file-to-sandbox", { srcPath: zipPath, destName });
+    const res = await copyFileToSandbox(zipPath, destName);
     if (!res?.success) {
         throw new Error((res?.error) || "Impossible de copier le fichier dans le sandbox.");
     }
@@ -52,7 +52,7 @@ async function downloadMrpackFilesViaRust(
         updateLoadingPercent(pct, `${t("msg_dl_mods_pack", "Téléchargement des mods")} (${done}/${tot})...`);
     });
     try {
-        const res = await ipcInvoke("download-mrpack-files", {
+        const res = await modApi.downloadMrpackFiles({
             instDir,
             files: filtered,
             blockedRoots,
@@ -78,7 +78,7 @@ export function setup(): void {
             const sandboxZip = await ensureZipInSandbox(packPath);
             let exRes: any;
             try {
-                exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip.path, destDir: tempExtractDir });
+                exRes = await archiveApi.extractZip(sandboxZip.path, tempExtractDir);
             } finally {
                 if (sandboxZip.isTemp) {
                     try {
@@ -120,11 +120,11 @@ export function setup(): void {
             await fs.promises.mkdir(modsDir, { recursive: true });
             const BLOCKED_OVERRIDE_ROOTS = ["saves", "resourcepacks", "gens", "instance.json", "instance.lock"];
             const processOverrides = async (folderName: string) => {
-                await ipcInvoke("copy-filtered-overrides", {
-                    srcDir: path.join(tempExtractDir, folderName),
-                    destDir: instDir,
-                    blockedNames: BLOCKED_OVERRIDE_ROOTS,
-                });
+                await instanceApi.copyFilteredOverrides(
+                    path.join(tempExtractDir, folderName),
+                    instDir,
+                    BLOCKED_OVERRIDE_ROOTS,
+                );
             };
             try {
                 await processOverrides("overrides");
@@ -182,7 +182,7 @@ export function setup(): void {
             const sandboxZip = await ensureZipInSandbox(packPath);
             let exRes: any;
             try {
-                exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip.path, destDir: tempExtractDir });
+                exRes = await archiveApi.extractZip(sandboxZip.path, tempExtractDir);
             } finally {
                 if (sandboxZip.isTemp) {
                     try {
@@ -266,11 +266,11 @@ export function setup(): void {
             if (!(await existsSafe(instDir))) await fs.promises.mkdir(instDir, { recursive: true });
             const BLOCKED_OVERRIDE_ROOTS = ["saves", "resourcepacks", "gens", "instance.json", "instance.lock"];
             const processOverrides = async (folderName: string) => {
-                await ipcInvoke("copy-filtered-overrides", {
-                    srcDir: path.join(tempExtractDir, folderName),
-                    destDir: instDir,
-                    blockedNames: BLOCKED_OVERRIDE_ROOTS,
-                });
+                await instanceApi.copyFilteredOverrides(
+                    path.join(tempExtractDir, folderName),
+                    instDir,
+                    BLOCKED_OVERRIDE_ROOTS,
+                );
             };
             await processOverrides("overrides");
             await processOverrides("client-overrides");

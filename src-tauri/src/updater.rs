@@ -2,13 +2,9 @@
 //! (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) and Linux APT `.deb` updates.
 //! Enables seamless Electron -> Rust upgrades and Rust -> Rust updates with SHA-512 verification.
 
-use crate::encoding::base64_encode;
-use crate::game_validation::{
-    ALLOWED_DOWNLOAD_DOMAINS, assert_allowed_https_url, is_allowed_domain,
-};
+use crate::game_validation::{ALLOWED_DOWNLOAD_DOMAINS, assert_allowed_https_url};
 use crate::horizon::is_semver_newer;
-use crate::sandbox::{rename_with_retry, safe_data_dir};
-use futures_util::StreamExt;
+use crate::sandbox::safe_data_dir;
 use reqwest::Client;
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
@@ -18,10 +14,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
-use tokio::io::AsyncWriteExt;
 
 const REPO_BASE: &str = "https://github.com/WilliamBossard/Gens-Launcher/releases/latest/download";
 const API_LATEST: &str =
@@ -50,6 +45,7 @@ struct PendingUpdate {
 pub struct UpdateManager {
     auto_download: AtomicBool,
     user_confirmed: AtomicBool,
+    download_in_flight: AtomicBool,
     #[cfg(target_os = "linux")]
     deb_already_installed: AtomicBool,
     pending: Mutex<Option<PendingUpdate>>,
@@ -61,6 +57,7 @@ impl UpdateManager {
         Self {
             auto_download: AtomicBool::new(false),
             user_confirmed: AtomicBool::new(false),
+            download_in_flight: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             deb_already_installed: AtomicBool::new(false),
             pending: Mutex::new(None),
@@ -204,7 +201,11 @@ impl UpdateManager {
             let safe_file_name = std::path::Path::new(&info.path)
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or(&info.path)
+                .map(|s| s.trim())
+                .filter(|s| {
+                    !s.is_empty() && !s.contains("..") && !s.contains('/') && !s.contains('\\')
+                })
+                .unwrap_or("Gens-Launcher-Update")
                 .to_string();
             let download_url = if info.path.starts_with("https://") {
                 info.path.clone()
@@ -301,6 +302,20 @@ impl UpdateManager {
         if Self::is_deb_package_installation() {
             return;
         }
+        if self
+            .download_in_flight
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        struct ResetFlag<'a>(&'a AtomicBool);
+        impl Drop for ResetFlag<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = ResetFlag(&self.download_in_flight);
         let pending = self.pending.lock().ok().and_then(|g| g.clone());
         let Some(upd) = pending else {
             let _ = app.opener().open_url(
@@ -333,95 +348,66 @@ impl UpdateManager {
             return Err("Empreinte SHA-512 manquante dans le manifeste de mise à jour.".into());
         }
 
+        let _ = http;
         let updates_dir = safe_data_dir().join("updates");
         fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
         let dest_path = updates_dir.join(&upd.file_name);
-        let tmp_path = dest_path.with_extension(format!("tmp.{}", std::process::id()));
 
-        let resp = http
-            .get(&upd.download_url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("HTTP {}", resp.status()));
-        }
-        // Re-verify final URL host after HTTP redirects (e.g. GitHub -> release-assets.githubusercontent.com)
-        if let Some(final_host) = resp.url().host_str()
-            && (resp.url().scheme() != "https"
-                || !is_allowed_domain(final_host, ALLOWED_DOWNLOAD_DOMAINS))
-        {
-            return Err(format!(
-                "Redirection vers un domaine non autorisé bloquée ({}).",
-                final_host
-            ));
-        }
-        let total = resp.content_length().unwrap_or(upd.expected_size);
-        if total > MAX_UPDATE_BYTES {
-            return Err("Fichier de mise à jour trop volumineux.".into());
-        }
-
-        let mut file = tokio::fs::File::create(&tmp_path)
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut hasher = Sha512::new();
-        let mut received: u64 = 0;
-        let mut last_emit = Instant::now();
-        let mut stream = resp.bytes_stream();
-
-        while let Some(chunk_res) = stream.next().await {
-            let chunk = match chunk_res {
-                Ok(c) => c,
-                Err(e) => {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&tmp_path).await;
-                    return Err(e.to_string());
-                }
-            };
-            received = received.saturating_add(chunk.len() as u64);
-            if received > MAX_UPDATE_BYTES {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err("Taille maximale dépassée.".into());
-            }
-            if let Err(e) = file.write_all(&chunk).await {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(e.to_string());
-            }
-            hasher.update(&chunk);
-            if last_emit.elapsed() >= Duration::from_millis(120) {
-                last_emit = Instant::now();
-                let pct = if total > 0 {
-                    ((received as f64 / total as f64) * 100.0)
-                        .min(100.0)
-                        .round() as u64
-                } else {
-                    0
-                };
+        let mut on_prog = |_received: u64, total: u64, pct: u64| {
+            if total > 0 {
                 let _ = app.emit("update-progress", pct);
             }
-        }
-        file.flush().await.map_err(|e| e.to_string())?;
-        drop(file);
-
-        let actual_b64 = base64_encode(&hasher.finalize());
-        if actual_b64 != upd.expected_sha512_b64.trim() {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err("Échec de vérification SHA-512 de la mise à jour !".into());
-        }
-
-        let tmp_owned = tmp_path.clone();
-        let dest_owned = dest_path.clone();
-        tokio::task::spawn_blocking(move || rename_with_retry(&tmp_owned, &dest_owned))
-            .await
-            .map_err(|e| e.to_string())??;
+        };
+        crate::network::stream_https_to_file(
+            crate::network::StreamDownloadOpts {
+                url: &upd.download_url,
+                dest: &dest_path,
+                allowed_domains: Some(ALLOWED_DOWNLOAD_DOMAINS),
+                require_hash_on_multi_tenant: true,
+                verify: crate::network::HashVerify::Sha512Base64(&upd.expected_sha512_b64),
+                max_bytes: if upd.expected_size > 0 {
+                    upd.expected_size.min(MAX_UPDATE_BYTES)
+                } else {
+                    MAX_UPDATE_BYTES
+                },
+                check_content_length: false,
+                abort_flag: None,
+            },
+            Some(&mut on_prog),
+        )
+        .await?;
         if let Ok(mut guard) = self.downloaded_path.lock() {
             *guard = Some(dest_path);
         }
         let _ = app.emit("update-progress", 100);
         let _ = app.emit("update-downloaded", json!({ "version": upd.version }));
         Ok(())
+    }
+
+    fn verify_downloaded_sha512(&self, path: &std::path::Path) -> bool {
+        let expected_b64 = self
+            .pending
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.expected_sha512_b64.clone()))
+            .unwrap_or_default();
+        if expected_b64.is_empty() {
+            return false;
+        }
+        let Ok(mut file) = fs::File::open(path) else {
+            return false;
+        };
+        let mut hasher = Sha512::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            match std::io::Read::read(&mut file, &mut buf) {
+                Ok(0) => break,
+                Ok(n) => hasher.update(&buf[..n]),
+                Err(_) => return false,
+            }
+        }
+        let actual_b64 = crate::encoding::base64_encode(&hasher.finalize());
+        actual_b64 == expected_b64
     }
 
     pub fn restart_and_install(&self, app: &AppHandle) {
@@ -436,13 +422,17 @@ impl UpdateManager {
             }
             if let Ok(appimage_path) = std::env::var("APPIMAGE")
                 && let Some(downloaded) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
+                && self.verify_downloaded_sha512(&downloaded)
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&downloaded, fs::Permissions::from_mode(0o755));
                 let target = PathBuf::from(&appimage_path);
                 let replaced = fs::rename(&downloaded, &target)
                     .or_else(|_| {
-                        fs::copy(&downloaded, &target)?;
+                        let staged = target.with_extension(format!("tmp.{}", std::process::id()));
+                        fs::copy(&downloaded, &staged)?;
+                        let _ = fs::set_permissions(&staged, fs::Permissions::from_mode(0o755));
+                        fs::rename(&staged, &target)?;
                         let _ = fs::remove_file(&downloaded);
                         Ok::<_, std::io::Error>(())
                     })
@@ -464,8 +454,9 @@ impl UpdateManager {
         {
             if let Some(installer) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
                 && installer.is_file()
+                && self.verify_downloaded_sha512(&installer)
+                && std::process::Command::new(&installer).spawn().is_ok()
             {
-                let _ = std::process::Command::new(&installer).spawn();
                 app.exit(0);
             }
             app.restart();
@@ -475,6 +466,7 @@ impl UpdateManager {
         {
             if let Some(pkg) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
                 && pkg.is_file()
+                && self.verify_downloaded_sha512(&pkg)
             {
                 let _ = app
                     .opener()
@@ -506,15 +498,23 @@ impl UpdateManager {
                 );
                 let mut parts: Vec<String> = Vec::new();
                 if !has_key {
-                    let key_bytes = http
+                    let key_resp = http
                         .get("https://williambossard.github.io/Gens-Launcher/public.key")
                         .timeout(Duration::from_secs(15))
                         .send()
                         .await
-                        .map_err(|e| e.to_string())?
-                        .bytes()
-                        .await
                         .map_err(|e| e.to_string())?;
+                    if !key_resp.status().is_success() {
+                        return Ok(
+                            json!({ "success": false, "error": format!("Téléchargement public.key HTTP {}", key_resp.status()) }),
+                        );
+                    }
+                    let key_bytes = key_resp.bytes().await.map_err(|e| e.to_string())?;
+                    if key_bytes.len() > 64 * 1024 {
+                        return Ok(
+                            json!({ "success": false, "error": "public.key dépasse la taille maximale autorisée." }),
+                        );
+                    }
                     let mut h = Sha256::new();
                     h.update(&key_bytes);
                     let actual = crate::encoding::hex_encode(&h.finalize());

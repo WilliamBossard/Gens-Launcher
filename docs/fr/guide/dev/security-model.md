@@ -13,7 +13,7 @@ La conception de Gens-Launcher repose sur le principe de **Défense en Profondeu
 ## 1. Isolation WebView Native et Exposition Scellée
 
 - **Aucun runtime Node.js dans l'UI :** Le frontend s'exécute dans la WebView native du système sans accès direct au système de fichiers, aux variables d'environnement ni au shell.
-- **Liste blanche IPC statique (`frontend/src/tauri/client.ts`) :** Seuls les canaux déclarés dans `VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS` et `VALID_RECEIVE_CHANNELS` peuvent être invoqués.
+- **Commandes Tauri typées & liste blanche d'événements (`frontend/src/tauri/`) :** Les APIs par domaine (`api.ts`, `fs.ts`, `system.ts`, `security.ts`) invoquent directement les commandes Rust `#[tauri::command]`, et seuls les événements déclarés dans `VALID_RECEIVE_CHANNELS` (`client.ts`) peuvent être écoutés.
 - **Protocole `asset://` confiné (`tauri.conf.json`) :** L'accès aux fichiers locaux via `asset://` est strictement limité à `$APPDATA/GensLauncher/**`.
 
 ---
@@ -76,5 +76,6 @@ La persistance des jetons suit les recommandations NIST et OWASP :
 ## 5. Durcissement JVM, Téléchargements et Imports
 
 - **Garde arguments JVM & lancement (`game_validation.rs`) :** Bloque les options JVM dangereuses (`-javaagent`, `-agentlib`, `-XX:OnOutOfMemoryError`, `--add-opens`, `-Djava.security.policy`, etc.) ainsi que les flags Minecraft sensibles (`--accessToken`, `--proxyHost`).
-- **Listes blanches HTTPS :** Tous les téléchargements imposent `https:` et des domaines autorisés ; les hôtes multi-locataires (`github.com`, `gitlab.com`) exigent une vérification de hash.
+- **Listes blanches HTTPS & garde de redirection :** Tous les téléchargements imposent `https:` et des redirections validées (`no_redirect_client()` côté Rust, `CheckRedirect` anti-SSRF/anti-downgrade côté Go Horizon) ; les hôtes multi-locataires (`github.com`, `gitlab.com`) exigent une vérification de hash.
 - **Vérification binaire Magic Bytes (`network/upload.rs`) :** Les images et archives importées sont validées à la fois par extension et par signature binaire (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) avant d'entrer dans le sandbox.
+- **Capabilities, Sandbox & Intégrité Updater :** `capabilities/default.json` exclut `opener:default` pour forcer le passage par les commandes Rust ; `sandbox.rs` protège `updates/`, `java/`, `runtime/` et les secrets `bin/`, tout en utilisant `symlink_metadata` contre la traversée de liens symboliques ; `updater.rs` re-vérifie le SHA-512 avant exécution.

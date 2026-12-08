@@ -2,7 +2,7 @@ import { updateRPC } from "../discord";
 import { store } from "../store";
 import { showE2EKeyPromptModal } from "../ui/ModalManager";
 import { escapeHTML, existsSafe, safeDir, safeWriteJSONAsync, sysLog, t, yieldUI } from "../utils";
-import { fsUtils, getBootInfo, ipcInvoke, ipcOn, ipcSend, osUtils, pathUtils, writeSecureJson } from "../tauri/client";
+import { authApi, fsUtils, gameApi, getBootInfo, horizonApi, instanceApi, ipcOn, javaApi, modApi, osUtils, pathUtils, writeSecureJson } from "../tauri/client";
 import { renderAccountManager, updateAccountDropdown } from "../ui/AccountUI";
 import { horizonOpFailed } from "../ui/cloudActions";
 import { fetchLoaderVersions, renderUI } from "../ui/InstancesUI";
@@ -26,7 +26,7 @@ async function checkJavaCached(javaPath: string): Promise<any> {
     if (cached && now - cached.ts < JAVA_CHECK_TTL_MS && !cached.res?.err) {
         return cached.res;
     }
-    const res = await ipcInvoke("check-java", javaPath);
+    const res = await javaApi.check(javaPath) as any;
     if (res && !res.err) {
         _javaCheckCache.set(javaPath, { res, ts: now });
     }
@@ -49,7 +49,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
     if (store.activeInstances.has(inst.name) || (store.activeInstances.size > 0 && !store.globalSettings.multiInstance)) {
         try {
             const targetToStop = store.activeInstances.has(inst.name) ? inst.name : Array.from(store.activeInstances)[0];
-            await ipcInvoke("force-stop-game", targetToStop);
+            await gameApi.forceStop(targetToStop);
             if (ui.showToast) ui.showToast(t("msg_force_stop_sent", "Tentative d'arrêt forcé envoyée."), "info");
         } catch (e) {
             console.error(e);
@@ -75,7 +75,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             if (inst.disableHorizon) {
                 sysLog(`[HORIZON] Sync ignorée pour "${inst.name}" (désactivée).`);
             } else if (cloudPrefs.autoSync) {
-                const horizonStatus = await ipcInvoke("check-horizon-status");
+                const horizonStatus = await horizonApi.checkStatus() as any;
                 if (horizonStatus.installed && horizonStatus.linked) {
                     const preSyncSnapshot = {
                         version: inst.version,
@@ -88,14 +88,14 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         ui.setAutoStatusText(t("msg_cloud_sync", "Vérification du Cloud..."));
                     }
                     store._isManualHorizon = false;
-                    let syncRes = await ipcInvoke("call-horizon", ["--sync", safeDir(inst.name)]);
+                    let syncRes = await horizonApi.call(["--sync", safeDir(inst.name)]) as any;
                     const errCode = (syncRes?.lastJson as any)?.errorCode;
                     if (horizonOpFailed(syncRes) && (errCode === "E2E_KEY_REQUIRED" || errCode === "E2E_KEY_MISMATCH")) {
                         const enteredPass = await showE2EKeyPromptModal(errCode, t);
                         if (enteredPass) {
-                            const setRes = await ipcInvoke("horizon:set-e2e-key", { passphrase: enteredPass });
+                            const setRes = await horizonApi.setE2eKey(enteredPass) as any;
                             if (setRes?.success) {
-                                syncRes = await ipcInvoke("call-horizon", ["--sync", safeDir(inst.name)]);
+                                syncRes = await horizonApi.call(["--sync", safeDir(inst.name)]) as any;
                             } else if (ui.showToast) {
                                 ui.showToast(setRes?.error || "Erreur E2E", "error");
                             }
@@ -143,11 +143,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         if (ui.addSystemLog) ui.addSystemLog(`${t("msg_launching", "Lancement de ")}${escapeHTML(inst.name)}...`);
 
         try {
-            const injected = await ipcInvoke("inject-default-instance-files", {
-                instanceDir: instancePath,
-                overwrite: false,
-                includeServers: false,
-            });
+            const injected = await instanceApi.injectDefaultFiles(instancePath, false, false);
             if (injected) sysLog("Injection du profil options.txt par défaut.");
         } catch (_) {}
 
@@ -259,7 +255,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
         if (!validInstanceJava) {
             jPath = getBootInfo().platform === "win32" ? "javaw" : "java";
-            const localJava = await ipcInvoke("find-managed-java", { major: requiredJava }).catch(() => null);
+            const localJava = await javaApi.findManaged(requiredJava).catch(() => null);
 
             if (localJava) {
                 jPath = localJava;
@@ -294,7 +290,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 }
                 if (!globalJavaMatched) {
                     try {
-                        const scan = await ipcInvoke("scan-java-versions");
+                        const scan = await javaApi.scan() as any;
                         const candidates = scan?.success && Array.isArray(scan.paths) ? scan.paths : [];
                         const BATCH_SIZE = 4;
                         for (let b = 0; b < candidates.length; b += BATCH_SIZE) {
@@ -395,10 +391,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
         if (inst.servers?.length > 0) {
             try {
-                await ipcInvoke("sync-servers-dat", {
-                    instanceDir: instancePath,
-                    servers: inst.servers,
-                });
+                await instanceApi.syncServersDat(instancePath, inst.servers);
             } catch (e) {
                 sysLog("Erreur de sync serveur: " + e, true);
             }
@@ -420,7 +413,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             let sessionValid = tokenIsFresh;
             if (!sessionValid) {
                 try {
-                    const refreshRes = await ipcInvoke("refresh-microsoft", acc.mclcAuth.meta.msaCacheKey);
+                    const refreshRes = await authApi.refreshMicrosoft(acc.mclcAuth.meta.msaCacheKey) as any;
                     if (refreshRes.success && refreshRes.access_token) {
                         acc.mclcAuth.access_token = refreshRes.access_token;
                         if (!acc.mclcAuth.meta) acc.mclcAuth.meta = {};
@@ -449,7 +442,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 if (ui.showMsModal) ui.showMsModal();
 
                 try {
-                    const result = await ipcInvoke("login-microsoft");
+                    const result = await authApi.loginMicrosoft() as any;
                     if (result.success) {
                         acc.mclcAuth = result.auth;
                         acc.name = result.auth.name;
@@ -493,7 +486,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
         let effectiveFastSizeOnly = Boolean(store.globalSettings.fastSizeOnly);
         try {
-            const hSettings = await ipcInvoke("get-horizon-settings");
+            const hSettings = await horizonApi.getSettings() as any;
             if (hSettings && hSettings.verifyIntegrityOnLaunch === true) {
                 effectiveFastSizeOnly = false;
             }
@@ -547,7 +540,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                             : t("msg_install_quilt", "Installation de Quilt..."),
                     );
                 }
-                opts.version.custom = await ipcInvoke("ensure-loader-profile", {
+                opts.version.custom = await gameApi.ensureLoaderProfile({
                     instanceDir: instancePath,
                     loader: inst.loader,
                     mcVersion: inst.version,
@@ -595,7 +588,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
 
             let prep: any = null;
             try {
-                prep = await ipcInvoke("prepare-forge-installer", {
+                prep = await gameApi.prepareForgeInstaller({
                     instanceDir: instancePath,
                     loader: inst.loader,
                     mcVersion: inst.version,
@@ -636,7 +629,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         }
                     });
                     try {
-                        const dlRes = await ipcInvoke("download-file-stream", {
+                        const dlRes = await modApi.downloadFileStream({
                             url: downloadUrl,
                             destPath: installerPath,
                             expectedHash: expectedSha1,
@@ -676,7 +669,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                         ui.setStatusText(t("msg_install_forge", "Installation de {0} (Patientez quelques minutes)...").replace("{0}", inst.loader));
                     }
                     try {
-                        const res = await ipcInvoke("run-forge-installer", {
+                        const res = await gameApi.runForgeInstaller({
                             javaPath: javaToTest,
                             installerPath,
                             rootPath: instancePath,
@@ -692,7 +685,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                             opts.forge = installerPath;
                         } else {
                             sysLog("Installation Forge terminée.");
-                            const postPrep = await ipcInvoke("prepare-forge-installer", {
+                            const postPrep = await gameApi.prepareForgeInstaller({
                                     instanceDir: instancePath,
                                     loader: inst.loader,
                                     mcVersion: inst.version,
@@ -723,7 +716,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
         updateRPC(inst);
 
         if (isOffline) {
-            const hasLibs = await ipcInvoke("has-instance-libraries", { instanceDir: instancePath }).catch(() => false);
+            const hasLibs = await gameApi.hasInstanceLibraries(instancePath).catch(() => false);
             if (!hasLibs) {
                 sysLog("Premier lancement en mode hors-ligne détecté (pas de librairies). Annulation.", true);
                 if (ui.showToast) {
@@ -747,7 +740,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             opts.quickPlay = extraOpts.quickPlay;
         }
         sysLog("Démarrage du processus MCLC...");
-        ipcSend("launch-game", opts);
+        gameApi.launch(opts);
     } finally {
         _launchingInstances.delete(inst.name);
     }

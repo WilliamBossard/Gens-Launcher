@@ -4,10 +4,11 @@ import { clearConsoleLogBuffer, resetLogLineCount, updateLaunchButton } from "..
 import { store } from "../store";
 import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, isPathInsideDir, isSafeIconDataUri, pathToFileUrl, resolveHorizonFilePath, safeDir, safeWriteJSONAsync, sameFolderSlug, sameFsPath, showCustomConfirm, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { getCachedScreenshot as _getCachedScreenshotImpl, invalidateScreenshotCache, sortSemverDesc } from "./instances/InstanceHelpers";
-import { copyFileToSandbox, copyImageToSandbox, fsUtils, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils } from "../tauri/client";
+import { appApi, copyFileToSandbox, copyImageToSandbox, fsUtils, gameApi, getFilePath, horizonApi, instanceApi, ipcOn, pathUtils, shellUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
 import { applyTheme } from "./theme";
 import { closeModal, handleInstanceDoubleClick, toggleCategory } from "../uiCore";
+import { closeManagedModal, openManagedModal } from "./ModalManager";
 import { horizonOpFailed, horizonScheduleCloudRefresh } from "./cloudActions";
 import { checkModpackUpdate } from "./ModsUI";
 import { scanJavaVersions } from "./SettingsUI";
@@ -325,7 +326,6 @@ export function setupInstances(): void {
         const isNewInstance = store.selectedInstanceIdx !== i;
         store.selectedInstanceIdx = i;
         const inst = store.allInstances[i];
-        if (isNewInstance) invalidateScreenshotCache(inst.name);
         $("action-panel").style.opacity = "1";
         $("action-panel").style.pointerEvents = "auto";
         $("panel-title").textContent = inst.name;
@@ -419,7 +419,7 @@ export function setupInstances(): void {
         const instFolder = path.join(store.instancesRoot, safeDir(inst.name));
         let resolvedIcon = inst.icon;
         if (!resolvedIcon || resolvedIcon === "") {
-            const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+            const foundIcon = await instanceApi.findIcon(instFolder).catch(() => null);
             if (foundIcon?.path) {
                 resolvedIcon = pathToFileUrl(foundIcon.path.replace(/\\/g, "/"));
             } else {
@@ -436,7 +436,7 @@ export function setupInstances(): void {
         const selBadge = $("edit-horizon-selective-badge");
         const selNotice = $("edit-horizon-selective-notice");
         if (selSelect) {
-            Promise.all([ipcInvoke("get-horizon-settings"), ipcInvoke("check-horizon-status")])
+            Promise.all([horizonApi.getSettings(), horizonApi.checkStatus()])
                 .then(([hSettings, hStatus]) => {
                     const v = String(hStatus?.localVersion || "").replace(/^v/i, "").split(/[-+]/)[0].trim();
                     const [maj = 0, min = 0, pat = 0] = v ? v.split(".").map((n: string) => parseInt(n, 10) || 0) : [0, 0, 0];
@@ -523,7 +523,7 @@ export function setupInstances(): void {
             btnModsTab.style.display = "block";
         }
         switchTab(targetTab);
-        $("modal-edit").style.display = "flex";
+        openManagedModal("modal-edit");
         document.querySelectorAll("#modal-edit .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
@@ -606,7 +606,7 @@ export function setupInstances(): void {
         document.querySelectorAll("#modal-edit .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
-        closeModal("modal-edit");
+        closeManagedModal("modal-edit");
         store.pendingIconPath = null;
     };
 
@@ -693,11 +693,7 @@ export function setupInstances(): void {
         safeWriteJSONAsync(store.instanceFile, store.allInstances);
         sysLog(`[INSTANCE] Nouvelle instance créée : "${newInst.name}" (${newInst.loader} ${newInst.version})`);
         if (store.allInstances.length >= 5 && checkAchievement) checkAchievement("architect");
-        await ipcInvoke("inject-default-instance-files", {
-                instanceDir: destFolder,
-                overwrite: true,
-                includeServers: true,
-            })
+        await instanceApi.injectDefaultFiles(destFolder, true, true)
             .catch(() => false);
         try {
             await fs.promises.writeFile(path.join(destFolder, "instance.json"), JSON.stringify(newInst, null, 2));
@@ -714,11 +710,7 @@ export function setupInstances(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return;
         const destFolder = path.join(store.instancesRoot, safeDir(inst.name));
-        const success = await ipcInvoke("inject-default-instance-files", {
-                instanceDir: destFolder,
-                overwrite: true,
-                includeServers: true,
-            })
+        const success = await instanceApi.injectDefaultFiles(destFolder, true, true)
             .catch(() => false);
         if (success) {
             showToast(t("msg_options_injected", "Profil par défaut injecté avec succès !"), "success");
@@ -793,7 +785,7 @@ export function setupInstances(): void {
                         }
                         if (store.horizonActive && safeNewName !== safeOldName) {
                             await writeInstanceMetaForCloud(inst);
-                            const uploadRes = await ipcInvoke("call-horizon", ["--upload", safeNewName]);
+                            const uploadRes = await horizonApi.call(["--upload", safeNewName]);
                             if (horizonOpFailed(uploadRes)) {
                                 showToast(
                                     t(
@@ -803,11 +795,8 @@ export function setupInstances(): void {
                                     "error",
                                 );
                             } else {
-                                await ipcInvoke("call-horizon", ["--sync", "--delete", safeOldName]);
-                                await ipcInvoke("rename-horizon-instance", {
-                                        oldSafeName: safeOldName,
-                                        newSafeName: safeNewName,
-                                    })
+                                await horizonApi.call(["--sync", "--delete", safeOldName]);
+                                await horizonApi.renameInstance(safeOldName, safeNewName)
                                     .catch(() => false);
                             }
                         }
@@ -847,7 +836,7 @@ export function setupInstances(): void {
         const selSelectSave = $("edit-horizon-selective-profile") as HTMLSelectElement | null;
         if (selSelectSave && !selSelectSave.disabled) {
             try {
-                const hSettings = await ipcInvoke("get-horizon-settings");
+                const hSettings = await horizonApi.getSettings();
                 const profiles = { ...(hSettings?.selectiveProfiles || {}) };
                 if (selSelectSave.value && selSelectSave.value !== "FULL") {
                     profiles[inst.name] = selSelectSave.value;
@@ -863,7 +852,7 @@ export function setupInstances(): void {
                 } else {
                     delete profiles[inst.name];
                 }
-                await ipcInvoke("save-horizon-settings", { selectiveProfiles: profiles });
+                await horizonApi.saveSettings({ selectiveProfiles: profiles });
             } catch (_) {}
         }
         const editVersionEl = $("edit-mc-version");
@@ -919,10 +908,7 @@ export function setupInstances(): void {
 
         const _cleanOldIconFiles = async (exceptExt = ""): Promise<void> => {
             const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
-            await ipcInvoke("clean-instance-icons", {
-                    instanceDir: instFolder,
-                    exceptExt: exceptExt || null,
-                })
+            await instanceApi.cleanIcons(instFolder, exceptExt || null)
                 .catch(() => 0);
         };
 
@@ -963,7 +949,7 @@ export function setupInstances(): void {
             if (e && e.code !== "ENOENT") console.warn("Ignored error in InstancesUI.ts:", e);
         }
         if (iconWasChanged && inst._hasDesktopShortcut) {
-            ipcInvoke("create-desktop-shortcut", { instanceName: inst.name, iconPath: inst.icon })
+            appApi.createDesktopShortcut(inst.name, inst.icon)
                 .then((res: any) => {
                     if (res?.success) showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
                 })
@@ -976,7 +962,7 @@ export function setupInstances(): void {
             showCustomConfirm(t("msg_rename_shortcut_confirm", "L'instance a été renommée. Mettre à jour le raccourci bureau ?")).then(
                 async (confirmed) => {
                     if (confirmed) {
-                        await ipcInvoke("delete-desktop-shortcut", { instanceName: oldInstName });
+                        await appApi.deleteDesktopShortcut(oldInstName);
                         let iconPathToUse = inst.icon;
                         if (!iconPathToUse || iconPathToUse.startsWith("data:image/svg+xml")) {
                             const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
@@ -985,10 +971,7 @@ export function setupInstances(): void {
                                 iconPathToUse = "file:///" + encodeURI(pngPath.replace(/\\/g, "/"));
                             }
                         }
-                        const res = await ipcInvoke("create-desktop-shortcut", {
-                            instanceName: inst.name,
-                            iconPath: iconPathToUse,
-                        });
+                        const res = await appApi.createDesktopShortcut(inst.name, iconPathToUse);
                         if (res?.success) {
                             showToast(t("msg_shortcut_updated", "Raccourci bureau mis à jour !"), "success");
                         }
@@ -1036,7 +1019,7 @@ export function setupInstances(): void {
             if (await fs.promises.exists(oldPath)) {
                 let copyOk = false;
                 try {
-                    const dupRes = await ipcInvoke("duplicate-instance-folder", { srcPath: oldPath, destPath: newPath });
+                    const dupRes = await instanceApi.duplicateFolder(oldPath, newPath);
                     if (dupRes?.success) copyOk = true;
                 } catch (_) {}
                 if (!copyOk) {
@@ -1088,10 +1071,7 @@ export function setupInstances(): void {
             showLoading(`${baseMsg}${detail}`, pct);
         });
         try {
-            const res = await ipcInvoke("verify-repair-instance", {
-                instanceDir,
-                version: inst.version || "",
-            });
+            const res = await gameApi.verifyRepairInstance(instanceDir, inst.version || "");
             if (res?.success) {
                 const checked = res.checked ?? 0;
                 const corrupted = res.corruptedRemoved ?? 0;
@@ -1160,10 +1140,28 @@ export function setupInstances(): void {
             applyTheme();
             renderUI();
             safeWriteJSONAsync(store.instanceFile, store.allInstances);
+            const instFolder = path.join(store.instancesRoot, safeName);
+            try {
+                if (await fs.promises.exists(instFolder)) {
+                    await fs.promises.rm(instFolder, { recursive: true, force: true });
+                }
+                invalidateScreenshotCache(instName);
+                if (hasShortcut) {
+                    appApi.deleteDesktopShortcut(instName).catch((e: any) => console.warn("Erreur raccourci:", e));
+                }
+                sysLog(`[INSTANCE] Instance "${instName}" et ses fichiers ont été supprimés avec succès.`);
+            } catch (localErr: any) {
+                sysLog(`[FALLBACK] Impossible de supprimer le dossier de ${instName}: ${localErr.message}`, true);
+                showToast(t("msg_err_del_running", "Impossible de supprimer le dossier complet. Le dossier est peut-être verrouillé."), "error");
+                store.allInstances.splice(instIdx, 0, inst);
+                safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                renderUI();
+                return;
+            }
             if (deleteCloudToo) {
                 try {
                     showToast(t("horizon_cloud_deleting", "Suppression du Cloud en cours..."), "info");
-                    await ipcInvoke("call-horizon", ["--sync", "--delete", safeName]);
+                    await horizonApi.call(["--sync", "--delete", safeName]);
                     if (horizonScheduleCloudRefresh) {
                         await horizonScheduleCloudRefresh({ refreshQuota: true });
                     }
@@ -1174,23 +1172,6 @@ export function setupInstances(): void {
                         "warn",
                     );
                 }
-            }
-            const instFolder = path.join(store.instancesRoot, safeName);
-            try {
-                if (await fs.promises.exists(instFolder)) {
-                    await fs.promises.rm(instFolder, { recursive: true, force: true });
-                }
-                invalidateScreenshotCache(instName);
-                if (hasShortcut) {
-                    ipcInvoke("delete-desktop-shortcut", { instanceName: instName }).catch((e: any) => console.warn("Erreur raccourci:", e));
-                }
-                sysLog(`[INSTANCE] Instance "${instName}" et ses fichiers ont été supprimés avec succès.`);
-            } catch (localErr: any) {
-                sysLog(`[FALLBACK] Impossible de supprimer le dossier de ${instName}: ${localErr.message}`, true);
-                showToast(t("msg_err_del_running", "Impossible de supprimer le dossier complet. Le dossier est peut-être verrouillé."), "error");
-                store.allInstances.splice(instIdx, 0, inst);
-                safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                renderUI();
             }
         }
     };
@@ -1292,7 +1273,7 @@ export function setupInstances(): void {
         if (inst.icon && isSafeIconDataUri(inst.icon)) {
             iconSrc = inst.icon;
         } else {
-            const foundIcon = await ipcInvoke("find-instance-icon", { instanceDir: instFolder }).catch(() => null);
+            const foundIcon = await instanceApi.findIcon(instFolder).catch(() => null);
             if (foundIcon?.path) {
                 const mtime = foundIcon.mtimeMs || Date.now();
                 const expectedUrl = pathToFileUrl(foundIcon.path);
@@ -1302,7 +1283,12 @@ export function setupInstances(): void {
                 if (!inst.icon || (inst.icon !== iconSrc && inst.icon !== expectedUrl && !inst.icon.startsWith(expectedUrl))) {
                     inst.icon = expectedUrl;
                 }
-            } else if (inst.icon?.startsWith("file://")) {
+            } else if (
+                inst.icon?.startsWith("file://") ||
+                inst.icon?.startsWith("asset://") ||
+                inst.icon?.startsWith("http://asset.localhost/") ||
+                inst.icon?.startsWith("https://asset.localhost/")
+            ) {
                 console.warn(`[Icon] Icône stale réinitialisée pour "${inst.name}" : ${inst.icon}`);
                 inst.icon = "";
                 iconSrc = fallbackIcon;
@@ -1315,6 +1301,17 @@ export function setupInstances(): void {
     function bindInstancesContainerEvents(container: HTMLElement): void {
         if (_instancesContainerBound || !container) return;
         _instancesContainerBound = true;
+        container.addEventListener(
+            "error",
+            (e) => {
+                const img = e.target as HTMLImageElement | null;
+                if (!img?.classList?.contains("instance-icon") || img.dataset.fallbackApplied === "1") return;
+                img.dataset.fallbackApplied = "1";
+                const fb = img.dataset.fallback;
+                if (fb && img.src !== fb) img.src = fb;
+            },
+            true,
+        );
         container.addEventListener("click", (e) => {
             const target = e.target as HTMLElement | null;
             const card = target?.closest(".instance-card") as HTMLElement | null;
@@ -1363,6 +1360,22 @@ export function setupInstances(): void {
                 dropInstanceOnGroup(e, header.dataset.group || "");
             }
         });
+        container.addEventListener("keydown", (e) => {
+            const card = (e.target as HTMLElement | null)?.closest(".instance-card") as HTMLElement | null;
+            if (!card) return;
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                const idx = parseInt(card.dataset.index || "0", 10);
+                selectInstance(idx);
+            } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                const cards = Array.from(container.querySelectorAll(".instance-card")) as HTMLElement[];
+                const pos = cards.indexOf(card);
+                if (pos !== -1) {
+                    const next = cards[e.key === "ArrowRight" ? pos + 1 : pos - 1];
+                    next?.focus();
+                }
+            }
+        });
     }
 
     let _lastJumpListKey = "";
@@ -1370,7 +1383,6 @@ export function setupInstances(): void {
         const container = $("instances-container");
         if (!container) return;
         bindInstancesContainerEvents(container);
-        container.innerHTML = "";
         if (store.allInstances.length === 0) {
             container.innerHTML = `
             <div class="u-s244">
@@ -1423,11 +1435,46 @@ export function setupInstances(): void {
                 }
             });
         }
+        const renderKey = Object.entries(groups)
+            .map(([g, list]) => `${g}:${list.map((it) => `${it.originalIndex}|${it.name}|${it.version}|${it.loader}|${it._cachedIconSrc || ""}|${it._hasDesktopShortcut ? 1 : 0}`).join(",")}`)
+            .join(";");
+        if (container.dataset.renderKey === renderKey && container.querySelector(".instance-card")) {
+            const isAnyRunning = store.activeInstances.size > 0;
+            container.querySelectorAll(".instance-card").forEach((el: Element) => {
+                const card = el as HTMLElement;
+                const idx = Number(card.dataset.index);
+                const inst = store.allInstances[idx];
+                if (!inst) return;
+                const isActive = store.selectedInstanceIdx === idx;
+                const isPhantom = inst.version === "...";
+                const isRunning = store.activeInstances.has(inst.name);
+                const isLockedByMulti = isAnyRunning && !isRunning && !store.globalSettings.multiInstance;
+                card.classList.toggle("active", isActive);
+                card.classList.toggle("is-phantom", isPhantom);
+                card.classList.toggle("is-locked", isLockedByMulti);
+                card.draggable = !isLockedByMulti;
+                const prog = card.querySelector(".progress-circle-container");
+                if (prog) prog.classList.toggle("is-visible", isPhantom);
+                const existingBadge = card.querySelector(".u-s249");
+                if (isRunning && !existingBadge) {
+                    const badge = document.createElement("div");
+                    badge.className = "u-s249";
+                    badge.textContent = t("lbl_running", "En cours");
+                    card.prepend(badge);
+                } else if (!isRunning && existingBadge) {
+                    existingBadge.remove();
+                }
+            });
+            return;
+        }
+        container.dataset.renderKey = renderKey;
+        container.innerHTML = "";
+
         let fullHtml = "";
         for (const g in groups) {
             const safeGroup = g === defaultGroup ? "" : g;
             const escapedGroupAttr = escapeHTML(safeGroup);
-            const isCollapsed = store.globalSettings.collapsedGroups?.[g];
+            const isCollapsed = Boolean(store.globalSettings.collapsedGroups?.[safeGroup]);
             let html = `<div class="category-header category-header-flex"
                 data-group="${escapedGroupAttr}"
             >
@@ -1445,17 +1492,22 @@ export function setupInstances(): void {
                 const lockedClass = isLockedByMulti ? "is-locked" : "";
                 const fallbackIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
 
+                const isSafeRemoteOrAsset = (src: string) =>
+                    src.startsWith("https://") ||
+                    src.startsWith("asset://") ||
+                    src.startsWith("http://asset.localhost/") ||
+                    src.startsWith("https://asset.localhost/");
                 const rawIconSrc =
                     inst._cachedIconSrc && isSafeIconDataUri(inst._cachedIconSrc)
                         ? inst._cachedIconSrc
-                        : inst._cachedIconSrc && !inst._cachedIconSrc.startsWith("data:")
+                        : inst._cachedIconSrc && isSafeRemoteOrAsset(inst._cachedIconSrc)
                           ? inst._cachedIconSrc
                           : fallbackIcon;
                 const iconSrc = escapeHTML(rawIconSrc);
                 const safeName = escapeHTML(inst.name);
                 const safeVersion = escapeHTML(inst.version);
                 const safeLoader = escapeHTML(inst.loader);
-                const runningBadge = isRunning ? `<div class="u-s249">${t("lbl_running", "En cours")}</div>` : "";
+                const runningBadge = isRunning ? `<div class="u-s249">${escapeHTML(t("lbl_running", "En cours"))}</div>` : "";
                 const shortcutBadge = inst._hasDesktopShortcut
                     ? `<div class="shortcut-badge u-s250" title="Raccourci bureau créé">
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
@@ -1463,6 +1515,9 @@ export function setupInstances(): void {
                     : "";
                 html += `
                 <div class="instance-card instance-card-rel ${isActive} ${phantomClass} ${lockedClass}"
+                    role="button"
+                    tabindex="0"
+                    aria-label="${safeName}"
                     data-index="${inst.originalIndex}"
                     data-slug="${escapeHTML(safeDir(inst.name))}"
                     draggable="${isLockedByMulti ? "false" : "true"}"
@@ -1475,30 +1530,19 @@ export function setupInstances(): void {
                     ${shortcutBadge}
                     <img src="${iconSrc}" class="instance-icon" data-fallback="${escapeHTML(fallbackIcon)}">
                     <div class="instance-name">${safeName}</div>
-                    <div class="instance-version u-s251">${isPhantom ? t("lbl_restoring", "Restauration...") : safeVersion + " (" + safeLoader + ")"}</div>
+                    <div class="instance-version u-s251">${isPhantom ? escapeHTML(t("lbl_restoring", "Restauration...")) : safeVersion + " (" + safeLoader + ")"}</div>
                 </div>`;
             });
             html += "</div>";
             fullHtml += html;
         }
         container.innerHTML = fullHtml;
-
-        container.querySelectorAll(".instance-icon[data-fallback]").forEach((el: Element) => {
-            const img = el as HTMLImageElement;
-            img.addEventListener("error", () => {
-                if (img.dataset.fallbackApplied === "1") return;
-                img.dataset.fallbackApplied = "1";
-                const fb = img.dataset.fallback;
-                if (fb && img.src !== fb) img.src = fb;
-            });
-        });
         if (store.allInstances.length > 0) {
             const recent = [...store.allInstances].sort((a, b) => (Number(b.lastPlayed) || 0) - (Number(a.lastPlayed) || 0)).slice(0, 3);
             const jumpKey = recent.map((i) => i.name).join("\0");
             if (jumpKey !== _lastJumpListKey) {
                 _lastJumpListKey = jumpKey;
-                ipcSend(
-                    "update-jump-list",
+                appApi.updateJumpList(
                     recent.map((i) => ({ name: i.name })),
                 );
             }
@@ -1520,6 +1564,52 @@ export function setupInstances(): void {
         if (tabId === "tab-shaders" && renderShadersManager) renderShadersManager();
         if (tabId === "tab-resourcepacks" && renderResourcePacksManager) renderResourcePacksManager();
         if (tabId === "tab-servers" && renderServersManager) renderServersManager();
+        if (tabId === "tab-logs") {
+            const sel = document.getElementById("edit-log-config-select") as HTMLSelectElement | null;
+            const viewer = document.getElementById("edit-log-config-viewer") as HTMLTextAreaElement | null;
+            const saveBtn = document.getElementById("btn-save-log-config") as HTMLButtonElement | null;
+            const inst = store.selectedInstanceIdx !== null ? store.allInstances[store.selectedInstanceIdx] : null;
+            if (sel && viewer && inst) {
+                const instDir = path.join(store.instancesRoot, safeDir(inst.name));
+                (async () => {
+                    const files: string[] = [];
+                    if (await existsSafe(path.join(instDir, "options.txt"))) files.push("options.txt");
+                    for (const sub of ["logs", "crash-reports"]) {
+                        const subDir = path.join(instDir, sub);
+                        if (await existsSafe(subDir)) {
+                            const list = await fs.promises.readdir(subDir).catch(() => []);
+                            list.filter((f: string) => f.endsWith(".log") || f.endsWith(".txt"))
+                                .slice(0, 15)
+                                .forEach((f: string) => files.push(`${sub}/${f}`));
+                        }
+                    }
+                    sel.innerHTML = files.map((f) => `<option value="${escapeHTML(f)}">${escapeHTML(f)}</option>`).join("");
+                    const loadSelected = async () => {
+                        const chosen = sel.value;
+                        if (!chosen) {
+                            viewer.value = "";
+                            if (saveBtn) saveBtn.classList.add("is-hidden");
+                            return;
+                        }
+                        const full = path.join(instDir, chosen);
+                        const txt = await fs.promises.readFile(full, "utf-8").catch(() => "");
+                        viewer.value = txt.length > 100000 ? txt.slice(-100000) : txt;
+                        const isEditable = chosen === "options.txt";
+                        viewer.readOnly = !isEditable;
+                        if (saveBtn) saveBtn.classList.toggle("is-hidden", !isEditable);
+                    };
+                    sel.onchange = loadSelected;
+                    if (saveBtn) {
+                        saveBtn.onclick = async () => {
+                            if (sel.value !== "options.txt") return;
+                            await fs.promises.writeFile(path.join(instDir, "options.txt"), viewer.value);
+                            showToast(t("msg_saved", "Enregistré !"), "success");
+                        };
+                    }
+                    await loadSelected();
+                })();
+            }
+        }
     };
 
     let tooltipEl = $("global-tooltip");
@@ -1663,6 +1753,20 @@ export function setupInstances(): void {
     });
         _processAutoLaunch = (instName: string) => {
             const idx = store.allInstances.findIndex((i) => i.name === instName);
+            if (idx === -1) {
+                store._isAutoLaunch = true;
+                document.body.classList.add("is-auto-launch");
+                const overlay = $("auto-launch-overlay");
+                if (overlay) overlay.style.display = "flex";
+                const notFound = $("auto-not-found-zone");
+                if (notFound) notFound.style.display = "block";
+                const nameEl = $("auto-inst-name");
+                if (nameEl) nameEl.textContent = instName;
+                requestAnimationFrame(() => {
+                    appApi.overlayReady();
+                });
+                return;
+            }
             if (idx !== -1) {
                 store._isAutoLaunch = true;
                 document.body.classList.add("is-auto-launch");
@@ -1676,7 +1780,7 @@ export function setupInstances(): void {
                 }
                 const bgEl = $("auto-bg-screenshot");
                 const rawBgUrl = String(inst._cachedIconSrc || inst.icon || "");
-                if (bgEl && /^(file:\/\/|data:image\/)/i.test(rawBgUrl)) {
+                if (bgEl && /^(file:\/\/|asset:\/\/|https?:\/\/asset\.localhost\/|data:image\/)/i.test(rawBgUrl)) {
                     const safeCssUrl = rawBgUrl.replace(/['"\\()\r\n]/g, (ch) => encodeURIComponent(ch));
                     bgEl.style.backgroundImage = `url('${safeCssUrl}')`;
                     bgEl.style.opacity = "1";
@@ -1699,7 +1803,7 @@ export function setupInstances(): void {
                     accNameEl.textContent = acc ? acc.name : "";
                 }
                 requestAnimationFrame(() => {
-                    ipcSend("overlay-ready");
+                    appApi.overlayReady();
                 });
                 selectInstance(idx);
                 setTimeout(() => {
@@ -1724,7 +1828,7 @@ export function setupInstances(): void {
                 const autoStatus = $("auto-status-text");
                 if (autoStatus) autoStatus.textContent = "Erreur ! Redémarrage...";
                 setTimeout(() => {
-                    ipcSend("relaunch-app");
+                    appApi.relaunchApp();
                 }, 3000);
             }
         };
@@ -1781,7 +1885,7 @@ export function setupInstances(): void {
             if (deleteShortcutItem) deleteShortcutItem.style.display = hasShortcut ? "flex" : "none";
             if (hasShortcut) {
                 const safeShortcutName = inst.name.replace(/[<>:"/\\|?*\r\n\0'"`;$]/g, "").trim().substring(0, 100);
-                ipcInvoke("check-shortcut-exists", { safeName: safeShortcutName }).then((exists: boolean) => {
+                appApi.checkShortcutExists(safeShortcutName).then((exists: boolean) => {
                     if (exists === false && inst._hasDesktopShortcut) {
                         inst._hasDesktopShortcut = false;
                         safeWriteJSONAsync(store.instanceFile, store.allInstances);
@@ -1884,10 +1988,7 @@ export function setupInstances(): void {
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
         const iconPath = await getOrGenerateIconPath(inst);
-        const res = await ipcInvoke("create-desktop-shortcut", {
-            instanceName: inst.name,
-            iconPath,
-        });
+        const res = await appApi.createDesktopShortcut(inst.name, iconPath);
         if (res?.success) {
             inst._hasDesktopShortcut = true;
             safeWriteJSONAsync(store.instanceFile, store.allInstances);
@@ -1902,7 +2003,7 @@ export function setupInstances(): void {
         const inst: any = store.ctxTargetIdx !== null ? store.allInstances[store.ctxTargetIdx] : undefined;
         if (!inst) return;
         $("custom-context-menu").style.display = "none";
-        const res = await ipcInvoke("delete-desktop-shortcut", { instanceName: inst.name });
+        const res = await appApi.deleteDesktopShortcut(inst.name);
         if (res?.success) {
             inst._hasDesktopShortcut = false;
             safeWriteJSONAsync(store.instanceFile, store.allInstances);

@@ -13,7 +13,7 @@ The design of Gens-Launcher is founded on the **Defense in Depth** principle. Mu
 ## 1. Native WebView Isolation & Sealed Exposure
 
 - **Zero Node.js Runtime in UI:** The frontend runs inside the OS WebView with no direct access to the filesystem, environment, or shell.
-- **Static IPC Whitelist (`frontend/src/tauri/client.ts`):** Only channels explicitly listed in `VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, and `VALID_RECEIVE_CHANNELS` can be invoked.
+- **Direct Typed Tauri Commands & Event Whitelist (`frontend/src/tauri/`):** Frontend domain APIs (`api.ts`, `fs.ts`, `system.ts`, `security.ts`) invoke typed `#[tauri::command]` handlers directly, and only events listed in `VALID_RECEIVE_CHANNELS` (`client.ts`) can be listened to.
 - **Scoped Asset Protocol (`tauri.conf.json`):** `asset://` file serving is strictly confined to `$APPDATA/GensLauncher/**`.
 
 ---
@@ -76,5 +76,6 @@ Token persistence conforms to modern NIST and OWASP guidelines:
 ## 5. JVM, Download & Upload Hardening
 
 - **JVM & Launch Argument Guard (`game_validation.rs`):** Blocks dangerous JVM flags (`-javaagent`, `-agentlib`, `-XX:OnOutOfMemoryError`, `--add-opens`, `-Djava.security.policy`, etc.) and sensitive Minecraft flags (`--accessToken`, `--proxyHost`).
-- **HTTPS Domain Allowlists:** Remote downloads enforce `https:` and trusted domains; multi-tenant hosts (`github.com`, `gitlab.com`) require cryptographic hash verification.
+- **HTTPS Domain Allowlists & Redirect Guards:** Remote downloads enforce `https:` and validated redirects (`no_redirect_client()` in Rust, `CheckRedirect` anti-SSRF/anti-downgrade in Go Horizon); multi-tenant hosts (`github.com`, `gitlab.com`) require cryptographic hash verification.
 - **Binary Magic Bytes Verification (`network/upload.rs`):** Uploaded wallpapers, icons, and archives are validated by both extension and binary header signature (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) before entering the sandbox.
+- **Capabilities, Sandbox & Updater Integrity:** `capabilities/default.json` excludes `opener:default` so external URLs/paths always go through Rust validation; `sandbox.rs` protects `updates/`, `java/`, `runtime/`, and legacy `bin/` secrets and uses `symlink_metadata` to prevent symlink traversal; `updater.rs` re-verifies installer SHA-512 immediately before execution.

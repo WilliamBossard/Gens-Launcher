@@ -120,9 +120,7 @@ impl GameManager {
             .and_then(|mut m| m.remove(instance_id));
         if let Some(pid) = pid {
             kill_pid(pid);
-            if let Some(a) = app {
-                let _ = a.emit("mc-close", json!({ "instanceId": instance_id, "code": 0 }));
-            }
+            let _ = app;
             return json!({ "success": true });
         }
         // Fallback: check instance.lock for detached/surviving Java processes
@@ -476,6 +474,9 @@ impl GameManager {
                 legacy_forge_jar = Some(forge_jar_for_legacy);
             }
             custom_json = Some(fw_json);
+            if abort_flag.load(Ordering::SeqCst) {
+                return Err("Lancement annulé.".into());
+            }
         } else if let Some(cust) = ver_custom {
             let p = root
                 .join("versions")
@@ -859,6 +860,9 @@ impl GameManager {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
         {
+            if host.starts_with('-') {
+                return Err("Nom d'hôte serveur invalide (préfixe '-' interdit).".into());
+            }
             args.push("--server".into());
             args.push(host.to_string());
             if let Some(port) = opts.pointer("/server/port") {
@@ -881,6 +885,9 @@ impl GameManager {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
         {
+            if host.starts_with('-') {
+                return Err("Nom d'hôte proxy invalide (préfixe '-' interdit).".into());
+            }
             args.push("--proxyHost".into());
             args.push(host.to_string());
             if let Some(port) = proxy.get("port") {
@@ -953,6 +960,9 @@ impl GameManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        if abort_flag.load(Ordering::SeqCst) {
+            return Err("Lancement annulé.".into());
+        }
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Échec lancement Java ({}): {}", java_exe, e))?;
@@ -986,7 +996,7 @@ impl GameManager {
         let app_log = app.clone();
         let id_log = inst_id.to_string();
         let log_task = tokio::spawn(async move {
-            let mut log_file = if let Some(ref lp) = log_file_path {
+            let mut log_writer = if let Some(ref lp) = log_file_path {
                 if let Some(parent) = lp.parent() {
                     let _ = tokio::fs::create_dir_all(parent).await;
                 }
@@ -996,6 +1006,7 @@ impl GameManager {
                     .open(lp)
                     .await
                     .ok()
+                    .map(tokio::io::BufWriter::new)
             } else {
                 None
             };
@@ -1007,9 +1018,9 @@ impl GameManager {
                     maybe_line = rx.recv() => {
                         match maybe_line {
                             Some(line) => {
-                                if let Some(ref mut f) = log_file {
-                                    let _ = f.write_all(line.as_bytes()).await;
-                                    let _ = f.write_all(b"\n").await;
+                                if let Some(ref mut w) = log_writer {
+                                    let _ = w.write_all(line.as_bytes()).await;
+                                    let _ = w.write_all(b"\n").await;
                                 }
                                 buf_bytes += line.len() + 1;
                                 buf.push(line);
@@ -1025,11 +1036,17 @@ impl GameManager {
                                     let batch = buf.join("\n");
                                     let _ = app_log.emit("mc-data", json!({ "instanceId": id_log, "data": batch }));
                                 }
+                                if let Some(ref mut w) = log_writer {
+                                    let _ = w.flush().await;
+                                }
                                 break;
                             }
                         }
                     }
                     _ = ticker.tick() => {
+                        if let Some(ref mut w) = log_writer {
+                            let _ = w.flush().await;
+                        }
                         if !buf.is_empty() {
                             let batch = buf.join("\n");
                             buf.clear();

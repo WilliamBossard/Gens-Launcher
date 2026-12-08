@@ -167,7 +167,17 @@ document.addEventListener("DOMContentLoaded", () => {
     $("tab-btn-servers")?.addEventListener("click", () => switchTab("tab-servers"));
     $("tab-btn-backups")?.addEventListener("click", () => switchTab("tab-backups"));
     $("tab-btn-java")?.addEventListener("click", () => switchTab("tab-java"));
+    $("tab-btn-logs")?.addEventListener("click", () => switchTab("tab-logs"));
     $("tab-btn-notes")?.addEventListener("click", () => switchTab("tab-notes"));
+    document.querySelectorAll(".settings-tab").forEach((tabEl) => {
+        tabEl.addEventListener("keydown", (e: Event) => {
+            const ke = e as KeyboardEvent;
+            if (ke.key === "Enter" || ke.key === " ") {
+                ke.preventDefault();
+                (tabEl as HTMLElement).click();
+            }
+        });
+    });
     $("btn-edit-icon-upload")?.addEventListener("click", () => {
         openNativeFile(imageDialogOpts(), () => $("edit-icon-upload")?.click(), (p) => previewInstanceIcon({ files: [p], value: "" }));
     });
@@ -215,6 +225,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("btn-close-skin-modal")?.addEventListener("click", () => closeSkinModal());
     $("btn-export-zip-light")?.addEventListener("click", () => doExport("zip_light"));
     $("btn-export-zip-full")?.addEventListener("click", () => doExport("zip_full"));
+    $("btn-export-mrpack")?.addEventListener("click", () => doExport("mrpack"));
     $("btn-close-export-modal")?.addEventListener("click", () => {
         closeModal("modal-export");
     });

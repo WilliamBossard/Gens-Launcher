@@ -4,17 +4,14 @@
 use crate::archive::{extract_tar_privileged, extract_zip_privileged};
 use crate::game_validation::validate_java_executable;
 use crate::sandbox::safe_data_dir;
-use futures_util::StreamExt;
 use reqwest::Client;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
 
 static JAVA_INSTALL_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
@@ -372,39 +369,9 @@ pub async fn install_adoptium_java(
         "tar.gz"
     };
     let archive_path = java_dir.join(format!("{}{}.{}", img_type, version, ext));
-    let tmp_path = archive_path.with_extension(format!("tmp.{}", std::process::id()));
-
-    // Stream directly to disk asynchronously with incremental SHA-256 & real progress events
-    let resp = http.get(link).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Ok(json!({ "success": false, "error": format!("HTTP {}", resp.status()) }));
-    }
-    let total_bytes = resp.content_length().unwrap_or(0);
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut received: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = match chunk_res {
-            Ok(c) => c,
-            Err(e) => {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(e.to_string());
-            }
-        };
-        if let Err(e) = file.write_all(&chunk).await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(e.to_string());
-        }
-        hasher.update(&chunk);
-        received = received.saturating_add(chunk.len() as u64);
-        if !progress_id.is_empty() && last_emit.elapsed() >= Duration::from_millis(120) {
-            last_emit = Instant::now();
+    const ADOPTIUM_DOMAINS: &[&str] = &["github.com", "githubusercontent.com", "adoptium.net"];
+    let mut on_prog = |received: u64, total_bytes: u64, _pct: u64| {
+        if !progress_id.is_empty() {
             let pct = if total_bytes > 0 {
                 ((received as f64 / total_bytes as f64) * 90.0).min(90.0) as u64
             } else {
@@ -420,19 +387,32 @@ pub async fn install_adoptium_java(
                 }),
             );
         }
-    }
-    if let Err(e) = file.flush().await {
-        drop(file);
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(e.to_string());
-    }
-    drop(file);
-
-    let actual = crate::encoding::hex_encode(&hasher.finalize());
-    if !actual.eq_ignore_ascii_case(sha256) {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Ok(json!({ "success": false, "error": "Empreinte SHA-256 Adoptium invalide !" }));
-    }
+    };
+    let (received, total_bytes) = match crate::network::stream_https_to_file(
+        crate::network::StreamDownloadOpts {
+            url: link,
+            dest: &archive_path,
+            allowed_domains: Some(ADOPTIUM_DOMAINS),
+            require_hash_on_multi_tenant: true,
+            verify: crate::network::HashVerify::Hex {
+                algo: "sha256",
+                expected: sha256,
+            },
+            max_bytes: 1024 * 1024 * 1024,
+            check_content_length: false,
+            abort_flag: None,
+        },
+        if progress_id.is_empty() {
+            None
+        } else {
+            Some(&mut on_prog)
+        },
+    )
+    .await
+    {
+        Ok(sizes) => sizes,
+        Err(err) => return Ok(json!({ "success": false, "error": err })),
+    };
 
     let extract_dir = java_dir.join(format!("{}{}", img_type, version));
     let staging_dir = java_dir.join(format!(
@@ -447,7 +427,7 @@ pub async fn install_adoptium_java(
         version,
         std::process::id()
     ));
-    let tmp_c = tmp_path.clone();
+    let tmp_c = archive_path.clone();
     let arch_c = archive_path.clone();
     let ext_c = extract_dir.clone();
     let java_path = tokio::task::spawn_blocking(move || -> Result<String, String> {
@@ -470,7 +450,7 @@ pub async fn install_adoptium_java(
         let had_existing = ext_c.exists();
         if had_existing {
             let _ = fs::remove_dir_all(&backup_dir);
-            if let Err(e) = fs::rename(&ext_c, &backup_dir) {
+            if let Err(e) = crate::sandbox::rename_with_retry(&ext_c, &backup_dir) {
                 let _ = fs::remove_dir_all(&staging_dir);
                 return Err(format!(
                     "Impossible de sauvegarder l'ancien runtime Java: {}",
@@ -478,9 +458,9 @@ pub async fn install_adoptium_java(
                 ));
             }
         }
-        if let Err(e) = fs::rename(&staging_dir, &ext_c) {
+        if let Err(e) = crate::sandbox::rename_with_retry(&staging_dir, &ext_c) {
             if had_existing {
-                let _ = fs::rename(&backup_dir, &ext_c);
+                let _ = crate::sandbox::rename_with_retry(&backup_dir, &ext_c);
             }
             let _ = fs::remove_dir_all(&staging_dir);
             return Err(format!(

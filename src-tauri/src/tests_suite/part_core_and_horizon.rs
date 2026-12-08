@@ -769,3 +769,72 @@ fn test_native_process_pid_checks() {
         &["definitely_not_this_binary.exe"]
     ));
 }
+
+#[test]
+fn test_public_https_and_redirect_guards() {
+    assert!(game_validation::assert_public_https_url("https://piston-meta.mojang.com/v1").is_ok());
+    assert!(game_validation::assert_public_https_url("http://piston-meta.mojang.com/v1").is_err());
+    assert!(game_validation::assert_public_https_url("https://127.0.0.1/file.jar").is_err());
+    assert!(game_validation::assert_public_https_url("https://localhost/file.jar").is_err());
+    assert!(game_validation::assert_public_https_url("https://user:pass@example.com/a").is_err());
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let disallowed = network::get_https_with_validated_redirects(
+            "https://evil.example.com/payload.jar",
+            Some(game_validation::ALLOWED_DOWNLOAD_DOMAINS),
+            true,
+            true,
+        )
+        .await;
+        assert!(disallowed.is_err());
+
+        let missing_hash = network::get_https_with_validated_redirects(
+            "https://github.com/org/repo/releases/download/v1/mod.jar",
+            Some(game_validation::ALLOWED_DOWNLOAD_DOMAINS),
+            true,
+            false,
+        )
+        .await;
+        assert!(missing_hash.is_err());
+    });
+}
+
+#[test]
+fn test_phase1_security_and_unicode_redaction_guards() {
+    let data_dir = sandbox::safe_data_dir();
+    assert!(
+        sandbox::assert_renderer_path_allowed(
+            &data_dir.join("updates").join("setup.exe"),
+            sandbox::AccessMode::Write
+        )
+        .is_err()
+    );
+    assert!(
+        sandbox::assert_renderer_path_allowed(
+            &data_dir.join("updates").join("setup.exe"),
+            sandbox::AccessMode::Delete
+        )
+        .is_err()
+    );
+    assert!(
+        sandbox::assert_renderer_path_allowed(
+            &data_dir.join("bin").join("token_google.json"),
+            sandbox::AccessMode::Read
+        )
+        .is_err()
+    );
+    assert!(
+        sandbox::assert_renderer_path_allowed(
+            &data_dir.join("bin").join(".machine_id"),
+            sandbox::AccessMode::Read
+        )
+        .is_err()
+    );
+
+    // Unicode characters whose lowercase expands/shrinks UTF-8 byte length must never panic
+    let sample = "İstanbul C:\\Users\\Alice\\AppData\\Gens K Suspected mod: ExampleMod (1.0)";
+    let redacted = system::redact_diagnostic_log(sample, "c:\\users\\alice", "ALICE");
+    assert!(redacted.contains("<USER_HOME>"));
+    assert!(!redacted.to_lowercase().contains("\\alice\\"));
+}

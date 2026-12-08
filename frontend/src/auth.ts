@@ -1,5 +1,5 @@
 import { store } from "./store";
-import { ipcSend, openExternalUrl, tauriInvoke, tauriListen, writeSecureJson } from "./tauri/client";
+import { authApi, openExternalUrl, tauriInvoke, tauriListen, writeSecureJson } from "./tauri/client";
 import { copyToClipboard, showToast, t } from "./utils";
 import { checkAchievement } from "./achievements";
 import { closeAccountModal, renderAccountManager, updateAccountDropdown } from "./ui/AccountUI";
@@ -100,12 +100,12 @@ export function setupAuth(): void {
     _openMsDevicePage = () => {
         const uri = _msDeviceVerificationUri;
         const code = _msDeviceUserCode;
-        if (uri && /^https?:\/\//i.test(uri)) openExternalUrl(uri);
+        if (uri && /^https:\/\//i.test(uri)) openExternalUrl(uri);
         else if (code) openExternalUrl(`https://www.microsoft.com/link?otc=${encodeURIComponent(code)}`);
     };
 
     _cancelMsDeviceLogin = () => {
-        ipcSend("cancel-login-microsoft");
+        authApi.cancelLoginMicrosoft();
         closeMicrosoftDeviceModal();
     };
 

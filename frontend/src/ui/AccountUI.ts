@@ -1,7 +1,8 @@
 import type { SkinViewer } from "skinview3d";
 import { store } from "../store";
-import { getBootInfo, ipcInvoke, pathUtils, toolsUtils, writeSecureJson } from "../tauri/client";
+import { authApi, getBootInfo, pathUtils, toolsUtils, writeSecureJson } from "../tauri/client";
 import { escapeHTML, safeWriteJSONAsync, showCustomConfirm, showToast, t } from "../utils";
+import { closeManagedModal, openManagedModal } from "./ModalManager";
 import { renderUI } from "./InstancesUI";
 import { updateLaunchButton } from "../launch/launchUI";
 
@@ -76,7 +77,7 @@ function getCustomSkinCacheFile(): string {
 async function ensureSkinCachesLoaded(): Promise<void> {
     if (_skinCache !== null && _customSkinCache !== null) return;
     try {
-        const loaded = await ipcInvoke("load-skin-caches");
+        const loaded = await authApi.loadSkinCaches() as any;
         _skinCache = loaded?.skinCache && typeof loaded.skinCache === "object" ? loaded.skinCache : {};
         _customSkinCache = loaded?.customSkinCache && typeof loaded.customSkinCache === "object" ? loaded.customSkinCache : {};
     } catch (_) {
@@ -150,10 +151,10 @@ export function setupAccountUI(): void {
 
     async function fetchSkinBase64(acc: any): Promise<string | null> {
         try {
-            const res = await ipcInvoke("fetch-mojang-raw-skin", {
+            const res = await authApi.fetchMojangRawSkin({
                 name: acc.name,
                 uuid: acc.type === "microsoft" ? acc.uuid : null,
-            });
+            }) as any;
             if (!res.success) {
                 return null;
             }
@@ -190,8 +191,7 @@ export function setupAccountUI(): void {
         if (accNameInput) accNameInput.value = "";
         const offlineContainer = document.getElementById("offline-input-container");
         if (offlineContainer) offlineContainer.style.display = "none";
-        const modalAcc = document.getElementById("modal-account");
-        if (modalAcc) modalAcc.style.display = "flex";
+        openManagedModal("modal-account");
         store.uiSelectedAccRow = store.selectedAccountIdx;
         renderAccountManager();
     };
@@ -217,6 +217,8 @@ export function setupAccountUI(): void {
         let rowsHtml = "";
         const fallbackUrl =
             "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACXBIWXMAAA7EAAAOxAGVKw4bAAABHElEQVRYhWM0VhH8z4AH8LCx4JMmCL78+oPC/4HGZ6LIdCqAUQewfPzyHUWAn4cThY8eh4TSBKnqBzwERh3Aws7GiiKQYW+BwpcQE0XVwMWLwv/z7TMK//vP3yj8jx8/oPBnHjqJwh/wEBh1AOPsZE+UuoCfXwBFASc7ahpBB+hxTgigp4kBD4FRB7Cgx3lo7zIUfrBdFwo/wvQCCh89TrffckDhrz1UhsJfXRyFwh/wEBh1AMFyAB0cOHcdr7yDkSZe+dFyYNA5gOXrt28oAl9+f0Xh7zp+CYWvJ6uK18AZqzei8H0dTVD4n76i1h0DHgKjDmBhYUftGr79jBpHP3/8QuFfenwbrzw7BxsKHz3O+bhR2xcDHgKjDgAAmYhW7ARMCXsAAAAASUVORK5CYII=";
+        const cachedSkins = await Promise.all(store.allAccounts.map((acc: any) => getCachedSkin(acc.name)));
+        const canFetchSkins = store.isTrulyOnline && !store.globalSettings.offlineMode;
         for (let i = 0; i < store.allAccounts.length; i++) {
             const acc: any = store.allAccounts[i];
             const isSelected = store.uiSelectedAccRow === i;
@@ -224,9 +226,9 @@ export function setupAccountUI(): void {
             const typeText = acc.type === "microsoft" ? t("lbl_ms_account", "Compte Microsoft") : t("lbl_offline_account", "Hors-Ligne (Crack)");
             const activeText = isActive ? `\u2713 ${t("lbl_active_acc", "Actif")}` : "";
             const safeName = escapeHTML(acc.name);
-            const cachedSkin = await getCachedSkin(acc.name);
+            const cachedSkin = cachedSkins[i];
             const imgSrc = cachedSkin || fallbackUrl;
-            if (!cachedSkin && !acc._fetchingSkin && store.isTrulyOnline) {
+            if (!cachedSkin && !acc._fetchingSkin && canFetchSkins) {
                 acc._fetchingSkin = true;
                 fetchSkinBase64(acc).then((b64) => {
                     acc._fetchingSkin = false;
@@ -301,7 +303,7 @@ export function setupAccountUI(): void {
                 if (accToDel.type === "microsoft") {
                     const msaCacheKey = accToDel.mclcAuth?.meta?.msaCacheKey;
                     if (msaCacheKey) {
-                        await ipcInvoke("delete-msa-cache", msaCacheKey);
+                        await authApi.deleteMsaCache(msaCacheKey);
                     }
                 }
                 store.allAccounts.splice(store.uiSelectedAccRow, 1);
@@ -362,8 +364,7 @@ export function setupAccountUI(): void {
     };
 
     _closeAccountModal = () => {
-        const modalAcc = document.getElementById("modal-account");
-        if (modalAcc) modalAcc.style.display = "none";
+        closeManagedModal("modal-account");
     };
 
     _updateAccountDropdown = async () => {
@@ -388,7 +389,7 @@ export function setupAccountUI(): void {
             const fallbackUrl =
                 "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACXBIWXMAAA7EAAAOxAGVKw4bAAABHElEQVRYhWM0VhH8z4AH8LCx4JMmCL78+oPC/4HGZ6LIdCqAUQewfPzyHUWAn4cThY8eh4TSBKnqBzwERh3Aws7GiiKQYW+BwpcQE0XVwMWLwv/z7TMK//vP3yj8jx8/oPBnHjqJwh/wEBh1AOPsZE+UuoCfXwBFASc7ahpBB+hxTgigp4kBD4FRB7Cgx3lo7zIUfrBdFwo/wvQCCh89TrffckDhrz1UhsJfXRyFwh/wEBh1AMFyAB0cOHcdr7yDkSZe+dFyYNA5gOXrt28oAl9+f0Xh7zp+CYWvJ6uK18AZqzei8H0dTVD4n76i1h0DHgKjDmBhYUftGr79jBpHP3/8QuFfenwbrzw7BxsKHz3O+bhR2xcDHgKjDgAAmYhW7ARMCXsAAAAASUVORK5CYII=";
             const activeSkin = await getCachedSkin(activeAcc.name);
-            if (!activeSkin && !activeAcc._fetchingSkin && store.isTrulyOnline) {
+            if (!activeSkin && !activeAcc._fetchingSkin && store.isTrulyOnline && !store.globalSettings.offlineMode) {
                 activeAcc._fetchingSkin = true;
                 fetchSkinBase64(activeAcc).then((b64) => {
                     activeAcc._fetchingSkin = false;
@@ -458,7 +459,7 @@ export async function openSkinModal(): Promise<void> {
             let token = null;
             if (accParam.type === "microsoft" && accParam.mclcAuth?.access_token) {
                 try {
-                    const refreshRes = await ipcInvoke("refresh-microsoft", accParam.mclcAuth.meta.msaCacheKey);
+                    const refreshRes = await authApi.refreshMicrosoft(accParam.mclcAuth.meta.msaCacheKey) as any;
                     if (refreshRes.success && refreshRes.access_token) {
                         accParam.mclcAuth.access_token = refreshRes.access_token;
                     }
@@ -468,7 +469,7 @@ export async function openSkinModal(): Promise<void> {
                 }
             }
 
-            const res = await ipcInvoke("fetch-mojang-profile", { token, uuid });
+            const res = await authApi.fetchMojangProfile({ token, uuid }) as any;
             if (res.success && res.data) {
                 return res.data;
             }
@@ -494,9 +495,9 @@ export async function openSkinModal(): Promise<void> {
                 } catch (e: any) {
                     if (e && e.code !== "ENOENT") console.warn("Ignored error in AccountUI.ts:", e);
                 }
-            } else if (!customSkin && store.isTrulyOnline) {
+            } else if (!customSkin && store.isTrulyOnline && !store.globalSettings.offlineMode) {
                 try {
-                    const rawRes = await ipcInvoke("fetch-mojang-raw-skin", { name: acc.name, uuid: null });
+                    const rawRes = await authApi.fetchMojangRawSkin({ name: acc.name, uuid: null }) as any;
                     if (seq !== skinModalSeq) return;
                     if (rawRes?.success && rawRes.data) {
                         currentSkinUrl = "data:image/png;base64," + rawRes.data;
@@ -667,7 +668,7 @@ export async function uploadSkinToMojang(input: HTMLInputElement): Promise<void>
         const variant = variantSelect?.value || "classic";
         showToast(t("msg_skin_uploading", "Envoi vers Mojang en cours..."), "info");
         try {
-            const refreshRes = await ipcInvoke("refresh-microsoft", acc.mclcAuth.meta.msaCacheKey);
+            const refreshRes = await authApi.refreshMicrosoft(acc.mclcAuth.meta.msaCacheKey) as any;
             if (refreshRes.success && refreshRes.access_token) {
                 acc.mclcAuth.access_token = refreshRes.access_token;
                 await writeSecureJson(store.accountFile, { list: store.allAccounts, lastUsed: store.selectedAccountIdx });
@@ -676,11 +677,11 @@ export async function uploadSkinToMojang(input: HTMLInputElement): Promise<void>
                 throw new Error(t("msg_err_skin_size", "Fichier skin trop volumineux (max 2 Mo)."));
             }
             const skinData = await file.arrayBuffer();
-            const res = await ipcInvoke("upload-mojang-skin", {
+            const res = await authApi.uploadMojangSkin({
                 accessToken: acc.mclcAuth.access_token,
                 skinData,
                 variant,
-            });
+            }) as any;
             if (res.success) {
                 showToast(t("msg_skin_uploaded", "Skin mis à jour avec succès sur Mojang !"), "success");
                 try {

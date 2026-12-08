@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-latest'
@@ -120,7 +122,7 @@ jobs:
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
           TAG="v${VERSION}"
-          APPIMG=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)
+          APPIMG=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -print -quit)
           CLEAN_NAME="Gens-Launcher_${VERSION}_x86_64.AppImage"
           cp "$APPIMG" "$CLEAN_NAME"
           gh release upload "$TAG" "$CLEAN_NAME" --clobber
@@ -142,8 +144,8 @@ jobs:
           TAG="v${VERSION}"
 
           BUNDLE_ROOT="src-tauri/target/universal-apple-darwin/release/bundle"
-          APP_BUNDLE=$(ls -d "${BUNDLE_ROOT}/macos/"*.app | head -n 1)
-          DMG=$(ls "${BUNDLE_ROOT}/dmg/"*.dmg | head -n 1)
+          APP_BUNDLE=$(find "${BUNDLE_ROOT}/macos" -maxdepth 1 -name '*.app' -print -quit)
+          DMG=$(find "${BUNDLE_ROOT}/dmg" -maxdepth 1 -name '*.dmg' -print -quit)
           ZIP_NAME="Gens-Launcher_${VERSION}_universal.app.zip"
           DMG_NAME="Gens-Launcher_${VERSION}_universal.dmg"
 

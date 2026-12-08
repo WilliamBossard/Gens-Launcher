@@ -21,7 +21,7 @@ import { applyTheme, setupTheme } from "./src/ui/theme";
 import { restoreRunningInstances, setupUICore, updateOfflineUIState } from "./src/uiCore";
 import "./src/utils";
 import { setupWorldsAndGallery } from "./src/worlds";
-import { getBootInfo, initPathToFileUrl, ipcInvoke, ipcOn, ipcSend, osUtils, pathUtils } from "./src/tauri/client";
+import { appApi, gameApi, getBootInfo, initPathToFileUrl, ipcOn, osUtils, pathUtils, updaterApi } from "./src/tauri/client";
 import { setAbortAutoLaunchHandler, showCustomConfirm, showToast, t } from "./src/utils";
 
 initPathToFileUrl();
@@ -85,7 +85,7 @@ ipcOn("update-available-prompt", async (info: any) => {
     renderUpdateTab();
     if (store.globalSettings.autoDownloadUpdates) {
         showToast(t("msg_update_found_bg", "Mise à jour trouvée ! Téléchargement en arrière-plan..."), "info");
-        ipcSend("download-update");
+        updaterApi.downloadUpdate();
     } else {
         const title = t("lbl_new_version", "Nouvelle version disponible :");
         showToast(`${title} v${info.version}`, "success");
@@ -113,8 +113,8 @@ ipcOn("update-downloaded", async () => {
     if (overlay) overlay.style.display = "none";
     const msg = t("msg_update_restart", "Mise à jour prête ! Voulez-vous redémarrer maintenant ?");
     if (await showCustomConfirm(msg)) {
-        ipcSend("confirm-update");
-        ipcSend("restart_app");
+        updaterApi.confirmUpdate();
+        updaterApi.restartApp();
     } else {
         const statusDiv = $("update-status");
         if (statusDiv) statusDiv.innerText = t("msg_update_later", "Mise à jour prête. Redémarrez plus tard.");
@@ -124,8 +124,8 @@ ipcOn("update-downloaded", async () => {
             btn.disabled = false;
             btn.innerText = t("btn_restart_update", "Redémarrer pour mettre à jour");
             btn.onclick = () => {
-                ipcSend("confirm-update");
-                ipcSend("restart_app");
+                updaterApi.confirmUpdate();
+                updaterApi.restartApp();
             };
         }
     }
@@ -145,8 +145,8 @@ async function init(): Promise<void> {
         if (appVer) appVer.innerText = "v" + getBootInfo().version;
         await loadStorage();
         store._isStorageLoaded = true;
-        ipcSend("set-auto-download", store.globalSettings.autoDownloadUpdates);
-        ipcSend("set-offline-mode", store.globalSettings.offlineMode);
+        updaterApi.setAutoDownload(store.globalSettings.autoDownloadUpdates);
+        appApi.setOfflineMode(store.globalSettings.offlineMode);
         updateOfflineUIState();
         if (store._pendingAutoLaunch && processAutoLaunch) {
             processAutoLaunch(store._pendingAutoLaunch);
@@ -163,7 +163,7 @@ async function init(): Promise<void> {
         renderAccountManager();
         updateAccountDropdown();
         if (!getBootInfo().isAutoLaunch) {
-            ipcSend("show-window");
+            appApi.showWindow();
         }
         window.dispatchEvent(new Event("resize"));
         restoreRunningInstances();
@@ -177,7 +177,7 @@ async function init(): Promise<void> {
             if (store.globalSettings.serverIp?.trim()) checkServerStatus();
         }, 120000);
         try {
-            const cached = await ipcInvoke("get-mojang-versions", { refresh: false });
+            const cached = await gameApi.getMojangVersions(false);
             if (Array.isArray(cached) && cached.length > 0) {
                 store.rawVersions = cached;
                 updateVersionList(false);
@@ -186,7 +186,7 @@ async function init(): Promise<void> {
 
         (async () => {
             try {
-                const fresh = await ipcInvoke("get-mojang-versions", { refresh: true });
+                const fresh = await gameApi.getMojangVersions(true);
                 if (Array.isArray(fresh) && fresh.length > 0) {
                     store.rawVersions = fresh;
                     updateVersionList(false);
@@ -195,7 +195,7 @@ async function init(): Promise<void> {
         })();
     } catch (e) {
         console.error("Critical error in init():", e);
-        ipcSend("show-window");
+        appApi.showWindow();
     }
 }
 

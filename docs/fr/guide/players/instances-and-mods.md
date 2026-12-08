@@ -52,10 +52,11 @@ Fini le temps où vous deviez ouvrir votre navigateur pour chercher des fichiers
 2. Cliquez sur le bouton **Ajouter du Contenu**.
 3. Utilisez la barre de recherche connectée en temps réel aux API de **Modrinth** et **CurseForge**.
 4. Filtrez par catégorie, version du jeu et modloader.
-5. Cliquez sur **Installer** :
+5. Cliquez sur **Installer** (ou sur **v** pour choisir une version Modrinth compatible précise) :
    - Le fichier `.jar` compatible est automatiquement téléchargé et déposé dans le dossier `mods/`.
    - Les dépendances nécessaires sont identifiées.
 6. Vous pouvez également activer ou désactiver un mod d'un simple interrupteur sans supprimer le fichier.
+7. Lorsqu'une mise à jour de modpack Modrinth est disponible, un récapitulatif des mods installés s'affiche avant la sauvegarde et le remplacement.
 
 ---
 
@@ -67,7 +68,14 @@ Le même système de catalogue intégré est disponible pour :
 
 ---
 
+## Mondes, Datapacks et Logs & Config
+
+- **Mondes & Datapacks :** Ouvrez le gestionnaire des **Mondes** d'une instance pour consulter `level.dat`, sauvegarder/restaurer vos mondes, et cliquez sur **Datapacks** sur un monde pour afficher, activer/désactiver ou supprimer ses datapacks.
+- **Logs & Config :** Dans **Paramètres de l'instance → Logs & Config**, consultez `logs/*.log` et `crash-reports/*` directement depuis le launcher, ou modifiez et enregistrez `options.txt`.
+
+---
+
 ## Import et Export d'Instances
 
-- **Exporter :** Vous pouvez exporter votre instance sous forme d'archive `.zip` prête à être partagée avec vos amis ou sauvegardée localement.
+- **Exporter :** Exportez votre instance sous forme d'archive `.zip` (Légère ou Complète) ou au format standard **Modrinth (`.mrpack`)** générant `modrinth.index.json` et `overrides/`.
 - **Importer :** Cliquez sur **Importer une Instance** pour charger une archive zip compatible (format CurseForge, Modrinth Modpack ou MultiMC zip).

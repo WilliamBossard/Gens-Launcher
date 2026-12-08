@@ -1,11 +1,15 @@
 //! Phase 4 (libraries & natives) and Phase 5 (assets) preparation for Minecraft launch.
 
-use super::download::{download_verified_with_retry, extract_natives_jar, is_file_valid_async};
+use super::download::{
+    download_verified_with_abort, download_verified_with_retry, extract_natives_jar,
+    is_file_valid_async,
+};
 use super::launch_utils::safe_sub_path;
 use super::rules::{
     current_arch_name, current_os_name, lib_coord_key, maven_coord_to_path, parse_mc_version,
     should_skip_lib,
 };
+use futures_util::StreamExt;
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -32,25 +36,29 @@ pub(super) async fn prepare_libraries_and_natives(
     abort_flag: &Arc<AtomicBool>,
 ) -> Result<(Vec<String>, HashSet<String>), String> {
     // 4. Bibliothèques + Natives (custom en premier pour déduplication, mavenFiles téléchargés mais hors -cp)
-    let mut runtime_libs: Vec<Value> = Vec::new();
-    let mut maven_only_libs: Vec<Value> = Vec::new();
+    let mut runtime_libs: Vec<&Value> = Vec::new();
+    let mut maven_only_libs: Vec<&Value> = Vec::new();
     if let Some(c) = &custom_json {
         if let Some(arr) = c.get("libraries").and_then(|v| v.as_array()) {
-            runtime_libs.extend(arr.iter().cloned());
+            runtime_libs.extend(arr.iter());
         }
         if let Some(arr) = c.get("mavenFiles").and_then(|v| v.as_array()) {
-            maven_only_libs.extend(arr.iter().cloned());
+            maven_only_libs.extend(arr.iter());
         }
     }
     if let Some(arr) = base_json.get("libraries").and_then(|v| v.as_array()) {
-        runtime_libs.extend(arr.iter().cloned());
+        runtime_libs.extend(arr.iter());
     }
 
     let current_os = current_os_name();
     let current_arch = current_arch_name();
+    let parsed_ver_nat = parse_mc_version(ver_number);
+    let is_modern_natives =
+        parsed_ver_nat.0 >= 26 || (parsed_ver_nat.0 == 1 && parsed_ver_nat.1 >= 19);
     let mut cp_entries: Vec<String> = Vec::new();
     let mut seen_cp: HashSet<String> = HashSet::new();
     let mut seen_coords: HashSet<String> = HashSet::new();
+    let mut candidate_dls: Vec<(String, PathBuf, Option<String>)> = Vec::new();
     let mut dl_tasks: Vec<(String, PathBuf, Option<String>)> = Vec::new();
     let mut native_jars: Vec<PathBuf> = Vec::new();
 
@@ -93,8 +101,8 @@ pub(super) async fn prepare_libraries_and_natives(
                 if seen_cp.insert(s.clone()) {
                     cp_entries.push(s);
                 }
-                if !url.is_empty() && !is_file_valid_async(target.clone(), sha1.clone()).await {
-                    dl_tasks.push((url.to_string(), target, sha1));
+                if !url.is_empty() {
+                    candidate_dls.push((url.to_string(), target, sha1));
                 }
             }
         } else if let Some(name) = lib.get("name").and_then(|v| v.as_str())
@@ -114,10 +122,6 @@ pub(super) async fn prepare_libraries_and_natives(
                 dl_tasks.push((url, target, None));
             }
         }
-
-        let parsed_ver_nat = parse_mc_version(ver_number);
-        let is_modern_natives =
-            parsed_ver_nat.0 >= 26 || (parsed_ver_nat.0 == 1 && parsed_ver_nat.1 >= 19);
 
         // Native classifier (ignoré pour MC >= 1.19, avec fallback natives-macos sur macOS)
         let native_obj = if is_modern_natives {
@@ -142,8 +146,8 @@ pub(super) async fn prepare_libraries_and_natives(
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
             native_jars.push(target.clone());
-            if !url.is_empty() && !is_file_valid_async(target.clone(), sha1.clone()).await {
-                dl_tasks.push((url.to_string(), target, sha1));
+            if !url.is_empty() {
+                candidate_dls.push((url.to_string(), target, sha1));
             }
         }
     }
@@ -164,10 +168,25 @@ pub(super) async fn prepare_libraries_and_natives(
                 .get("sha1")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            if !url.is_empty() && !is_file_valid_async(target.clone(), sha1.clone()).await {
-                dl_tasks.push((url.to_string(), target, sha1));
+            if !url.is_empty() {
+                candidate_dls.push((url.to_string(), target, sha1));
             }
         }
+    }
+
+    if !candidate_dls.is_empty() {
+        let checked = futures_util::stream::iter(candidate_dls)
+            .map(|(url, target, sha1)| async move {
+                if !is_file_valid_async(target.clone(), sha1.clone()).await {
+                    Some((url, target, sha1))
+                } else {
+                    None
+                }
+            })
+            .buffer_unordered(12)
+            .collect::<Vec<_>>()
+            .await;
+        dl_tasks.extend(checked.into_iter().flatten());
     }
 
     if !dl_tasks.is_empty() {
@@ -199,9 +218,15 @@ pub(super) async fn prepare_libraries_and_natives(
                     return;
                 }
                 if !is_file_valid_async(target.clone(), sha1.clone()).await
-                    && let Err(e) =
-                        download_verified_with_retry(&http_c, &url, &target, sha1.as_deref(), 3)
-                            .await
+                    && let Err(e) = download_verified_with_abort(
+                        &http_c,
+                        &url,
+                        &target,
+                        sha1.as_deref(),
+                        3,
+                        Some(&abort_c),
+                    )
+                    .await
                     && let Ok(mut list) = errs_c.lock()
                 {
                     list.push(format!("{}: {}", url, e));
@@ -312,22 +337,34 @@ pub(super) async fn prepare_assets(
                 .unwrap_or(false)
                 || asset_index_id == "legacy"
                 || asset_index_id == "pre-1.6";
-            let mut missing: Vec<(String, PathBuf)> = Vec::new();
-            for (_, obj) in objs {
-                if let Some(h) = obj.get("hash").and_then(|v| v.as_str())
-                    && h.len() >= 2
-                {
-                    let p = assets_dir.join("objects").join(&h[..2]).join(h);
+            let objs_owned: Vec<(String, Option<u64>)> = objs
+                .values()
+                .filter_map(|obj| {
+                    let h = obj.get("hash").and_then(|v| v.as_str())?;
+                    if h.len() < 2 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return None;
+                    }
                     let expected_size = obj.get("size").and_then(|v| v.as_u64());
+                    Some((h.to_string(), expected_size))
+                })
+                .collect();
+            let assets_dir_c = assets_dir.to_path_buf();
+            let missing: Vec<(String, PathBuf)> = tokio::task::spawn_blocking(move || {
+                let mut out = Vec::new();
+                for (h, expected_size) in objs_owned {
+                    let p = assets_dir_c.join("objects").join(&h[..2]).join(&h);
                     let valid = match fs::metadata(&p) {
                         Ok(m) if m.is_file() => expected_size.is_none_or(|sz| m.len() == sz),
                         _ => false,
                     };
                     if !valid {
-                        missing.push((h.to_string(), p));
+                        out.push((h, p));
                     }
                 }
-            }
+                out
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             if !missing.is_empty() && !offline {
                 let total = missing.len();
                 let done = Arc::new(AtomicUsize::new(0));
@@ -352,8 +389,15 @@ pub(super) async fn prepare_assets(
                                 return;
                             }
                             let url = format!("{}/{}/{}", res_base_c, &h[..2], h);
-                            if let Err(e) =
-                                download_verified_with_retry(&http_c, &url, &p, Some(&h), 3).await
+                            if let Err(e) = download_verified_with_abort(
+                                &http_c,
+                                &url,
+                                &p,
+                                Some(&h),
+                                3,
+                                Some(&abort_c),
+                            )
+                            .await
                                 && let Ok(mut list) = errs_c.lock()
                             {
                                 list.push(format!("{}: {}", h, e));
@@ -391,7 +435,7 @@ pub(super) async fn prepare_assets(
                     .filter_map(|(rel, obj)| {
                         obj.get("hash")
                             .and_then(|v| v.as_str())
-                            .filter(|h| h.len() >= 2)
+                            .filter(|h| h.len() >= 2 && h.bytes().all(|b| b.is_ascii_hexdigit()))
                             .map(|h| (rel.clone(), h.to_string()))
                     })
                     .collect();

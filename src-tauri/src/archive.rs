@@ -403,12 +403,10 @@ fn extract_tar_internal(
 pub fn read_zip_text(zip_path: &str, entry_names: &[String]) -> Result<Value, String> {
     let src = assert_read_sandbox_opts(zip_path, true, false)?;
     let file = fs::File::open(&src).map_err(|e| e.to_string())?;
-    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut archive = ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
 
-    for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().map_err(|e| e.to_string())?.to_string();
-        if entry_names.iter().any(|n| n == &name) {
+    for name in entry_names {
+        if let Ok(entry) = archive.by_name(name) {
             if entry.size() > MAX_TEXT_ENTRY_BYTES {
                 return Err("Entrée ZIP trop volumineuse (> 10 Mio)".into());
             }
@@ -468,13 +466,15 @@ pub fn compress_folder(
     collect_files_recursive(&src, &src, exclude, &mut files)?;
     let total = files.len().max(1);
 
+    static ZIP_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_dst = dst.with_extension(format!("zip.tmp.{}.{}", std::process::id(), nanos));
+    let seq = ZIP_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_dst = dst.with_extension(format!("zip.tmp.{}.{}.{}", std::process::id(), nanos, seq));
     let file = fs::File::create(&tmp_dst).map_err(|e| e.to_string())?;
-    let mut zip = ZipWriter::new(file);
+    let mut zip = ZipWriter::new(std::io::BufWriter::new(file));
     let opts_deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let opts_store = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
@@ -753,7 +753,7 @@ pub fn copy_filtered_overrides(
         if blocked.contains(&name.to_lowercase()) {
             continue;
         }
-        let meta = match entry.metadata() {
+        let meta = match fs::symlink_metadata(entry.path()) {
             Ok(m) => m,
             Err(_) => continue,
         };

@@ -3,20 +3,22 @@
 
 use super::rules::should_skip_lib;
 use crate::crypto::{hash_bytes, hash_file};
-use crate::encoding::hex_encode;
-use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, rename_with_retry, write_atomic};
+use crate::game_validation::assert_public_https_url;
+use crate::network::{
+    HashVerify, StreamDownloadOpts, get_https_with_validated_redirects, stream_https_to_file,
+};
+use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, write_atomic};
 use futures_util::StreamExt;
 use reqwest::Client;
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
 
 pub(super) async fn ensure_version_json(
-    http: &Client,
+    _http: &Client,
     root: &Path,
     version: &str,
     offline: bool,
@@ -60,13 +62,12 @@ pub(super) async fn ensure_version_json(
             .filter(|s| !s.is_empty())
             .unwrap_or("https://launchermeta.mojang.com")
     );
-    let manifest: Value = match http.get(&primary_url).send().await {
+    let manifest: Value = match get_https_with_validated_redirects(&primary_url, None, false, false)
+        .await
+    {
         Ok(resp) if resp.status().is_success() => resp.json().await.map_err(|e| e.to_string())?,
-        _ => http
-            .get(&fallback_url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
+        _ => get_https_with_validated_redirects(&fallback_url, None, false, false)
+            .await?
             .json()
             .await
             .map_err(|e| e.to_string())?,
@@ -88,11 +89,8 @@ pub(super) async fn ensure_version_json(
     assert_public_https_url(ver_url)?;
     let expected_sha1 = entry.get("sha1").and_then(|s| s.as_str());
 
-    let txt = http
-        .get(ver_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
+    let txt = get_https_with_validated_redirects(ver_url, None, false, expected_sha1.is_some())
+        .await?
         .text()
         .await
         .map_err(|e| e.to_string())?;
@@ -132,110 +130,35 @@ fn is_file_valid_sync(path: &Path, expected_sha1: Option<&str>) -> bool {
     true
 }
 
-fn assert_public_https_url(raw_url: &str) -> Result<(), String> {
-    let parsed = url::Url::parse(raw_url)
-        .map_err(|_| format!("URL invalide pour le téléchargement: {}", raw_url))?;
-    if parsed.scheme() != "https" {
-        return Err(format!(
-            "Protocole HTTPS requis pour le téléchargement: {}",
-            raw_url
-        ));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("Identifiants dans l'URL interdits.".into());
-    }
-    let host = parsed
-        .host_str()
-        .ok_or("Hôte manquant dans l'URL de téléchargement")?;
-    let low = host.trim_matches(|c| c == '[' || c == ']').to_lowercase();
-    if low == "localhost"
-        || low.ends_with(".localhost")
-        || low.ends_with(".local")
-        || low.ends_with(".internal")
-    {
-        return Err(format!("Hôte local/interne interdit (SSRF): {}", host));
-    }
-    if let Ok(ip) = low.parse::<std::net::IpAddr>()
-        && crate::ping::is_private_or_reserved_ip(ip)
-    {
-        return Err(format!(
-            "Adresse IP privée/locale interdite (SSRF): {}",
-            host
-        ));
-    }
-    Ok(())
-}
-
 async fn download_verified(
-    http: &Client,
+    _http: &Client,
     url: &str,
     dest: &Path,
     expected_sha1: Option<&str>,
+    abort_flag: Option<&AtomicBool>,
 ) -> Result<(), String> {
-    assert_public_https_url(url)?;
-    let resp = http.get(url).send().await.map_err(|e| e.to_string())?;
-    assert_public_https_url(resp.url().as_str())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {} sur {}", resp.status(), url));
-    }
-
-    if let Some(parent) = dest.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let tmp_path = dest.with_extension(format!(
-        "tmp.{}.{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut hasher = expected_sha1.filter(|s| !s.is_empty()).map(|_| Sha1::new());
-    let mut stream = resp.bytes_stream();
-
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = match chunk_res {
-            Ok(c) => c,
-            Err(e) => {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(e.to_string());
-            }
-        };
-        if let Some(ref mut h) = hasher {
-            h.update(&chunk);
-        }
-        if let Err(e) = file.write_all(&chunk).await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(e.to_string());
-        }
-    }
-    file.flush().await.map_err(|e| e.to_string())?;
-    drop(file);
-
-    if let (Some(exp), Some(h)) = (expected_sha1.filter(|s| !s.is_empty()), hasher) {
-        let actual = hex_encode(&h.finalize());
-        if !actual.eq_ignore_ascii_case(exp) {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(format!("SHA-1 invalide pour {}", url));
-        }
-    }
-
-    let dest_owned = dest.to_path_buf();
-    let tmp_owned = tmp_path.clone();
-    tokio::task::spawn_blocking(move || rename_with_retry(&tmp_owned, &dest_owned))
-        .await
-        .map_err(|e| e.to_string())?
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&tmp_path);
-        })
+    let verify = match expected_sha1.filter(|s| !s.is_empty()) {
+        Some(exp) => HashVerify::Hex {
+            algo: "sha1",
+            expected: exp,
+        },
+        None => HashVerify::None,
+    };
+    stream_https_to_file(
+        StreamDownloadOpts {
+            url,
+            dest,
+            allowed_domains: None,
+            require_hash_on_multi_tenant: false,
+            verify,
+            max_bytes: 2 * 1024 * 1024 * 1024,
+            check_content_length: false,
+            abort_flag,
+        },
+        None,
+    )
+    .await
+    .map(|_| ())
 }
 
 pub(super) async fn download_verified_with_retry(
@@ -245,12 +168,29 @@ pub(super) async fn download_verified_with_retry(
     expected_sha1: Option<&str>,
     max_attempts: usize,
 ) -> Result<(), String> {
+    download_verified_with_abort(http, url, dest, expected_sha1, max_attempts, None).await
+}
+
+pub(super) async fn download_verified_with_abort(
+    http: &Client,
+    url: &str,
+    dest: &Path,
+    expected_sha1: Option<&str>,
+    max_attempts: usize,
+    abort_flag: Option<&AtomicBool>,
+) -> Result<(), String> {
     let mut last_err = String::new();
     for attempt in 0..max_attempts.max(1) {
-        match download_verified(http, url, dest, expected_sha1).await {
+        if abort_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+            return Err("Lancement annulé.".into());
+        }
+        match download_verified(http, url, dest, expected_sha1, abort_flag).await {
             Ok(()) => return Ok(()),
             Err(e) => {
                 last_err = e;
+                if abort_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+                    return Err("Lancement annulé.".into());
+                }
                 if attempt + 1 < max_attempts {
                     tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
                 }
@@ -406,6 +346,7 @@ pub async fn verify_repair_instance(
                 for obj in objects.values() {
                     if let Some(hash) = obj.get("hash").and_then(|v| v.as_str())
                         && hash.len() >= 2
+                        && hash.bytes().all(|b| b.is_ascii_hexdigit())
                     {
                         let prefix = &hash[..2];
                         let url = format!(
@@ -598,6 +539,7 @@ pub async fn ensure_fabric_or_quilt_profile(
                 if let Ok(name) = entry.file_name().into_string()
                     && name.starts_with(prefix)
                     && name.ends_with(&suffix)
+                    && name.len() >= prefix.len() + suffix.len()
                 {
                     let inner = &name[prefix.len()..name.len() - suffix.len()];
                     if is_valid_version_token(inner) {

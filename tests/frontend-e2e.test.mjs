@@ -12,13 +12,17 @@ const rootDir = path.resolve(__dirname, "..");
 const frontendDir = path.join(rootDir, "frontend");
 
 const indexHtml = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8");
-const clientSrc = fs.readFileSync(path.join(frontendDir, "src/tauri/client.ts"), "utf8");
+const tauriDir = path.join(frontendDir, "src/tauri");
+const clientSrc = ["core.ts", "path.ts", "fs.ts", "system.ts", "security.ts", "api.ts", "client.ts"]
+    .map((f) => fs.readFileSync(path.join(tauriDir, f), "utf8"))
+    .join("\n");
 const clientJs = stripTypeScriptTypes(
     clientSrc
         .replace(/^import\s+type\s+.*?;?\r?\n/gm, "")
-        .replace(/^import\s+\{[^}]+\}\s+from\s+"@tauri-apps\/api\/[^"]+";?\r?\n/gm, "")
+        .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\r?\n/gm, "")
+        .replace(/^export\s+\{[^}]*\}\s+from\s+["'][^"']+["'];?\r?\n/gm, "")
 ).replace(/^export\s+/gm, "")
-    + "\n;Object.assign(globalThis, { ipcSend, ipcInvoke, ipcOn, fsUtils, pathUtils, osUtils, writeSecureJson, readSecureJson, toolsUtils, nbtUtils, clipboardUtils, shellUtils, dialogUtils, getBootInfo, getFilePath, copyImageToSandbox, copyFileToSandbox, initPathToFileUrl });";
+    + "\n;Object.assign(globalThis, { ipcOn, appApi, archiveApi, authApi, gameApi, horizonApi, instanceApi, javaApi, modApi, updaterApi, fsUtils, pathUtils, osUtils, writeSecureJson, readSecureJson, toolsUtils, nbtUtils, clipboardUtils, shellUtils, dialogUtils, getBootInfo, getFilePath, copyImageToSandbox, copyFileToSandbox, initPathToFileUrl });";
 const enLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/en.json"), "utf8"));
 const frLocale = JSON.parse(fs.readFileSync(path.join(frontendDir, "src/locales/fr.json"), "utf8"));
 
@@ -132,7 +136,8 @@ test("E2E Frontend: tauri/client.ts exposes 100% of expected helpers and namespa
     vm.runInNewContext(clientJs, sandbox, { filename: "client.ts" });
 
     const requiredHelpers = [
-        "ipcSend", "ipcInvoke", "ipcOn", "fsUtils", "pathUtils", "osUtils",
+        "ipcOn", "appApi", "archiveApi", "authApi", "gameApi", "horizonApi",
+        "instanceApi", "javaApi", "modApi", "updaterApi", "fsUtils", "pathUtils", "osUtils",
         "writeSecureJson", "readSecureJson", "toolsUtils", "nbtUtils",
         "clipboardUtils", "shellUtils", "dialogUtils", "getBootInfo",
         "getFilePath", "copyImageToSandbox", "copyFileToSandbox", "initPathToFileUrl"

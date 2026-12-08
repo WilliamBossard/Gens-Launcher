@@ -10,13 +10,17 @@ import { stripTypeScriptTypes } from "node:module";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
-const clientSrc = fs.readFileSync(path.join(rootDir, "frontend/src/tauri/client.ts"), "utf8");
+const tauriDir = path.join(rootDir, "frontend/src/tauri");
+const clientSrc = ["core.ts", "path.ts", "fs.ts", "system.ts", "security.ts", "api.ts", "client.ts"]
+    .map((f) => fs.readFileSync(path.join(tauriDir, f), "utf8"))
+    .join("\n");
 const clientJs = stripTypeScriptTypes(
     clientSrc
         .replace(/^import\s+type\s+.*?;?\r?\n/gm, "")
-        .replace(/^import\s+\{[^}]+\}\s+from\s+"@tauri-apps\/api\/[^"]+";?\r?\n/gm, "")
+        .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\r?\n/gm, "")
+        .replace(/^export\s+\{[^}]*\}\s+from\s+["'][^"']+["'];?\r?\n/gm, "")
 ).replace(/^export\s+/gm, "")
-    + "\n;Object.assign(globalThis, { ipcSend, ipcInvoke, ipcOn, writeSecureJson });";
+    + "\n;Object.assign(globalThis, { ipcOn, writeSecureJson, appApi, horizonApi, fsUtils });";
 const mainRsSrc = fs.readFileSync(path.join(rootDir, "src-tauri/src/main.rs"), "utf8");
 const commandsDir = path.join(rootDir, "src-tauri/src/commands");
 const commandsRsSrc = fs.readdirSync(commandsDir)
@@ -31,45 +35,13 @@ function extractSetStrings(source, constName) {
     return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
-test("Contract: every VALID_SEND_CHANNELS maps to a registered typed Rust command", () => {
-    const sendChannels = extractSetStrings(clientSrc, "VALID_SEND_CHANNELS");
-    assert.ok(sendChannels.length > 0);
-    const typedSendBlockMatch = clientSrc.match(/const\s+TYPED_SEND_COMMANDS[\s\S]*?=\s*\{([\s\S]*?)\};/);
-    assert.ok(typedSendBlockMatch, "Could not find TYPED_SEND_COMMANDS in tauri/client.ts");
-    const typedSendBlock = typedSendBlockMatch[1];
-
-    for (const ch of sendChannels) {
-        const entryMatch = typedSendBlock.match(
-            new RegExp(`"${ch}"\\s*:\\s*\\([^)]*\\)\\s*=>\\s*tauriInvoke\\("([a-zA-Z0-9_]+)"`)
-        );
-        assert.ok(entryMatch, `Send channel "${ch}" in VALID_SEND_CHANNELS is missing from TYPED_SEND_COMMANDS`);
-        const cmd = entryMatch[1];
-        assert.ok(
-            mainRsSrc.includes(`commands::${cmd}`),
-            `Tauri command "${cmd}" for send channel "${ch}" is not registered in main.rs generate_handler!`
-        );
-        assert.ok(
-            commandsRsSrc.includes(`pub async fn ${cmd}`) || commandsRsSrc.includes(`pub fn ${cmd}`),
-            `Tauri command "${cmd}" for send channel "${ch}" is not defined in commands/`
-        );
-    }
-});
-
-test("Contract: every VALID_INVOKE_CHANNELS maps to a registered typed Rust command", () => {
-    const invokeChannels = extractSetStrings(clientSrc, "VALID_INVOKE_CHANNELS");
-    for (const ch of invokeChannels) {
-        assert.ok(
-            clientSrc.includes(`"${ch}":`),
-            `Invoke channel "${ch}" in VALID_INVOKE_CHANNELS is missing from TYPED_COMMANDS / TYPED_FS_COMMANDS`
-        );
-    }
-
-    const invokedCmds = [...new Set([...clientSrc.matchAll(/tauriInvoke\("([a-zA-Z0-9_]+)"/g)].map((m) => m[1]))];
+test("Contract: every tauriInvoke(\"cmd_*\") in src/tauri/ maps to a registered typed Rust command", () => {
+    const invokedCmds = [...new Set([...clientSrc.matchAll(/tauriInvoke(?:<[^>]+>)?\("([a-zA-Z0-9_]+)"/g)].map((m) => m[1]))];
     assert.ok(invokedCmds.length > 0);
     for (const cmd of invokedCmds) {
         assert.ok(
             mainRsSrc.includes(`commands::${cmd}`),
-            `Tauri command "${cmd}" invoked in tauri/client.ts is not registered in main.rs generate_handler!`
+            `Tauri command "${cmd}" invoked in src/tauri/ is not registered in main.rs generate_handler!`
         );
         assert.ok(
             commandsRsSrc.includes(`pub async fn ${cmd}`) || commandsRsSrc.includes(`pub fn ${cmd}`),
@@ -154,10 +126,7 @@ test("Bridge sandbox & allowlist enforcement in mocked Tauri WebView", async () 
     sandbox.exports = {};
     vm.runInNewContext(clientJs, sandbox);
 
-    // 1. Disallowed send/invoke/on channels must be blocked (silently ignored for send/on, rejected for invoke)
-    sandbox.ipcSend("evil-channel", {});
-    assert.equal(calls.length, 0, "Disallowed send channel must not invoke Tauri");
-    await assert.rejects(() => sandbox.ipcInvoke("evil-invoke", {}), /non autorisé|Canal/i);
+    // 1. Disallowed receive channels must not register listener
     sandbox.ipcOn("evil-event", () => {});
     assert.equal(listeners.size, 0, "Disallowed receive channel must not register listener");
 
@@ -167,10 +136,10 @@ test("Bridge sandbox & allowlist enforcement in mocked Tauri WebView", async () 
         /Accès refusé/
     );
 
-    // 3. Valid send & invoke forward cleanly to typed Tauri commands
-    sandbox.ipcSend("hide-window");
+    // 3. Typed domain APIs forward cleanly to typed Tauri commands
+    sandbox.appApi.hideWindow();
     assert.equal(calls[0].cmd, "cmd_hide_window");
 
-    await sandbox.ipcInvoke("check-internet");
-    assert.equal(calls[1].cmd, "cmd_check_internet");
+    await sandbox.horizonApi.checkStatus();
+    assert.equal(calls[1].cmd, "cmd_check_horizon_status");
 });

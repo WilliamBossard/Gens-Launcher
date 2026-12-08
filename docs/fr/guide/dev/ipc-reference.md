@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Types-src%2Ftypes%2Fipc.ts-orange.svg" alt="Types" />
 </div>
 
-Toutes les communications entre le Frontend WebView (`frontend/`) et le Backend Rust (`src-tauri/src/main.rs`) transitent par une **liste blanche statique** de canaux IPC validée dans `frontend/src/tauri/client.ts` et typée dans `frontend/src/types/ipc.ts`. Tout appel ciblant un canal non répertorié est immédiatement rejeté.
+Toutes les communications entre le Frontend WebView (`frontend/`) et le Backend Rust (`src-tauri/src/main.rs`) passent par des **APIs typées par domaine** (`frontend/src/tauri/api.ts`, `fs.ts`, `system.ts`, `security.ts`) invoquant directement les commandes `#[tauri::command]`, tandis que les événements entrants sont filtrés par `VALID_RECEIVE_CHANNELS` dans `frontend/src/tauri/client.ts` et typés dans `frontend/src/types/ipc.ts`.
 
 ---
 

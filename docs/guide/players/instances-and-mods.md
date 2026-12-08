@@ -52,10 +52,11 @@ No more browsing obscure websites to download unverified `.jar` files:
 2. Click **Add Content**.
 3. Use the integrated search bar connected directly to **Modrinth** and **CurseForge** APIs.
 4. Filter by category, game version, and modloader.
-5. Click **Install**:
+5. Click **Install** (or click **v** to pick a specific compatible Modrinth version):
    - The compatible `.jar` is downloaded straight into the instance's `mods/` directory.
    - Essential dependencies are identified automatically.
 6. Easily toggle mods on or off using simple switches without deleting their underlying files.
+7. When a Modrinth modpack update is available, the launcher displays a summary of installed mods before backing them up and applying the update.
 
 ---
 
@@ -67,7 +68,14 @@ The catalog browser also supports additional cosmetic content:
 
 ---
 
+## Worlds, Datapacks, and Logs & Config
+
+- **Worlds & Datapacks:** Open the **Worlds** manager for any instance to inspect `level.dat` metadata, back up or restore worlds, and click **Datapacks** on any world card to view, toggle, or delete its datapacks.
+- **Logs & Config:** In **Instance Settings → Logs & Config**, browse `logs/*.log` and `crash-reports/*` directly inside the launcher, or edit and save `options.txt`.
+
+---
+
 ## Importing and Exporting Instances
 
-- **Export:** Export any instance to a portable `.zip` archive ready to share with friends or store as an offline backup.
+- **Export:** Export any instance as a portable `.zip` archive (Light or Full) or as a standard **Modrinth Modpack (`.mrpack`)** containing `modrinth.index.json` and `overrides/`.
 - **Import:** Click **Import Instance** to load standard archive formats (CurseForge modpacks, Modrinth modpacks, or MultiMC zip files).

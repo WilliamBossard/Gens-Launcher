@@ -7,12 +7,19 @@ export interface ProgressiveListOptions {
  * Rend une grande liste d'éléments de manière progressive (fenêtrage par lots + IntersectionObserver)
  * afin d'éviter le gel du thread UI sur des catalogues ou listes de 100+ éléments.
  */
+const _activeCleanups = new WeakMap<HTMLElement, () => void>();
+
 export function renderProgressiveList<T>(
     container: HTMLElement,
     items: T[],
     renderItem: (item: T, index: number) => HTMLElement | null,
     options: ProgressiveListOptions = {}
 ): () => void {
+    const prevCleanup = _activeCleanups.get(container);
+    if (prevCleanup) {
+        prevCleanup();
+        _activeCleanups.delete(container);
+    }
     const batchSize = Math.max(10, options.batchSize || 40);
     container.innerHTML = "";
     if (!Array.isArray(items) || items.length === 0) {
@@ -77,7 +84,7 @@ export function renderProgressiveList<T>(
         }
     }
 
-    return () => {
+    const cleanup = () => {
         cancelled = true;
         if (observer) {
             observer.disconnect();
@@ -87,4 +94,6 @@ export function renderProgressiveList<T>(
             container.removeChild(sentinel);
         }
     };
+    _activeCleanups.set(container, cleanup);
+    return cleanup;
 }

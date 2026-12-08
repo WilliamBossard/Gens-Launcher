@@ -1,8 +1,9 @@
 //! Streamed & hash-verified file downloads with HTTPS allowlist and post-redirect verification.
 
-use crate::encoding::hex_encode;
+use crate::encoding::{base64_encode, hex_encode};
 use crate::game_validation::{
-    ALLOWED_DOWNLOAD_DOMAINS, MULTI_TENANT_DOMAINS, assert_allowed_https_url, is_allowed_domain,
+    ALLOWED_DOWNLOAD_DOMAINS, MULTI_TENANT_DOMAINS, assert_allowed_https_url,
+    assert_public_https_url, is_allowed_domain,
 };
 use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, rename_with_retry};
 use futures_util::StreamExt;
@@ -10,6 +11,8 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
@@ -22,11 +25,12 @@ enum StreamHasher {
 }
 
 impl StreamHasher {
-    fn new(algo: &str) -> Self {
+    fn new(algo: &str) -> Result<Self, String> {
         match algo.to_lowercase().as_str() {
-            "sha1" => Self::Sha1(Sha1::new()),
-            "sha512" => Self::Sha512(Sha512::new()),
-            _ => Self::Sha256(Sha256::new()),
+            "sha1" => Ok(Self::Sha1(Sha1::new())),
+            "sha256" => Ok(Self::Sha256(Sha256::new())),
+            "sha512" => Ok(Self::Sha512(Sha512::new())),
+            other => Err(format!("Algorithme de hachage non supporté : {}", other)),
         }
     }
     fn update(&mut self, data: &[u8]) {
@@ -36,13 +40,268 @@ impl StreamHasher {
             Self::Sha512(h) => h.update(data),
         }
     }
-    fn finalize_hex(self) -> String {
+    fn finalize_bytes(self) -> Vec<u8> {
         match self {
-            Self::Sha1(h) => hex_encode(&h.finalize()),
-            Self::Sha256(h) => hex_encode(&h.finalize()),
-            Self::Sha512(h) => hex_encode(&h.finalize()),
+            Self::Sha1(h) => h.finalize().to_vec(),
+            Self::Sha256(h) => h.finalize().to_vec(),
+            Self::Sha512(h) => h.finalize().to_vec(),
         }
     }
+    fn finalize_hex(self) -> String {
+        hex_encode(&self.finalize_bytes())
+    }
+}
+
+pub(crate) enum HashVerify<'a> {
+    None,
+    Hex { algo: &'a str, expected: &'a str },
+    Sha512Base64(&'a str),
+}
+
+pub(crate) struct StreamDownloadOpts<'a> {
+    pub url: &'a str,
+    pub dest: &'a Path,
+    pub allowed_domains: Option<&'a [&'a str]>,
+    pub require_hash_on_multi_tenant: bool,
+    pub verify: HashVerify<'a>,
+    pub max_bytes: u64,
+    pub check_content_length: bool,
+    pub abort_flag: Option<&'a AtomicBool>,
+}
+
+fn validate_hop_url(
+    url_str: &str,
+    allowed_domains: Option<&[&str]>,
+    require_hash_on_multi_tenant: bool,
+    has_expected_hash: bool,
+    is_redirect: bool,
+) -> Result<(), String> {
+    match allowed_domains {
+        Some(domains) => {
+            let parsed = url::Url::parse(url_str).map_err(|e| e.to_string())?;
+            let host = parsed.host_str().unwrap_or("");
+            if parsed.scheme() != "https" || !is_allowed_domain(host, domains) {
+                return Err(if is_redirect {
+                    format!(
+                        "Redirection vers un domaine non autorisé bloquée ({}).",
+                        host
+                    )
+                } else {
+                    format!("Domaine HTTPS non autorisé ({}).", host)
+                });
+            }
+            if require_hash_on_multi_tenant
+                && is_allowed_domain(host, MULTI_TENANT_DOMAINS)
+                && !has_expected_hash
+            {
+                return Err(if is_redirect {
+                    format!(
+                        "Empreinte cryptographique requise après redirection vers un hôte multi-locataire ({}).",
+                        host
+                    )
+                } else {
+                    format!(
+                        "Empreinte cryptographique requise pour les téléchargements depuis un hôte multi-locataire ({}).",
+                        host
+                    )
+                });
+            }
+            Ok(())
+        }
+        None => assert_public_https_url(url_str),
+    }
+}
+
+pub(crate) async fn get_https_with_validated_redirects(
+    url_str: &str,
+    allowed_domains: Option<&[&str]>,
+    require_hash_on_multi_tenant: bool,
+    has_expected_hash: bool,
+) -> Result<reqwest::Response, String> {
+    validate_hop_url(
+        url_str,
+        allowed_domains,
+        require_hash_on_multi_tenant,
+        has_expected_hash,
+        false,
+    )?;
+    let no_redir = super::no_redirect_client();
+    let mut current_url = url_str.to_string();
+    let mut hops = 0u8;
+    loop {
+        let r = no_redir
+            .get(&current_url)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if r.status().is_redirection() {
+            hops += 1;
+            if hops > 5 {
+                return Err("Trop de redirections HTTP (> 5).".into());
+            }
+            let loc = r
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or("Redirection HTTP sans en-tête Location.")?;
+            let base = url::Url::parse(&current_url).map_err(|e| e.to_string())?;
+            let next = base.join(loc).map_err(|e| e.to_string())?;
+            let next_str = next.to_string();
+            validate_hop_url(
+                &next_str,
+                allowed_domains,
+                require_hash_on_multi_tenant,
+                has_expected_hash,
+                true,
+            )?;
+            current_url = next_str;
+            continue;
+        }
+        return Ok(r);
+    }
+}
+
+pub(crate) async fn stream_https_to_file(
+    opts: StreamDownloadOpts<'_>,
+    mut on_progress: Option<&mut (dyn FnMut(u64, u64, u64) + Send)>,
+) -> Result<(u64, u64), String> {
+    let has_expected_hash = !matches!(opts.verify, HashVerify::None);
+    let resp = get_https_with_validated_redirects(
+        opts.url,
+        opts.allowed_domains,
+        opts.require_hash_on_multi_tenant,
+        has_expected_hash,
+    )
+    .await?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+    let total_bytes = resp.content_length().unwrap_or(0);
+    if total_bytes > opts.max_bytes {
+        return Err(format!(
+            "Fichier trop volumineux ({} octets > limite {} octets).",
+            total_bytes, opts.max_bytes
+        ));
+    }
+
+    if let Some(parent) = opts.dest.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let tmp_path = opts.dest.with_extension(format!(
+        "tmp.{}.{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+
+    let mut file = tokio::fs::File::create(&tmp_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut hasher = match opts.verify {
+        HashVerify::None => None,
+        HashVerify::Hex { algo, .. } => Some(StreamHasher::new(algo)?),
+        HashVerify::Sha512Base64(_) => Some(StreamHasher::new("sha512")?),
+    };
+    let mut received: u64 = 0;
+    let mut last_emit = Instant::now();
+    let mut stream = resp.bytes_stream();
+
+    while let Some(chunk_res) = stream.next().await {
+        if opts.abort_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err("Téléchargement annulé.".into());
+        }
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(e.to_string());
+            }
+        };
+        received = received.saturating_add(chunk.len() as u64);
+        if received > opts.max_bytes {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(format!(
+                "Téléchargement interrompu : taille maximale dépassée (> {} octets).",
+                opts.max_bytes
+            ));
+        }
+        if let Err(e) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(e.to_string());
+        }
+        if let Some(ref mut h) = hasher {
+            h.update(&chunk);
+        }
+        if let Some(cb) = on_progress.as_deref_mut()
+            && (last_emit.elapsed() >= Duration::from_millis(120)
+                || (total_bytes > 0 && received >= total_bytes))
+        {
+            last_emit = Instant::now();
+            let percent = if total_bytes > 0 {
+                ((received as f64 / total_bytes as f64) * 100.0)
+                    .min(100.0)
+                    .round() as u64
+            } else {
+                0
+            };
+            cb(received, total_bytes, percent);
+        }
+    }
+
+    if let Err(e) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(e.to_string());
+    }
+    drop(file);
+
+    if opts.check_content_length && total_bytes > 0 && received != total_bytes {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(format!(
+            "Téléchargement tronqué ({} / {} octets reçus).",
+            received, total_bytes
+        ));
+    }
+
+    match (opts.verify, hasher) {
+        (HashVerify::Hex { algo, expected }, Some(h)) => {
+            let actual = h.finalize_hex();
+            if !actual.eq_ignore_ascii_case(expected) {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(format!("Empreinte {} invalide", algo));
+            }
+        }
+        (HashVerify::Sha512Base64(expected_b64), Some(h)) => {
+            let actual_b64 = base64_encode(&h.finalize_bytes());
+            if actual_b64 != expected_b64.trim() {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err("Échec de vérification SHA-512 !".into());
+            }
+        }
+        _ => {}
+    }
+
+    let tmp_clone = tmp_path.clone();
+    let dst_clone = opts.dest.to_path_buf();
+    let rename_res = tokio::task::spawn_blocking(move || rename_with_retry(&tmp_clone, &dst_clone))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = rename_res {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(e);
+    }
+
+    Ok((received, total_bytes))
 }
 
 pub async fn download_file_stream(
@@ -92,118 +351,9 @@ pub async fn download_file_stream(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    let no_redir = super::no_redirect_client();
     let _ = client;
-    let mut current_url = url_str.to_string();
-    let mut hops = 0u8;
-    let resp = loop {
-        let r = no_redir
-            .get(&current_url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if r.status().is_redirection() {
-            hops += 1;
-            if hops > 5 {
-                return Err("Trop de redirections HTTP (> 5).".into());
-            }
-            let loc = r
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or("Redirection HTTP sans en-tête Location.")?;
-            let base = url::Url::parse(&current_url).map_err(|e| e.to_string())?;
-            let next = base.join(loc).map_err(|e| e.to_string())?;
-            let next_host = next.host_str().unwrap_or("");
-            if next.scheme() != "https" || !is_allowed_domain(next_host, ALLOWED_DOWNLOAD_DOMAINS) {
-                return Err(format!(
-                    "Redirection vers un domaine non autorisé bloquée ({}).",
-                    next_host
-                ));
-            }
-            if is_allowed_domain(next_host, MULTI_TENANT_DOMAINS) && expected_hash.is_none() {
-                return Err(format!(
-                    "Empreinte cryptographique requise après redirection vers un hôte multi-locataire ({}).",
-                    next_host
-                ));
-            }
-            current_url = next.to_string();
-            continue;
-        }
-        break r;
-    };
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    if total_bytes > max_bytes {
-        return Err(format!(
-            "Fichier trop volumineux ({} octets > limite {} octets).",
-            total_bytes, max_bytes
-        ));
-    }
-
-    if let Some(parent) = safe_dest.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let tmp_path = safe_dest.with_extension(format!(
-        "tmp.{}.{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut hasher = expected_hash.as_ref().map(|_| StreamHasher::new(hash_algo));
-    let mut received: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = match chunk_res {
-            Ok(c) => c,
-            Err(e) => {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(e.to_string());
-            }
-        };
-        received = received.saturating_add(chunk.len() as u64);
-        if received > max_bytes {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(format!(
-                "Téléchargement interrompu : taille maximale dépassée (> {} octets).",
-                max_bytes
-            ));
-        }
-        if let Err(e) = file.write_all(&chunk).await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(e.to_string());
-        }
-        if let Some(ref mut h) = hasher {
-            h.update(&chunk);
-        }
-        if !progress_id.is_empty()
-            && (last_emit.elapsed() >= Duration::from_millis(120)
-                || (total_bytes > 0 && received >= total_bytes))
-        {
-            last_emit = Instant::now();
-            let percent = if total_bytes > 0 {
-                ((received as f64 / total_bytes as f64) * 100.0)
-                    .min(100.0)
-                    .round() as u64
-            } else {
-                0
-            };
+    let mut on_prog = |received: u64, total_bytes: u64, percent: u64| {
+        if !progress_id.is_empty() {
             let _ = app.emit(
                 "download-progress",
                 json!({
@@ -214,39 +364,32 @@ pub async fn download_file_stream(
                 }),
             );
         }
-    }
-    if let Err(e) = file.flush().await {
-        drop(file);
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(e.to_string());
-    }
-    drop(file);
-
-    if total_bytes > 0 && received != total_bytes {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(format!(
-            "Téléchargement tronqué ({} / {} octets reçus).",
-            received, total_bytes
-        ));
-    }
-
-    if let (Some(h), Some(exp)) = (hasher, expected_hash) {
-        let actual = h.finalize_hex();
-        if actual != exp {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(format!("Empreinte {} invalide", hash_algo));
-        }
-    }
-
-    let tmp_clone = tmp_path.clone();
-    let dst_clone = safe_dest.clone();
-    let rename_res = tokio::task::spawn_blocking(move || rename_with_retry(&tmp_clone, &dst_clone))
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Err(e) = rename_res {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(e);
-    }
+    };
+    let verify = match expected_hash.as_deref() {
+        Some(exp) => HashVerify::Hex {
+            algo: hash_algo,
+            expected: exp,
+        },
+        None => HashVerify::None,
+    };
+    let (received, total_bytes) = stream_https_to_file(
+        StreamDownloadOpts {
+            url: url_str,
+            dest: &safe_dest,
+            allowed_domains: Some(ALLOWED_DOWNLOAD_DOMAINS),
+            require_hash_on_multi_tenant: true,
+            verify,
+            max_bytes,
+            check_content_length: true,
+            abort_flag: None,
+        },
+        if progress_id.is_empty() {
+            None
+        } else {
+            Some(&mut on_prog)
+        },
+    )
+    .await?;
 
     if !progress_id.is_empty() {
         let _ = app.emit(

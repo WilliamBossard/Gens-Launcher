@@ -12,7 +12,7 @@ import {
     writeInstanceMetaForCloud,
 } from "./launchCore";
 import { launchInstance } from "./LaunchManager";
-import { fsUtils, ipcInvoke, ipcOn, ipcSend, nbtUtils, pathUtils } from "../tauri/client";
+import { appApi, fsUtils, gameApi, horizonApi, ipcOn, nbtUtils, pathUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
 import { applyConsoleFilters, isConsoleAutoScrollPaused } from "../ui/console";
 import { abortAutoLaunch, openEditModal, renderUI, selectInstance } from "../ui/InstancesUI";
@@ -112,7 +112,7 @@ export function setupLauncher(): void {
     ipcOn("launch-game-rejected", async (payload: any) => {
         const { instanceId } = payload;
         try {
-            const running = await ipcInvoke("get-still-running");
+            const running = await gameApi.getStillRunning();
             if (Array.isArray(running) && running.includes(instanceId)) {
                 store.activeInstances.add(instanceId);
             } else {
@@ -152,7 +152,7 @@ export function setupLauncher(): void {
             if (autoStatus) autoStatus.textContent = displayTxt;
             const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
             if (autoBar) autoBar.value = perc;
-            ipcSend("set-taskbar-progress", perc);
+            appApi.setTaskbarProgress(perc);
             if (perc % 10 === 0 && perc !== lastLogPerc) {
                 lastLogPerc = perc;
                 if (document.getElementById("log-output")) {
@@ -182,11 +182,11 @@ export function setupLauncher(): void {
             }
         }
         if (store._isAutoLaunch) {
-            ipcSend("hide-window");
+            appApi.hideWindow();
         } else if (store.globalSettings.launcherVisibility === "hide") {
-            ipcSend("hide-window");
+            appApi.hideWindow();
         } else if (store.globalSettings.launcherVisibility === "minimize") {
-            ipcSend("minimize-window");
+            appApi.minimizeWindow();
         }
         if (store.selectedInstanceIdx === null) return;
         const selectedInst = store.allInstances[store.selectedInstanceIdx];
@@ -195,7 +195,7 @@ export function setupLauncher(): void {
             if (pBar) pBar.value = 0;
             const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
             if (autoBar) autoBar.value = 0;
-            ipcSend("set-taskbar-progress", -1);
+            appApi.setTaskbarProgress(-1);
             const statusText = document.getElementById("status-text");
             if (statusText) statusText.textContent = t("msg_game_running", "Jeu en cours d'exécution...");
             const autoStatus = document.getElementById("auto-status-text");
@@ -395,7 +395,7 @@ export function setupLauncher(): void {
             isLastInstance &&
             (store.globalSettings.launcherVisibility === "hide" || store.globalSettings.launcherVisibility === "minimize")
         ) {
-            ipcSend("restore-main-window");
+            appApi.restoreMainWindow();
         }
         if (isAutoClose && (code === 0 || code === -1)) {
             if (!shouldAutoClose) {
@@ -404,9 +404,9 @@ export function setupLauncher(): void {
                 document.body.classList.remove("is-auto-launch");
                 const overlay = document.getElementById("auto-launch-overlay");
                 if (overlay) overlay.style.display = "none";
-                ipcSend("restore-main-window");
+                appApi.restoreMainWindow();
             } else {
-                ipcSend("show-window");
+                appApi.showWindow();
             }
         }
         if (code !== 0 && code !== -1 && closedInstIndex !== -1) {
@@ -417,7 +417,7 @@ export function setupLauncher(): void {
                 document.body.classList.remove("is-auto-launch");
                 const overlay = document.getElementById("auto-launch-overlay");
                 if (overlay) overlay.style.display = "none";
-                ipcSend("restore-main-window");
+                appApi.restoreMainWindow();
                 selectInstance(closedInstIndex);
             }
             if (store.selectedInstanceIdx === closedInstIndex) {
@@ -589,7 +589,7 @@ export function setupLauncher(): void {
         try {
             if (closedInst && hadStartedSession) {
                 await performAutoBackup(closedInst, "on_close", { showLoading: showLoading, hideLoading: hideLoading });
-                const horizonStatus = await ipcInvoke("check-horizon-status");
+                const horizonStatus = await horizonApi.checkStatus();
                 const cloudPrefs = await getCloudSettings();
                 if (horizonStatus.installed && horizonStatus.linked && cloudPrefs.systemEnabled) {
                     if (closedInst.disableHorizon) {
@@ -599,7 +599,7 @@ export function setupLauncher(): void {
                         if (isAutoClose) {
                             const overlay = document.getElementById("auto-launch-overlay");
                             if (overlay) overlay.style.display = "flex";
-                            ipcSend("show-window");
+                            appApi.showWindow();
                             setAutoStatus(t("msg_cloud_up", "Sauvegarde sur le Cloud..."));
                             const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
                             if (autoBar) autoBar.value = 0;
@@ -612,7 +612,7 @@ export function setupLauncher(): void {
                             store._isManualHorizon = false;
                             await writeInstanceMetaForCloud(closedInst);
                             await safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                            const hRes = await ipcInvoke("call-horizon", ["--upload", safeDir(instanceId)]);
+                            const hRes = await horizonApi.call(["--upload", safeDir(instanceId)]);
                             if (hRes?.lastJson && hRes.lastJson.type === "ERROR") {
                                 let msg = hRes.lastJson.message;
                                 if (msg === "fetch failed") msg = t("err_fetch_failed", "Impossible de se connecter au serveur Horizon.");
@@ -638,9 +638,9 @@ export function setupLauncher(): void {
         }
         if (shouldAutoClose) {
             setAutoStatus(t("msg_auto_closing", "Fermeture..."));
-            ipcSend("show-window");
+            appApi.showWindow();
             setTimeout(() => {
-                ipcSend("quit-app");
+                appApi.quitApp();
             }, 800);
         }
     });
@@ -677,7 +677,7 @@ export function setupLauncher(): void {
                 if (el) el.value = clamped;
                 const autoBar = document.getElementById("auto-progress-bar") as HTMLProgressElement | null;
                 if (autoBar) autoBar.value = clamped;
-                ipcSend("set-taskbar-progress", perc);
+                appApi.setTaskbarProgress(perc);
             },
             showToast: (msg: string, type: any) => showToast(msg, type),
             showCustomConfirm: async (msg: string) => await showCustomConfirm(msg),
@@ -722,7 +722,7 @@ export function setupLauncher(): void {
         store._isAutoLaunch = false;
         const overlay = document.getElementById("auto-launch-overlay");
         if (overlay) overlay.style.display = "none";
-        ipcSend("restore-main-window");
+        appApi.restoreMainWindow();
     };
 
     _openLastCrashReport = () => {

@@ -2,6 +2,7 @@ import { store } from "./store";
 import { tauriInvoke } from "./tauri/client";
 import { resolveInstanceFolder, resolveInstanceName, safeDir, safeWriteJSONAsync } from "./utils";
 import { updateRPC } from "./discord";
+import { closeManagedModal, openManagedModal } from "./ui/ModalManager";
 import { loadNews } from "./ui/news";
 import { renderUI, selectInstance } from "./ui/InstancesUI";
 import { checkServerStatus } from "./ui/ServerUI";
@@ -149,24 +150,14 @@ export function setupUICore(): void {
 
     store.activeModal = null;
     _openModal = (modalId: string) => {
-        if (store.activeModal && store.activeModal !== modalId) {
-            closeModal(store.activeModal);
-        }
-        const modal = document.getElementById(modalId);
-        if (modal) {
-            modal.style.display = "block";
-            store.activeModal = modalId;
-        }
+        openManagedModal(modalId, "block");
+        store.activeModal = modalId;
     };
 
     _closeModal = (modalId = "") => {
-        const id = modalId || store.activeModal;
-        if (!id) return;
-        const modal = document.getElementById(id);
-        if (modal) {
-            modal.style.display = "none";
-        }
-        if (store.activeModal === id) {
+        const id = modalId || store.activeModal || "";
+        closeManagedModal(id);
+        if (!id || store.activeModal === id) {
             store.activeModal = null;
         }
     };

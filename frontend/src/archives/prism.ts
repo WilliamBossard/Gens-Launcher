@@ -1,6 +1,6 @@
 import { store } from "../store.js";
 import { existsSafe, hideLoading, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
-import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { archiveApi, fsUtils, instanceApi, pathUtils } from "../tauri/client";
 import { renderUI } from "../ui/InstancesUI";
 import { writeInstanceMetaForCloud } from "../launch/launchUI";
 
@@ -88,7 +88,7 @@ export function setup(): void {
         await yieldUI();
         const tempExtractDir = path.join(store.dataDir, "temp_prism_import_" + Date.now());
         try {
-            const exRes = await ipcInvoke("extract-zip", { zipPath, destDir: tempExtractDir });
+            const exRes = await archiveApi.extractZip(zipPath, tempExtractDir);
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction archive Prism.");
 
             let extractRoot = tempExtractDir;
@@ -123,11 +123,7 @@ export function setup(): void {
             }
 
             const BLOCKED_ITEMS = ["mmc-pack.json", "instance.cfg", ".packignore", "instance.json", "instance.lock", "gens", "saves", "resourcepacks"];
-            await ipcInvoke("copy-filtered-overrides", {
-                srcDir: contentSrc,
-                destDir: instDir,
-                blockedNames: BLOCKED_ITEMS,
-            });
+            await instanceApi.copyFilteredOverrides(contentSrc, instDir, BLOCKED_ITEMS);
 
             const instData: any = {
                 name: finalName,

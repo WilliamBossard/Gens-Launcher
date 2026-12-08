@@ -259,23 +259,31 @@ pub fn validate_java_executable(java_path: &str) -> Result<(), String> {
     // Bare executable name resolved via PATH (e.g. "java" or "javaw.exe")
     if VALID_JAVA_NAMES.contains(&trimmed.to_lowercase().as_str()) {
         if let Ok(path_var) = std::env::var("PATH") {
-            for dir in std::env::split_paths(&path_var) {
-                let candidate = dir.join(trimmed);
-                if candidate.is_file() {
-                    let real = resolve_nearest_real_path(&candidate);
-                    let parent_name = real
-                        .parent()
-                        .and_then(|p| p.file_name())
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("")
-                        .to_lowercase();
-                    if parent_name != "bin" {
-                        return Err(
-                            "L'exécutable Java trouvé dans PATH doit résider dans un dossier bin/ valide."
-                                .into(),
-                        );
+            let candidates: Vec<String> =
+                if cfg!(target_os = "windows") && !trimmed.to_lowercase().ends_with(".exe") {
+                    vec![format!("{}.exe", trimmed), trimmed.to_string()]
+                } else {
+                    vec![trimmed.to_string()]
+                };
+            'path_search: for dir in std::env::split_paths(&path_var) {
+                for cand_name in &candidates {
+                    let candidate = dir.join(cand_name);
+                    if candidate.is_file() {
+                        let real = resolve_nearest_real_path(&candidate);
+                        let parent_name = real
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        if parent_name != "bin" {
+                            return Err(
+                                "L'exécutable Java trouvé dans PATH doit résider dans un dossier bin/ valide."
+                                    .into(),
+                            );
+                        }
+                        break 'path_search;
                     }
-                    break;
                 }
             }
         }
@@ -570,5 +578,39 @@ pub fn validate_launch_overrides(opts: &Value) -> Result<(), String> {
         }
     }
 
+    Ok(())
+}
+
+pub fn assert_public_https_url(raw_url: &str) -> Result<(), String> {
+    let parsed = Url::parse(raw_url)
+        .map_err(|_| format!("URL invalide pour le téléchargement: {}", raw_url))?;
+    if parsed.scheme() != "https" {
+        return Err(format!(
+            "Protocole HTTPS requis pour le téléchargement: {}",
+            raw_url
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Identifiants dans l'URL interdits.".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or("Hôte manquant dans l'URL de téléchargement")?;
+    let low = host.trim_matches(|c| c == '[' || c == ']').to_lowercase();
+    if low == "localhost"
+        || low.ends_with(".localhost")
+        || low.ends_with(".local")
+        || low.ends_with(".internal")
+    {
+        return Err(format!("Hôte local/interne interdit (SSRF): {}", host));
+    }
+    if let Ok(ip) = low.parse::<std::net::IpAddr>()
+        && crate::ping::is_private_or_reserved_ip(ip)
+    {
+        return Err(format!(
+            "Adresse IP privée/locale interdite (SSRF): {}",
+            host
+        ));
+    }
     Ok(())
 }

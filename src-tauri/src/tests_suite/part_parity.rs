@@ -69,8 +69,16 @@ fn extract_js_set_strings(src: &str, set_name: &str) -> Vec<String> {
 #[test]
 fn test_ipc_channel_parity_bridge_vs_rust() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = std::fs::read_to_string(manifest_dir.join("../frontend/src/tauri/client.ts"))
-        .expect("tauri/client.ts missing");
+    let tauri_dir = manifest_dir.join("../frontend/src/tauri");
+    let bridge: String = std::fs::read_dir(&tauri_dir)
+        .expect("frontend/src/tauri dir missing")
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("ts"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let client_ts =
+        std::fs::read_to_string(tauri_dir.join("client.ts")).expect("tauri/client.ts missing");
     let main_rs =
         std::fs::read_to_string(manifest_dir.join("src/main.rs")).expect("main.rs missing");
     let commands_rs: String = std::fs::read_dir(manifest_dir.join("src/commands"))
@@ -81,104 +89,44 @@ fn test_ipc_channel_parity_bridge_vs_rust() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    // Extract TYPED_COMMANDS mapping: channel -> cmd_name
-    let typed_start = bridge
-        .find("const TYPED_COMMANDS")
-        .expect("TYPED_COMMANDS not found");
-    let typed_end = bridge[typed_start..]
-        .find("};")
-        .expect("TYPED_COMMANDS end not found")
-        + typed_start;
-    let typed_block = &bridge[typed_start..typed_end];
-
-    let typed_fs_start = bridge
-        .find("const TYPED_FS_COMMANDS")
-        .expect("TYPED_FS_COMMANDS not found");
-    let typed_fs_end = bridge[typed_fs_start..]
-        .find("};")
-        .expect("TYPED_FS_COMMANDS end not found")
-        + typed_fs_start;
-    let typed_fs_block = &bridge[typed_fs_start..typed_fs_end];
-
-    let invoke_channels = extract_js_set_strings(&bridge, "VALID_INVOKE_CHANNELS");
-    assert!(!invoke_channels.is_empty());
-    for ch in &invoke_channels {
-        let needle = format!("\"{}\"", ch);
-        let search_block = if ch.starts_with("fs:") {
-            typed_fs_block
-        } else {
-            typed_block
+    let mut invoked_cmds = Vec::new();
+    let mut rest = bridge.as_str();
+    while let Some(idx) = rest.find("tauriInvoke") {
+        let after = &rest[idx + "tauriInvoke".len()..];
+        let Some(paren) = after.find('(') else {
+            break;
         };
-        if let Some(pos) = search_block.find(&format!("\"{}\":", ch)) {
-            let slice = &search_block[pos..];
-            let cmd_marker = "tauriInvoke(\"";
-            let cmd_start = slice
-                .find(cmd_marker)
-                .expect("tauriInvoke missing in TYPED_COMMANDS")
-                + cmd_marker.len();
-            let cmd_end = slice[cmd_start..].find('"').expect("closing quote missing") + cmd_start;
-            let cmd_name = &slice[cmd_start..cmd_end];
-            assert!(
-                commands_rs.contains(&format!("fn {}(", cmd_name)),
-                "Commande typée manquante dans commands.rs : {} (canal {})",
-                cmd_name,
-                ch
-            );
-            assert!(
-                main_rs.contains(&format!("commands::{}", cmd_name)),
-                "Commande typée non enregistrée dans main.rs : {} (canal {})",
-                cmd_name,
-                ch
-            );
-        } else {
-            assert!(
-                main_rs.contains(&needle),
-                "Canal invoke manquant dans main.rs : {}",
-                ch
-            );
+        let args_slice = after[paren + 1..].trim_start();
+        if let Some(after_quote) = args_slice.strip_prefix('"')
+            && let Some(end_q) = after_quote.find('"')
+        {
+            let cmd = &after_quote[..end_q];
+            if !invoked_cmds.contains(&cmd) {
+                invoked_cmds.push(cmd);
+            }
         }
+        rest = &after[paren + 1..];
+    }
+    assert!(!invoked_cmds.is_empty(), "No tauriInvoke commands found");
+    for cmd_name in &invoked_cmds {
+        assert!(
+            commands_rs.contains(&format!("fn {}(", cmd_name)),
+            "Commande typée manquante dans commands/ : {}",
+            cmd_name
+        );
+        assert!(
+            main_rs.contains(&format!("commands::{}", cmd_name)),
+            "Commande typée non enregistrée dans main.rs : {}",
+            cmd_name
+        );
     }
 
     // Raw crypto primitives must NOT be exposed in ipc_invoke
     assert!(!main_rs.contains("\"encrypt-string\""));
     assert!(!main_rs.contains("\"decrypt-string\""));
 
-    let typed_send_start = bridge
-        .find("const TYPED_SEND_COMMANDS")
-        .expect("TYPED_SEND_COMMANDS not found");
-    let typed_send_end = bridge[typed_send_start..]
-        .find("};")
-        .expect("TYPED_SEND_COMMANDS end not found")
-        + typed_send_start;
-    let typed_send_block = &bridge[typed_send_start..typed_send_end];
-
-    let send_channels = extract_js_set_strings(&bridge, "VALID_SEND_CHANNELS");
-    assert!(!send_channels.is_empty());
-    for ch in &send_channels {
-        let pos = typed_send_block
-            .find(&format!("\"{}\":", ch))
-            .unwrap_or_else(|| panic!("Canal send manquant dans TYPED_SEND_COMMANDS : {}", ch));
-        let slice = &typed_send_block[pos..];
-        let cmd_marker = "tauriInvoke(\"";
-        let cmd_start = slice
-            .find(cmd_marker)
-            .expect("tauriInvoke missing in TYPED_SEND_COMMANDS")
-            + cmd_marker.len();
-        let cmd_end = slice[cmd_start..].find('"').expect("closing quote missing") + cmd_start;
-        let cmd_name = &slice[cmd_start..cmd_end];
-        assert!(
-            commands_rs.contains(&format!("fn {}(", cmd_name)),
-            "Commande typée send manquante dans commands/ : {} (canal {})",
-            cmd_name,
-            ch
-        );
-        assert!(
-            main_rs.contains(&format!("commands::{}", cmd_name)),
-            "Commande typée send non enregistrée dans main.rs : {} (canal {})",
-            cmd_name,
-            ch
-        );
-    }
+    let receive_channels = extract_js_set_strings(&client_ts, "VALID_RECEIVE_CHANNELS");
+    assert!(!receive_channels.is_empty());
 }
 
 #[test]

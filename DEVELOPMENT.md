@@ -14,7 +14,7 @@ Gens-Launcher is the official Graphical User Interface (GUI) of the Gens ecosyst
 2. Download, verify, and launch Minecraft (Vanilla, Fabric, Quilt, Forge, NeoForge) natively in Rust.
 3. Asynchronously interact with **Gens-Horizon**, the headless cloud synchronization engine of the ecosystem.
 
-The architecture separates responsibilities across three strict layers: the **Rust Core Backend (`src-tauri/src/`)**, the **Tauri IPC Client (`frontend/src/tauri/client.ts`)**, and the **WebView Frontend (`frontend/`)**.
+The architecture separates responsibilities across three strict layers: the **Rust Core Backend (`src-tauri/src/`)**, the **Modular Tauri API Layer (`frontend/src/tauri/`)**, and the **WebView Frontend (`frontend/`)**.
 
 ---
 
@@ -25,7 +25,7 @@ The architecture separates responsibilities across three strict layers: the **Ru
 Compiled natively with Rust (edition 2024) and Tokio async runtime. It owns all filesystem, network, cryptographic, and child-process operations:
 
 - **`main.rs`**: Tauri v2 application entry point. Configures the system tray, single-instance lock, `--auto-launch=` deep-link parsing, `AppState`, and IPC command dispatchers (`ipc_invoke`, `ipc_send`, plus typed commands from `commands.rs`).
-- **`commands.rs`**: Typed `#[tauri::command]` handlers with compile-time Serde argument validation called by `frontend/src/tauri/client.ts`.
+- **`commands.rs`**: Typed `#[tauri::command]` handlers with compile-time Serde argument validation called directly by `frontend/src/tauri/*.ts`.
 - **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`)**: Full native Rust Minecraft launch engine (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper support, Mojang rule/arch evaluation, concurrent asset/library downloads with SHA-1 verification, Java scanner, SHA-256 verified Adoptium JRE installer, and Forge installer runner.
 - **`game_validation.rs`**: Security validators for launch overrides, Java executables, dangerous JVM arguments (`-javaagent`, `-agentlib`, `--add-opens`, etc.), sensitive Minecraft flags, and HTTPS download domain allowlists.
 - **`sandbox.rs`**: Dual-layer path confinement (lexical normalization + anti-symlink/junction canonicalization), UNC path blocking, renderer denylist (`.secret_key`, `.key_salt`, `horizon_seal.key`, `trusted_external_domains.json`, `github_release_cache.json`), protected delete roots, and atomic file writes with Windows lock retries.
@@ -42,10 +42,11 @@ Compiled natively with Rust (edition 2024) and Tokio async runtime. It owns all 
 - **`encoding.rs`**: Zero-dependency base64 and hex codecs.
 - **`tests_suite.rs`**: Integrated unit & security test suite covering sandbox confinement, cryptography, archive extraction, NBT parsing, and Horizon argument validation.
 
-### 2.2 The Tauri Client (`frontend/src/tauri/client.ts`)
+### 2.2 The Modular Tauri API Layer (`frontend/src/tauri/`)
 
-- `frontend/src/tauri/client.ts` provides all typed Tauri v2 wrappers (`ipcInvoke`, `ipcSend`, `ipcOn`, `getBootInfo`, `pathUtils`, `fsUtils`, `osUtils`, `shellUtils`, `clipboardUtils`, `dialogUtils`, `nbtUtils`, `toolsUtils`, `writeSecureJson`, `readSecureJson`, `copyImageToSandbox`, `copyFileToSandbox`).
-- Enforces static channel whitelists (`VALID_SEND_CHANNELS`, `VALID_INVOKE_CHANNELS`, `VALID_RECEIVE_CHANNELS`) without any legacy `window.api` shim.
+- **`api.ts`**: Typed domain APIs (`horizonApi`, `gameApi`, `instanceApi`, `authApi`, `javaApi`, `modApi`, `archiveApi`, `updaterApi`, `appApi`) invoking Rust `#[tauri::command]` handlers directly (`tauriInvoke("cmd_*")`).
+- **`core.ts`, `fs.ts`, `path.ts`, `system.ts`, `security.ts`**: Modular helpers (`getBootInfo`, `pathUtils`, `fsUtils`, `osUtils`, `shellUtils`, `clipboardUtils`, `dialogUtils`, `nbtUtils`, `toolsUtils`, `writeSecureJson`, `readSecureJson`, `copyImageToSandbox`, `copyFileToSandbox`).
+- **`client.ts`**: Barrel re-exporting all domain modules and enforcing the static event whitelist (`VALID_RECEIVE_CHANNELS` via `ipcOn`) without any legacy `window.api` or Electron channel-string shim.
 - Maps local image paths via Tauri's `asset://` protocol (`convertFileSrc`) scoped to `$APPDATA/GensLauncher/**`.
 - Restricts `writeSecureJson` to `accounts.json` and `cf_api_key.enc`.
 
@@ -63,7 +64,7 @@ The application follows the **Defense in Depth** principle:
 2. **Anti-Traversal & Anti-Symlink Sandbox (`sandbox.rs`)**: All paths are validated lexically and via canonical `realpath` resolution to block symlink/junction escapes, UNC shares, and Zip/Tar Slip attacks. Writing is strictly confined to `$APPDATA/GensLauncher`.
 3. **Strict CSP (`tauri.conf.json`)**: Enforces `script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-src 'none'`, and explicit HTTPS allowlists for `img-src` and `connect-src`.
 4. **Encryption (`crypto.rs`)**: Local Microsoft tokens and CurseForge API keys are encrypted via Windows DPAPI or **PBKDF2 (600,000 iterations) + AES-256-GCM**, with automatic migration from Electron `safeStorage:` on Windows.
-5. **Static IPC Whitelist**: All channels (`send`, `invoke`, `receive`) are statically whitelisted in `frontend/src/tauri/client.ts` and typed in `frontend/src/types/ipc.ts`.
+5. **Direct Typed Commands & Event Whitelist**: Frontend callers invoke typed `#[tauri::command]` handlers directly via `frontend/src/tauri/api.ts`, while incoming backend events are statically whitelisted (`VALID_RECEIVE_CHANNELS` in `frontend/src/tauri/client.ts`) and typed in `frontend/src/types/ipc.ts`.
 6. **HTTPS & Domain Allowlists (`game_validation.rs`)**: Remote downloads enforce `https:` and domain allowlists; multi-tenant hosts (GitHub/GitLab) require hash verification.
 7. **Binary Magic Bytes Verification (`network/upload.rs`)**: Uploaded images and archives are verified by both extension and binary header signature before entering the sandbox.
 8. **Smart Offline Mode**: `frontend/src/uiCore.ts` dynamically locks network-dependent actions and suppresses background pings when offline.
@@ -91,7 +92,10 @@ npm run build
 
 # 4. IPC contract & Frontend E2E tests
 cd ..
-node --test tests/ipc-contract.test.mjs tests/frontend-e2e.test.mjs
+node --test tests/ipc-contract.test.mjs tests/frontend-e2e.test.mjs tests/horizon-contract.test.mjs
+
+# Or run the full Windows CI equivalent in one command:
+.\scripts\verify-ci.ps1
 ```
 
 ---

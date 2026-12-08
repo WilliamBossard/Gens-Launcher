@@ -813,5 +813,18 @@
   "msg_err_skin_upload": "Upload error: ",
   "btn_update_modpack": "Update modpack",
   "msg_update_modpack_warn": "Warning: Current mods and configuration files in this instance will be replaced by those from the archive (your worlds and resource packs will be preserved). Do you want to continue?",
-  "ph_search_mods": "Search mods..."
+  "ph_search_mods": "Search mods...",
+  "horizon_rollbacks_title": "Local Rollback Snapshots",
+  "horizon_btn_list_rollbacks": "List available rollbacks",
+  "horizon_confirm_rollback": "Restore rollback snapshot for",
+  "horizon_e2e_placeholder": "E2E Passphrase (min. 12 chars or empty = auto)",
+  "btn_datapacks": "Datapacks",
+  "msg_no_datapacks": "No datapacks in this world.",
+  "btn_pick_version": "Pick a version",
+  "msg_mp_update_diff": "Modpack update",
+  "msg_no_results": "No results.",
+  "tab_logs": "Logs & Config",
+  "btn_save_options_file": "Save options.txt",
+  "modal_export_mrpack": "Modrinth Export (.mrpack)",
+  "txt_export_mrpack_desc": "Exports a standard Modrinth modpack (modrinth.index.json + overrides)."
 }

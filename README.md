@@ -137,6 +137,10 @@ cd ../frontend
 npm run lint
 npm run typecheck
 npm run build
+
+# Or run the full CI suite locally on Windows:
+cd ..
+.\scripts\verify-ci.ps1
 ```
 
 ### Compiling the App (Windows, macOS & Linux)

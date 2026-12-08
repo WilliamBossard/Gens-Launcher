@@ -4,18 +4,16 @@ use super::runner::horizon_queue;
 use super::{ensure_horizon_dirs, horizon_dir, is_version_at_least, migrate_legacy_bin};
 use crate::crypto::{decrypt_string, encrypt_string, hash_file};
 use crate::encoding::hex_encode;
-use crate::sandbox::{rename_with_retry, safe_data_dir, write_atomic};
-use futures_util::StreamExt;
+use crate::sandbox::{safe_data_dir, write_atomic};
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::Client;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::fs;
 use std::path::Path;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
 
 type HmacSha256 = Hmac<Sha256>;
 const HASH_CACHE_TTL: Duration = Duration::from_secs(2 * 60 * 60); // 2h
@@ -33,6 +31,11 @@ fn get_or_create_seal_key() -> Result<Vec<u8>, String> {
     let hex_key = hex_encode(&rand_bytes);
     let enc = encrypt_string(&hex_key)?;
     let _ = write_atomic(&key_path, enc.as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
+    }
     Ok(hex_key.into_bytes())
 }
 
@@ -224,7 +227,11 @@ pub(super) async fn verify_horizon_binary_integrity(
     if cfg!(debug_assertions) {
         return Ok(());
     }
-    let meta = fs::metadata(exe).map_err(|e| format!("Impossible de lire Horizon : {}", e))?;
+    let exe_owned = exe.to_path_buf();
+    let meta = tokio::task::spawn_blocking(move || fs::metadata(&exe_owned))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Impossible de lire Horizon : {}", e))?;
     let mtime_ms = meta
         .modified()
         .ok()
@@ -238,18 +245,16 @@ pub(super) async fn verify_horizon_binary_integrity(
             .lock()
             .ok()
             .and_then(|c| c.local_hash.clone());
-        if let Some((h, cm, cs)) = cached {
-            if cm == mtime_ms && cs == size {
-                h
-            } else {
-                let fresh = hash_file(exe, "sha256")?;
-                if let Ok(mut c) = integrity_cache().lock() {
-                    c.local_hash = Some((fresh.clone(), mtime_ms, size));
-                }
-                fresh
-            }
+        if let Some((h, cm, cs)) = cached
+            && cm == mtime_ms
+            && cs == size
+        {
+            h
         } else {
-            let fresh = hash_file(exe, "sha256")?;
+            let exe_owned = exe.to_path_buf();
+            let fresh = tokio::task::spawn_blocking(move || hash_file(&exe_owned, "sha256"))
+                .await
+                .map_err(|e| e.to_string())??;
             if let Ok(mut c) = integrity_cache().lock() {
                 c.local_hash = Some((fresh.clone(), mtime_ms, size));
             }
@@ -390,80 +395,68 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
     }
 
     let _ = app.emit("horizon-install-progress", 30);
+    const GITHUB_DOMAINS: &[&str] = &["github.com", "githubusercontent.com"];
+    let expected_sha = if !checksums_url.is_empty() {
+        let chk_resp = crate::network::get_https_with_validated_redirects(
+            &checksums_url,
+            Some(GITHUB_DOMAINS),
+            false,
+            false,
+        )
+        .await?;
+        if !chk_resp.status().is_success() {
+            return Ok(
+                json!({ "success": false, "error": format!("HTTP {} (checksums)", chk_resp.status()) }),
+            );
+        }
+        let chk_txt = chk_resp.text().await.map_err(|e| e.to_string())?;
+        let Some(expected) = extract_sha256_from_checksums(&chk_txt, &bin_name) else {
+            return Ok(
+                json!({ "success": false, "error": "Entrée SHA-256 introuvable pour le binaire Horizon." }),
+            );
+        };
+        Some(expected)
+    } else {
+        None
+    };
+
     let name = if cfg!(target_os = "windows") {
         "Horizon.exe"
     } else {
         "Horizon"
     };
     let exe_path = horizon_dir().join(name);
-    let tmp_path = exe_path.with_extension(format!("tmp.{}", std::process::id()));
-
-    // Stream binary directly to disk with incremental SHA-256
-    let resp = client
-        .get(&bin_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Ok(json!({ "success": false, "error": format!("HTTP {}", resp.status()) }));
-    }
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = match chunk_res {
-            Ok(c) => c,
-            Err(e) => {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(e.to_string());
-            }
-        };
-        if let Err(e) = file.write_all(&chunk).await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(e.to_string());
-        }
-        hasher.update(&chunk);
-    }
-    file.flush().await.map_err(|e| e.to_string())?;
-    drop(file);
-    let actual_sha = hex_encode(&hasher.finalize());
+    let _ = crate::network::stream_https_to_file(
+        crate::network::StreamDownloadOpts {
+            url: &bin_url,
+            dest: &exe_path,
+            allowed_domains: Some(GITHUB_DOMAINS),
+            require_hash_on_multi_tenant: true,
+            verify: match expected_sha.as_deref() {
+                Some(exp) => crate::network::HashVerify::Hex {
+                    algo: "sha256",
+                    expected: exp,
+                },
+                None => crate::network::HashVerify::None,
+            },
+            max_bytes: 256 * 1024 * 1024,
+            check_content_length: false,
+            abort_flag: None,
+        },
+        None,
+    )
+    .await?;
 
     let _ = app.emit("horizon-install-progress", 75);
-    if !checksums_url.is_empty() {
-        let chk_txt = client
-            .get(&checksums_url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?;
-        let Some(expected) = extract_sha256_from_checksums(&chk_txt, &bin_name) else {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            if !cfg!(debug_assertions) {
-                return Ok(
-                    json!({ "success": false, "error": "Entrée SHA-256 introuvable pour le binaire Horizon." }),
-                );
-            }
-            return Ok(json!({ "success": false, "error": "Entrée SHA-256 introuvable." }));
-        };
-        if !actual_sha.eq_ignore_ascii_case(&expected) {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Ok(
-                json!({ "success": false, "error": "Empreinte SHA-256 Horizon invalide !" }),
-            );
+    let actual_sha = match expected_sha {
+        Some(s) => s,
+        None => {
+            let exe_clone = exe_path.clone();
+            tokio::task::spawn_blocking(move || hash_file(&exe_clone, "sha256"))
+                .await
+                .map_err(|e| e.to_string())??
         }
-    }
-
-    let tmp_c = tmp_path.clone();
-    let exe_c = exe_path.clone();
-    tokio::task::spawn_blocking(move || rename_with_retry(&tmp_c, &exe_c))
-        .await
-        .map_err(|e| e.to_string())??;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -478,7 +471,9 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
             .as_bytes(),
     );
     if is_version_at_least(&tag, "1.4.2") {
-        migrate_legacy_bin();
+        tokio::task::spawn_blocking(migrate_legacy_bin)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if let Ok(mut c) = integrity_cache().lock() {
         c.local_hash = None;

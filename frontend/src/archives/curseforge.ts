@@ -1,6 +1,6 @@
 import { store } from "../store.js";
 import { existsSafe, hideLoading, isPathInsideDir, isSafeIconDataUri, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
-import { fsUtils, getBootInfo, ipcInvoke, ipcOn, pathUtils } from "../tauri/client";
+import { archiveApi, copyFileToSandbox, fsUtils, getBootInfo, instanceApi, ipcOn, modApi, pathUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
 import { renderUI, updateIconCache } from "../ui/InstancesUI";
 import { writeInstanceMetaForCloud } from "../launch/launchUI";
@@ -42,14 +42,14 @@ async function ensureZipInSandbox(zipPath: string): Promise<{ sandboxPath: strin
     const isInSandbox = r.startsWith(s + (s.endsWith(sep) ? "" : sep)) || r === s;
     if (isInSandbox) return { sandboxPath: zipPath, wasCopied: false };
     const destName = "temp_cf_import_" + Date.now() + ".zip";
-    const res = await ipcInvoke("copy-file-to-sandbox", { srcPath: zipPath, destName });
+    const res = await copyFileToSandbox(zipPath, destName);
     if (!res?.success) throw new Error(res?.error || "Impossible de copier le fichier dans le sandbox.");
     return { sandboxPath: res.destPath, wasCopied: true };
 }
 
 async function detectLoaderFromFolder(instDir: string): Promise<{ loader: string; loaderVersion: string }> {
     try {
-        const res = await ipcInvoke("detect-loader-from-folder", { instDir });
+        const res = await instanceApi.detectLoaderFromFolder(instDir);
         if (res && typeof res.loader === "string") {
             return { loader: res.loader, loaderVersion: String(res.loaderVersion || "") };
         }
@@ -112,7 +112,7 @@ async function downloadCurseForgeFiles({
         if (onProgress) onProgress(Number(data.done || 0), Number(data.total || total), data.fileName || undefined);
     });
     try {
-        await ipcInvoke("download-curseforge-files", {
+        await modApi.downloadCurseforgeFiles({
             instDir,
             files,
             apiKey,
@@ -140,7 +140,7 @@ export function setup(): void {
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
         try {
             ({ sandboxPath: sandboxZip, wasCopied } = await ensureZipInSandbox(zipPath));
-            const exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip, destDir: tempExtractDir });
+            const exRes = await archiveApi.extractZip(sandboxZip, tempExtractDir);
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction ZIP");
             const manifestText = await fs.promises.readFile(path.join(tempExtractDir, "manifest.json"), "utf8");
             const manifest = JSON.parse(manifestText);
@@ -182,11 +182,7 @@ export function setup(): void {
                 if (!isPathInsideDir(srcOverrides, resolvedTempExtract)) {
                     throw new Error("Chemin overrides invalide dans manifest.json (traversée bloquée).");
                 }
-                await ipcInvoke("copy-filtered-overrides", {
-                    srcDir: srcOverrides,
-                    destDir: instDir,
-                    blockedNames: BLOCKED_CF_OVERRIDES,
-                });
+                await instanceApi.copyFilteredOverrides(srcOverrides, instDir, BLOCKED_CF_OVERRIDES);
                 const filesToDownload = Array.isArray(manifest.files) ? manifest.files : [];
                 const total = filesToDownload.length;
                 showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
@@ -265,7 +261,7 @@ export function setup(): void {
             }
             showLoading(t("msg_extract", "Extraction..."), 0);
             await yieldUI();
-            const exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip, destDir: tempExtractDir });
+            const exRes = await archiveApi.extractZip(sandboxZip, tempExtractDir);
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction ZIP");
             if (!manifest) {
                 const text = await fs.promises.readFile(path.join(tempExtractDir, "manifest.json"), "utf8");
@@ -299,11 +295,7 @@ export function setup(): void {
                 throw new Error("Chemin overrides invalide dans manifest.json (traversée bloquée).");
             }
             const BLOCKED_CF_IMPORT_OVERRIDES = ["manifest.json", "instance.json", "instance.lock", "gens"];
-            await ipcInvoke("copy-filtered-overrides", {
-                srcDir: srcOverrides,
-                destDir: instDir,
-                blockedNames: BLOCKED_CF_IMPORT_OVERRIDES,
-            });
+            await instanceApi.copyFilteredOverrides(srcOverrides, instDir, BLOCKED_CF_IMPORT_OVERRIDES);
             const filesToDownload = Array.isArray(manifest.files) ? manifest.files : [];
             const total = filesToDownload.length;
             showLoading(t("msg_dl_mods_pack", "Téléchargement des mods") + ` (0/${total})...`, 0);
@@ -345,11 +337,7 @@ export function setup(): void {
             };
             store.allInstances.push(newInst);
             store.selectedInstanceIdx = store.allInstances.length - 1;
-            await ipcInvoke("inject-default-instance-files", {
-                instanceDir: instDir,
-                overwrite: false,
-                includeServers: false,
-            }).catch(() => false);
+            await instanceApi.injectDefaultFiles(instDir, false, false).catch(() => false);
             await updateIconCache(newInst);
             try {
                 await fs.promises.writeFile(path.join(instDir, "instance.json"), JSON.stringify(newInst, null, 2));
@@ -391,10 +379,7 @@ export function setup(): void {
         try {
             ({ sandboxPath: sandboxZip, wasCopied } = await ensureZipInSandbox(zipPath));
             // Inspection rapide sans extraction pour détecter un modpack CurseForge et éviter une double extraction complète
-            const probe = await ipcInvoke("read-zip-text", {
-                zipPath: sandboxZip,
-                entryNames: ["instance.json", "manifest.json", "mmc-pack.json"],
-            }).catch(() => null);
+            const probe = await archiveApi.readZipText(sandboxZip, ["instance.json", "manifest.json", "mmc-pack.json"]).catch(() => null);
             if (probe?.success && probe.file === "manifest.json" && typeof probe.text === "string") {
                 sysLog("[IMPORT] Modpack CurseForge détecté avant extraction — redirection directe.");
                 hideLoading();
@@ -405,7 +390,7 @@ export function setup(): void {
                 hideLoading();
                 return await handlePrismImport(sandboxZip, probe.text);
             }
-            const exRes = await ipcInvoke("extract-zip", { zipPath: sandboxZip, destDir: tempExtractDir });
+            const exRes = await archiveApi.extractZip(sandboxZip, tempExtractDir);
             if (exRes && !exRes.success) throw new Error(exRes.error || "Erreur extraction ZIP");
 
             let extractRoot = tempExtractDir;

@@ -208,6 +208,7 @@ pub fn cmd_update_discord(
 #[tauri::command]
 pub fn cmd_cancel_login_microsoft(state: State<'_, AppState>) {
     state.cancel_ms_auth.store(true, Ordering::SeqCst);
+    crate::network::notify_ms_auth_cancel();
 }
 
 #[tauri::command]

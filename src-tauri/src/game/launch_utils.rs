@@ -70,7 +70,13 @@ pub fn redact_secret(line: &str, secret: Option<&str>) -> String {
     };
     for flag in ["--accessToken", "--session", "--proxyPass"] {
         let mut search_from = 0usize;
-        while let Some(rel) = out[search_from..].find(flag) {
+        while search_from + flag.len() <= out.len() {
+            let rel = out.as_bytes()[search_from..]
+                .windows(flag.len())
+                .position(|w| w.eq_ignore_ascii_case(flag.as_bytes()));
+            let Some(rel) = rel else {
+                break;
+            };
             let pos = search_from + rel;
             let after = &out[pos + flag.len()..];
             let sep_len = after

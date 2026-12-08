@@ -55,152 +55,194 @@ pub(super) async fn resolve_forged_wrapped(
     };
 
     let cached_path = root.join("forge").join(ver_number).join("version.json");
-    if cached_path.is_file()
-        && let Ok(txt) = fs::read_to_string(&cached_path)
-        && let Ok(parsed) = serde_json::from_str::<Value>(&txt)
-        && parsed.get("forgeWrapperVersion").and_then(|v| v.as_str()) == Some(fw_version)
-    {
-        let modern = is_modern_forge(&parsed);
-        let inherits_1122 = parsed.get("inheritsFrom").and_then(|v| v.as_str()) == Some("1.12.2");
-        let extra = if modern && !inherits_1122 {
-            make_fw_jvm()
+    let cached_path_clone = cached_path.clone();
+    let forge_jar_owned = forge_jar.to_path_buf();
+    let fw_version_owned = fw_version.to_string();
+
+    enum ForgeZipPhase {
+        Cached(Value, bool, bool),
+        Parsed {
+            doc: Value,
+            modern: bool,
+            inherits_1122: bool,
+        },
+    }
+
+    let phase = tokio::task::spawn_blocking(move || -> Result<ForgeZipPhase, String> {
+        if cached_path_clone.is_file()
+            && let Ok(txt) = fs::read_to_string(&cached_path_clone)
+            && let Ok(parsed) = serde_json::from_str::<Value>(&txt)
+            && parsed.get("forgeWrapperVersion").and_then(|v| v.as_str()) == Some(&fw_version_owned)
+        {
+            let modern = is_modern_forge(&parsed);
+            let inherits_1122 =
+                parsed.get("inheritsFrom").and_then(|v| v.as_str()) == Some("1.12.2");
+            return Ok(ForgeZipPhase::Cached(parsed, modern, inherits_1122));
+        }
+
+        let file = fs::File::open(&forge_jar_owned).map_err(|e| {
+            format!(
+                "Archive Forge illisible ({}): {}",
+                forge_jar_owned.display(),
+                e
+            )
+        })?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("Archive Forge corrompue: {}", e))?;
+
+        let mut version_txt = String::new();
+        if let Ok(mut entry) = archive.by_name("version.json") {
+            let _ = entry.read_to_string(&mut version_txt);
+        }
+        let mut install_txt = String::new();
+        if let Ok(mut entry) = archive.by_name("install_profile.json") {
+            let _ = entry.read_to_string(&mut install_txt);
+        }
+
+        let mut doc: Value = serde_json::from_str(if version_txt.is_empty() {
+            "{}"
         } else {
-            Vec::new()
-        };
-        return Ok((parsed, extra, !modern));
-    }
-
-    let file = fs::File::open(forge_jar)
-        .map_err(|e| format!("Archive Forge illisible ({}): {}", forge_jar.display(), e))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("Archive Forge corrompue: {}", e))?;
-
-    let mut version_txt = String::new();
-    if let Ok(mut entry) = archive.by_name("version.json") {
-        let _ = entry.read_to_string(&mut version_txt);
-    }
-    let mut install_txt = String::new();
-    if let Ok(mut entry) = archive.by_name("install_profile.json") {
-        let _ = entry.read_to_string(&mut install_txt);
-    }
-
-    let mut doc: Value = serde_json::from_str(if version_txt.is_empty() {
-        "{}"
-    } else {
-        &version_txt
-    })
-    .map_err(|e| format!("version.json Forge invalide: {}", e))?;
-    let inherits_1122 = doc.get("inheritsFrom").and_then(|v| v.as_str()) == Some("1.12.2");
-    if !install_txt.is_empty()
-        && let Ok(inst_doc) = serde_json::from_str::<Value>(&install_txt)
-        && let Some(inst_libs) = inst_doc.get("libraries").and_then(|v| v.as_array())
-    {
-        let entry = doc
-            .as_object_mut()
-            .unwrap()
-            .entry("mavenFiles")
-            .or_insert_with(|| Value::Array(Vec::new()));
-        if let Some(arr) = entry.as_array_mut() {
-            for lib in inst_libs {
-                let mut cloned = lib.clone();
-                // Patch missing artifact URL for Forge / NeoForge mavenFiles
-                let lib_name = cloned
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                if inherits_1122
-                    && ((lib_name.starts_with("net.minecraftforge:") && lib_name.contains("forge"))
-                        || (lib_name.starts_with("net.neoforged:")
-                            && lib_name.contains("neoforge")))
-                {
-                    continue;
-                }
-                if let Some(art) = cloned
-                    .pointer_mut("/downloads/artifact")
-                    .and_then(|v| v.as_object_mut())
-                {
-                    let empty_url = art
-                        .get("url")
+            &version_txt
+        })
+        .map_err(|e| format!("version.json Forge invalide: {}", e))?;
+        let inherits_1122 = doc.get("inheritsFrom").and_then(|v| v.as_str()) == Some("1.12.2");
+        if !install_txt.is_empty()
+            && let Ok(inst_doc) = serde_json::from_str::<Value>(&install_txt)
+            && let Some(inst_libs) = inst_doc.get("libraries").and_then(|v| v.as_array())
+        {
+            let doc_obj = doc
+                .as_object_mut()
+                .ok_or_else(|| "version.json Forge invalide: objet JSON attendu".to_string())?;
+            let entry = doc_obj
+                .entry("mavenFiles")
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = entry.as_array_mut() {
+                for lib in inst_libs {
+                    let mut cloned = lib.clone();
+                    // Patch missing artifact URL for Forge / NeoForge mavenFiles
+                    let lib_name = cloned
+                        .get("name")
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
-                        .is_empty();
-                    if empty_url
+                        .to_string();
+                    if inherits_1122
+                        && ((lib_name.starts_with("net.minecraftforge:")
+                            && lib_name.contains("forge"))
+                            || (lib_name.starts_with("net.neoforged:")
+                                && lib_name.contains("neoforge")))
+                    {
+                        continue;
+                    }
+                    if let Some(art) = cloned
+                        .pointer_mut("/downloads/artifact")
+                        .and_then(|v| v.as_object_mut())
+                    {
+                        let empty_url = art
+                            .get("url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .is_empty();
+                        if empty_url
+                            && let Some(p) = art
+                                .get("path")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                        {
+                            let repo = if lib_name.starts_with("net.neoforged:") {
+                                "https://maven.neoforged.net/releases/"
+                            } else {
+                                "https://maven.minecraftforge.net/"
+                            };
+                            art.insert("url".into(), Value::String(format!("{}{}", repo, p)));
+                        }
+                    }
+                    arr.push(cloned);
+                }
+            }
+        }
+
+        let modern = is_modern_forge(&doc);
+
+        // Patch libraries[0] :launcher / :universal if Forge or NeoForge artifact has empty URL
+        if let Some(libs_arr) = doc.get_mut("libraries").and_then(|v| v.as_array_mut())
+            && let Some(first) = libs_arr.first_mut()
+        {
+            let fname = first
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let is_forge = fname.starts_with("net.minecraftforge:forge:");
+            let is_neoforge = fname.starts_with("net.neoforged:neoforge:");
+            if is_forge || is_neoforge {
+                let suffix = if modern && !inherits_1122 {
+                    "launcher"
+                } else {
+                    "universal"
+                };
+                let empty_url = first
+                    .pointer("/downloads/artifact/url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .is_empty();
+                if empty_url && !fname.ends_with(&format!(":{}", suffix)) {
+                    let new_name = format!("{}:{}", fname, suffix);
+                    if let Some(obj) = first.as_object_mut() {
+                        obj.insert("name".into(), Value::String(new_name));
+                    }
+                    if let Some(art) = first
+                        .pointer_mut("/downloads/artifact")
+                        .and_then(|v| v.as_object_mut())
                         && let Some(p) = art
                             .get("path")
                             .and_then(|v| v.as_str())
                             .map(|s| s.to_string())
                     {
-                        let repo = if lib_name.starts_with("net.neoforged:") {
+                        let patched_p =
+                            if p.ends_with(".jar") && !p.ends_with(&format!("-{}.jar", suffix)) {
+                                format!("{}-{}.jar", &p[..p.len() - 4], suffix)
+                            } else {
+                                p
+                            };
+                        let repo = if is_neoforge {
                             "https://maven.neoforged.net/releases/"
                         } else {
                             "https://maven.minecraftforge.net/"
                         };
-                        art.insert("url".into(), Value::String(format!("{}{}", repo, p)));
+                        art.insert(
+                            "url".into(),
+                            Value::String(format!("{}{}", repo, patched_p)),
+                        );
+                        art.insert("path".into(), Value::String(patched_p));
                     }
                 }
-                arr.push(cloned);
             }
         }
-    }
 
-    let modern = is_modern_forge(&doc);
+        Ok(ForgeZipPhase::Parsed {
+            doc,
+            modern,
+            inherits_1122,
+        })
+    })
+    .await
+    .map_err(|e| format!("Lecture Forge interrompue: {}", e))??;
 
-    // Patch libraries[0] :launcher / :universal if Forge or NeoForge artifact has empty URL
-    if let Some(libs_arr) = doc.get_mut("libraries").and_then(|v| v.as_array_mut())
-        && let Some(first) = libs_arr.first_mut()
-    {
-        let fname = first
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let is_forge = fname.starts_with("net.minecraftforge:forge:");
-        let is_neoforge = fname.starts_with("net.neoforged:neoforge:");
-        if is_forge || is_neoforge {
-            let suffix = if modern && !inherits_1122 {
-                "launcher"
+    let (mut doc, modern, inherits_1122) = match phase {
+        ForgeZipPhase::Cached(parsed, modern, inherits_1122) => {
+            let extra = if modern && !inherits_1122 {
+                make_fw_jvm()
             } else {
-                "universal"
+                Vec::new()
             };
-            let empty_url = first
-                .pointer("/downloads/artifact/url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .is_empty();
-            if empty_url && !fname.ends_with(&format!(":{}", suffix)) {
-                let new_name = format!("{}:{}", fname, suffix);
-                if let Some(obj) = first.as_object_mut() {
-                    obj.insert("name".into(), Value::String(new_name));
-                }
-                if let Some(art) = first
-                    .pointer_mut("/downloads/artifact")
-                    .and_then(|v| v.as_object_mut())
-                    && let Some(p) = art
-                        .get("path")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                {
-                    let patched_p =
-                        if p.ends_with(".jar") && !p.ends_with(&format!("-{}.jar", suffix)) {
-                            format!("{}-{}.jar", &p[..p.len() - 4], suffix)
-                        } else {
-                            p
-                        };
-                    let repo = if is_neoforge {
-                        "https://maven.neoforged.net/releases/"
-                    } else {
-                        "https://maven.minecraftforge.net/"
-                    };
-                    art.insert(
-                        "url".into(),
-                        Value::String(format!("{}{}", repo, patched_p)),
-                    );
-                    art.insert("path".into(), Value::String(patched_p));
-                }
-            }
+            return Ok((parsed, extra, !modern));
         }
-    }
+        ForgeZipPhase::Parsed {
+            doc,
+            modern,
+            inherits_1122,
+        } => (doc, modern, inherits_1122),
+    };
 
     // Legacy Forge libraries without URL -> default to overrides.url.mavenForge / defaultRepoForge
     // and probe HTTP 404 -> fallbackMaven (Node forge-wrapper.js parity)
@@ -367,7 +409,10 @@ pub(super) async fn resolve_forged_wrapped(
     }
 
     if let Ok(pretty) = serde_json::to_string_pretty(&doc) {
-        let _ = write_atomic(&cached_path, pretty.as_bytes());
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = write_atomic(&cached_path, pretty.as_bytes());
+        })
+        .await;
     }
     Ok((doc, extra_jvm, !modern))
 }
@@ -403,6 +448,7 @@ pub async fn run_forge_installer(
         let _ = tokio::fs::write(&profiles, "{\"profiles\":{}}").await;
     }
     let mut cmd = Command::new(java_path);
+    cmd.kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(0x08000000);
@@ -488,62 +534,71 @@ pub async fn prepare_forge_installer(
     let installer_name = format!("{}-{}-{}-installer.jar", loader, mc_ver, loader_ver);
     let installer_path = installers_dir.join(&installer_name);
 
-    let mut needs_install = true;
-    let mut custom_version: Option<String> = None;
+    let root_scan = root.clone();
+    let loader_scan = loader.to_string();
+    let mc_ver_scan = mc_ver.to_string();
+    let loader_ver_scan = loader_ver.to_string();
+    let (needs_install, custom_version) = tokio::task::spawn_blocking(move || {
+        let mut needs_install = true;
+        let mut custom_version: Option<String> = None;
 
-    let versions_dir = root.join("versions");
-    if versions_dir.is_dir()
-        && let Ok(entries) = fs::read_dir(&versions_dir)
-    {
-        for entry in entries.flatten() {
-            if let Ok(dir_name) = entry.file_name().into_string() {
-                let low = dir_name.to_lowercase();
-                let matches = if !low.contains(loader) {
-                    false
-                } else if loader == "neoforge" {
-                    dir_name.contains(loader_ver)
-                } else {
-                    dir_name.contains(mc_ver) && dir_name.contains(loader_ver)
-                };
-                if matches {
-                    let custom_json = versions_dir
-                        .join(&dir_name)
-                        .join(format!("{}.json", dir_name));
-                    if custom_json.is_file() {
-                        needs_install = false;
-                        custom_version = Some(dir_name);
-                        if loader == "forge" {
-                            let forge_lib = root
-                                .join("libraries")
-                                .join("net")
-                                .join("minecraftforge")
-                                .join("forge")
-                                .join(format!("{}-{}", mc_ver, loader_ver));
-                            if !forge_lib.exists() {
-                                needs_install = true;
+        let versions_dir = root_scan.join("versions");
+        if versions_dir.is_dir()
+            && let Ok(entries) = fs::read_dir(&versions_dir)
+        {
+            for entry in entries.flatten() {
+                if let Ok(dir_name) = entry.file_name().into_string() {
+                    let low = dir_name.to_lowercase();
+                    let matches = if !low.contains(&loader_scan) {
+                        false
+                    } else if loader_scan == "neoforge" {
+                        dir_name.contains(&loader_ver_scan)
+                    } else {
+                        dir_name.contains(&mc_ver_scan) && dir_name.contains(&loader_ver_scan)
+                    };
+                    if matches {
+                        let custom_json = versions_dir
+                            .join(&dir_name)
+                            .join(format!("{}.json", dir_name));
+                        if custom_json.is_file() {
+                            needs_install = false;
+                            custom_version = Some(dir_name);
+                            if loader_scan == "forge" {
+                                let forge_lib = root_scan
+                                    .join("libraries")
+                                    .join("net")
+                                    .join("minecraftforge")
+                                    .join("forge")
+                                    .join(format!("{}-{}", mc_ver_scan, loader_ver_scan));
+                                if !forge_lib.exists() {
+                                    needs_install = true;
+                                }
+                            } else {
+                                let neo_lib = root_scan
+                                    .join("libraries")
+                                    .join("net")
+                                    .join("neoforged")
+                                    .join("neoforge")
+                                    .join(&loader_ver_scan);
+                                let neo_fml = root_scan
+                                    .join("libraries")
+                                    .join("net")
+                                    .join("neoforged")
+                                    .join("fancymodloader");
+                                if !neo_lib.exists() && !neo_fml.exists() {
+                                    needs_install = true;
+                                }
                             }
-                        } else {
-                            let neo_lib = root
-                                .join("libraries")
-                                .join("net")
-                                .join("neoforged")
-                                .join("neoforge")
-                                .join(loader_ver);
-                            let neo_fml = root
-                                .join("libraries")
-                                .join("net")
-                                .join("neoforged")
-                                .join("fancymodloader");
-                            if !neo_lib.exists() && !neo_fml.exists() {
-                                needs_install = true;
-                            }
+                            break;
                         }
-                        break;
                     }
                 }
             }
         }
-    }
+        (needs_install, custom_version)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
     if !needs_install {
         return Ok(json!({

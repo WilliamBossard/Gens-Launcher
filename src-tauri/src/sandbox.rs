@@ -213,6 +213,16 @@ pub fn assert_renderer_path_allowed(resolved_path: &Path, mode: AccessMode) -> R
             return Err("Accès refusé par la politique de sécurité du Launcher (dossier de secrets réservé au Main Process).".into());
         }
     }
+    if rel_unix == "bin/.machine_id"
+        || rel_unix == "bin/salt.key"
+        || rel_unix == "bin/horizon_version.json"
+        || (parts.len() == 2
+            && parts[0] == "bin"
+            && parts[1].starts_with("token")
+            && parts[1].ends_with(".json"))
+    {
+        return Err("Accès refusé par la politique de sécurité du Launcher (fichier secret réservé au Main Process).".into());
+    }
     if parts.len() == 2 {
         let joined_top2 = format!("{}/{}", parts[0], parts[1]);
         if (joined_top2.starts_with("horizon/horizon") || joined_top2.starts_with("bin/horizon"))
@@ -227,11 +237,11 @@ pub fn assert_renderer_path_allowed(resolved_path: &Path, mode: AccessMode) -> R
         return Err("Accès refusé par la politique de sécurité du Launcher (suppression ou renommage de dossier système réservé au Main Process).".into());
     }
 
-    // 3. Java/runtime executables protected against renderer writes/deletes
+    // 3. Java/runtime/updates executables protected against renderer writes/deletes
     if matches!(mode, AccessMode::Write | AccessMode::Delete) {
-        for sub in ["java", "runtime"] {
+        for sub in ["java", "runtime", "updates"] {
             if rel_unix == sub || rel_unix.starts_with(&format!("{}/", sub)) {
-                return Err("Accès refusé par la politique de sécurité du Launcher (dossier runtime/java géré exclusivement par le Main Process).".into());
+                return Err("Accès refusé par la politique de sécurité du Launcher (dossier runtime/java/updates géré exclusivement par le Main Process).".into());
             }
         }
     }
@@ -388,16 +398,19 @@ pub fn rename_with_retry(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!(
-        "tmp.{}.{}",
+        "tmp.{}.{}.{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        seq
     ));
     fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     if let Err(e) = rename_with_retry(&tmp, path) {
@@ -413,7 +426,9 @@ pub fn folder_size(dir: &Path) -> u64 {
         return 0;
     };
     for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else { continue };
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -429,7 +444,7 @@ pub fn folder_size(dir: &Path) -> u64 {
 pub fn copy_dir_no_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
-        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
         if meta.file_type().is_symlink() {
             continue;
         }

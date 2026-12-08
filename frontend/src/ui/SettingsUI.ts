@@ -1,10 +1,10 @@
 import { mergeInstanceConfigFromDisk, writeInstanceMetaForCloud } from "../launch/launchCore";
 import { store } from "../store";
 import { checkOffline, escapeHTML, et, existsSafe, getHorizonWritePath, hideLoading, isPathInsideDir, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
-import { showJavaTypeModal } from "./ModalManager";
+import { closeManagedModal, openManagedModal, showJavaTypeModal } from "./ModalManager";
 import { hasSystemJavaForVersion } from "./settings/JavaScanner";
-import { clipboardUtils, copyImageToSandbox, fsUtils, getBootInfo, getFilePath, ipcInvoke, ipcOn, ipcSend, pathUtils, shellUtils, writeSecureJson } from "../tauri/client";
-import { applyTranslations, populateLangDropdown } from "../lang";
+import { appApi, clipboardUtils, copyImageToSandbox, fsUtils, getBootInfo, getFilePath, horizonApi, instanceApi, ipcOn, javaApi, pathUtils, shellUtils, updaterApi, writeSecureJson } from "../tauri/client";
+import { populateLangDropdown } from "../lang";
 import { applyTheme } from "./theme";
 import { loadNews } from "./news";
 import { checkRealInternet, updateOfflineUIState } from "../uiCore";
@@ -128,7 +128,7 @@ export function setupSettings(): void {
     _updateJavaButtonsDisplay = async () => {
         let cachedScanRes: any = null;
         const javaVersions = [25, 21, 17, 8];
-        const managedStatus: Record<string, boolean> = await ipcInvoke("get-managed-java-status", { versions: javaVersions })
+        const managedStatus: Record<string, boolean> = await javaApi.getManagedStatus(javaVersions)
             .catch(() => ({}));
         for (const v of javaVersions) {
             const btn = $("btn-dl-java-" + v);
@@ -137,7 +137,7 @@ export function setupSettings(): void {
             let isSystemInstalled = false;
             if (!isLauncherInstalled) {
                 try {
-                    if (!cachedScanRes) cachedScanRes = await ipcInvoke("scan-java-versions");
+                    if (!cachedScanRes) cachedScanRes = await javaApi.scan();
                     const res = cachedScanRes;
                     if (res?.success) {
                         isSystemInstalled = hasSystemJavaForVersion(res.paths, v);
@@ -187,7 +187,7 @@ export function setupSettings(): void {
     };
 
     _openGlobalSettings = () => {
-        $("modal-settings").style.display = "flex";
+        openManagedModal("modal-settings");
         $("current-app-version").textContent = getBootInfo().version || "1.0.0";
         renderUpdateTab();
         populateLangDropdown();
@@ -250,7 +250,7 @@ export function setupSettings(): void {
         document.querySelectorAll("#modal-settings .settings-content").forEach((el) => {
             el.scrollTop = 0;
         });
-        $("modal-settings").style.display = "none";
+        closeManagedModal("modal-settings");
     };
 
     const persistSettingsAndCfKey = async (): Promise<void> => {
@@ -284,8 +284,8 @@ export function setupSettings(): void {
         store.globalSettings.disableTransparency = $("global-disable-transparency").value === "true";
         store.globalSettings.offlineMode = $("global-offline-mode").value === "true";
         if ($("global-fast-verify")) store.globalSettings.fastSizeOnly = $("global-fast-verify").value === "true";
-        ipcSend("set-auto-download", store.globalSettings.autoDownloadUpdates);
-        ipcSend("set-offline-mode", store.globalSettings.offlineMode);
+        updaterApi.setAutoDownload(store.globalSettings.autoDownloadUpdates);
+        appApi.setOfflineMode(store.globalSettings.offlineMode);
         updateOfflineUIState();
         if (!store.globalSettings.offlineMode && checkRealInternet) checkRealInternet();
         checkServerStatus();
@@ -357,7 +357,7 @@ export function setupSettings(): void {
     _saveDefaultOptions = async () => {
         const idx = $("global-options-source").value;
         if (idx === "none") {
-            await ipcInvoke("set-default-instance-profile", { kind: "options", instanceDir: null });
+            await instanceApi.setDefaultProfile("options", null);
             store.globalSettings.defaultOptionsInstance = null;
             await persistSettingsAndCfKey();
             showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
@@ -366,7 +366,7 @@ export function setupSettings(): void {
         if (idx === "") return;
         const inst = store.allInstances[idx];
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        const ok = await ipcInvoke("set-default-instance-profile", { kind: "options", instanceDir: instDir });
+        const ok = await instanceApi.setDefaultProfile("options", instDir);
         if (ok) {
             store.globalSettings.defaultOptionsInstance = inst.name;
             await persistSettingsAndCfKey();
@@ -379,7 +379,7 @@ export function setupSettings(): void {
     _saveDefaultServers = async () => {
         const idx = $("global-servers-source").value;
         if (idx === "none") {
-            await ipcInvoke("set-default-instance-profile", { kind: "servers", instanceDir: null });
+            await instanceApi.setDefaultProfile("servers", null);
             store.globalSettings.defaultServersInstance = null;
             await persistSettingsAndCfKey();
             showToast(translate("msg_profile_disabled", "Profil par défaut désactivé."), "info");
@@ -389,7 +389,7 @@ export function setupSettings(): void {
         const inst = store.allInstances[parseInt(idx, 10)];
         if (!inst) return;
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        const ok = await ipcInvoke("set-default-instance-profile", { kind: "servers", instanceDir: instDir });
+        const ok = await instanceApi.setDefaultProfile("servers", instDir);
         if (ok) {
             store.globalSettings.defaultServersInstance = inst.name;
             await persistSettingsAndCfKey();
@@ -465,7 +465,7 @@ export function setupSettings(): void {
 
             let found = 0;
             try {
-                const result = await ipcInvoke("scan-java-versions", { forceRefresh: Boolean(forceRescan) });
+                const result = await javaApi.scan({ forceRefresh: Boolean(forceRescan) }) as any;
                 if (result?.success && result.paths) {
                     for (const full of result.paths) {
                         const opt = document.createElement("option");
@@ -509,7 +509,7 @@ export function setupSettings(): void {
             showLoading(translate("msg_deleting", "Suppression en cours..."));
             await yieldUI();
             try {
-                const delRes = await ipcInvoke("java:delete", { version: Number(version) });
+                const delRes = await javaApi.delete({ version: Number(version) }) as any;
                 if (!delRes?.success) {
                     throw new Error(delRes?.error || "Impossible de supprimer Java.");
                 }
@@ -551,11 +551,11 @@ export function setupSettings(): void {
             }
         });
         try {
-            const installRes = await ipcInvoke("java:install-adoptium", {
+            const installRes = await javaApi.installAdoptium({
                 version: Number(version),
                 type,
                 progressId,
-            });
+            }) as any;
             if (!installRes?.success || !installRes.exePath) {
                 throw new Error(installRes?.error || translate("msg_err_java_not_found", "Exécutable Java introuvable."));
             }
@@ -585,7 +585,7 @@ export function setupSettings(): void {
         const statusDiv = $("update-status");
         if (statusDiv) statusDiv.textContent = translate("msg_check_updates");
         try {
-            const res = await ipcInvoke("check-for-updates");
+            const res = await updaterApi.checkForUpdates() as any;
             if (!res.success && statusDiv) statusDiv.textContent = translate("msg_update_check_error");
         } catch (_) {
             if (statusDiv) statusDiv.textContent = translate("msg_update_unreachable");
@@ -596,7 +596,7 @@ export function setupSettings(): void {
         const btn = $("btn-export-diagnostic");
         if (btn) btn.disabled = true;
         try {
-            const res = await ipcInvoke("system:export-diagnostic");
+            const res = await appApi.exportDiagnostic();
             if (res?.canceled) return;
             if (res?.success) {
                 showToast(translate("msg_diagnostic_exported", "Rapport de diagnostic exporté avec succès."), "success");
@@ -641,11 +641,11 @@ export function setupSettings(): void {
         if (isLinuxDeb) {
             if (statusDiv) statusDiv.textContent = translate("msg_update_apt_starting", "Installation APT en cours...");
             try {
-                const result = await ipcInvoke("do-deb-update");
+                const result = await updaterApi.doDebUpdate() as any;
                 if (result?.success) {
                     if (statusDiv) statusDiv.textContent = translate("msg_update_apt_done", "Mise à jour installée ! Relancement...");
                     setTimeout(() => {
-                        ipcSend("relaunch-app");
+                        appApi.relaunchApp();
                     }, 1000);
                 } else if (result && result.errorCode === "NOT_DEB") {
                     if (btn) btn.disabled = false;
@@ -664,7 +664,7 @@ export function setupSettings(): void {
             return;
         }
 
-        ipcSend("download-update");
+        updaterApi.downloadUpdate();
     };
 }
 
@@ -673,7 +673,7 @@ export function setupHorizonSettings(): void {
         if (typeof html !== "string") return html;
         try {
             const doc = new DOMParser().parseFromString(html, "text/html");
-            doc.querySelectorAll("script, iframe, object, embed, link[rel='import'], base, form, style, meta, svg, math").forEach((el) => el.remove());
+            doc.querySelectorAll("script, iframe, object, embed, link[rel='import'], base, form, style, meta, math").forEach((el) => el.remove());
             doc.querySelectorAll("*").forEach((el) => {
                 for (const attr of Array.from(el.attributes)) {
                     const name = attr.name.toLowerCase();
@@ -684,12 +684,16 @@ export function setupHorizonSettings(): void {
                     } else if (name === "href" || name === "src" || name === "action" || name === "formaction") {
                         const isAllowedScheme =
                             val.startsWith("https://") ||
+                            val.startsWith("asset://") ||
+                            val.startsWith("http://asset.localhost/") ||
+                            val.startsWith("https://asset.localhost/") ||
                             val.startsWith("data:image/png;") ||
                             val.startsWith("data:image/jpeg;") ||
                             val.startsWith("data:image/jpg;") ||
                             val.startsWith("data:image/webp;") ||
                             val.startsWith("data:image/gif;") ||
                             val.startsWith("data:image/bmp;") ||
+                            val.startsWith("data:image/svg+xml;") ||
                             val.startsWith("./") ||
                             val.startsWith("assets/") ||
                             val.startsWith("#");
@@ -725,7 +729,7 @@ export function setupHorizonSettings(): void {
         const container = $("horizon-container");
         if (!container) return;
         const seq = ++_horizonUiSeq;
-        const status = await ipcInvoke("check-horizon-status");
+        const status = await horizonApi.checkStatus() as any;
         if (seq !== _horizonUiSeq) return;
         if (!status.installed) {
             container.innerHTML = `
@@ -737,7 +741,7 @@ export function setupHorizonSettings(): void {
             container.querySelector("#btn-horizon-install-cta")?.addEventListener("click", () => handleHorizonInstall());
             return;
         }
-        const hSettings = await ipcInvoke("get-horizon-settings");
+        const hSettings = await horizonApi.getSettings() as any;
         if (seq !== _horizonUiSeq) return;
 
         _saveHorizonConfig = async (key: string, value: any) => {
@@ -745,7 +749,7 @@ export function setupHorizonSettings(): void {
             if (value === "true") val = true;
             if (value === "false") val = false;
             hSettings[key] = val;
-            const res = await ipcInvoke("save-horizon-settings", hSettings);
+            const res = await horizonApi.saveSettings(hSettings) as any;
             if (res.success) {
                 invalidateCloudCache();
                 if (key === "systemEnabled") {
@@ -803,7 +807,7 @@ export function setupHorizonSettings(): void {
             if (await showCustomConfirm(confirmMsg, true)) {
                 try {
                     const provider = currentProvider || "google";
-                    const res = await ipcInvoke("horizon:disconnect", { provider });
+                    const res = await horizonApi.disconnect(provider) as any;
                     if (!res?.success) {
                         throw new Error(res?.error || "Échec de la déconnexion Horizon.");
                     }
@@ -961,7 +965,7 @@ export function setupHorizonSettings(): void {
                 </select>
                 <div class="u-s332">${translate("horizon_opt_e2e_desc", "Chiffre vos sauvegardes localement en AES-256-GCM avant l'envoi sur le Cloud.")}</div>
                 <div id="horizon-e2e-actions" class="${isHorizonAtLeast143 && hSettings.e2eEncryption === true ? "u-s016" : "is-hidden"}">
-                    <input type="password" id="horizon-e2e-passphrase-input" class="u-s327" placeholder="Passphrase E2E (min. 4 car. ou vide = auto)">
+                    <input type="password" id="horizon-e2e-passphrase-input" class="u-s327" placeholder="${escapeHTML(translate("horizon_e2e_placeholder", "Passphrase E2E (min. 12 car. ou vide = auto)"))}" >
                     <button id="btn-horizon-set-e2e" class="btn-secondary">${translate("horizon_btn_set_e2e", "Définir / Changer la clé E2E")}</button>
                     <button id="btn-horizon-show-e2e" class="btn-secondary">${translate("horizon_btn_show_e2e", "Afficher / Copier ma clé de récupération")}</button>
                 </div>
@@ -998,13 +1002,27 @@ export function setupHorizonSettings(): void {
                 <div id="horizon-cloud-grid" class="instances-grid">
                     ${store._lastCloudGridHtml ? store._lastCloudGridHtml : `<div class="u-s040">${translate("msg_loading", "Chargement...")}</div>`}
                 </div>
+            </div>
+            <div class="u-s333">
+                <div class="u-s339">${translate("horizon_rollbacks_title", "Snapshots Rollback locaux")}</div>
+                <div class="u-s336">
+                    <button id="btn-horizon-list-rollbacks" class="btn-secondary u-s337">${translate("horizon_btn_list_rollbacks", "Lister les rollbacks disponibles")}</button>
+                </div>
+                <div id="horizon-rollback-list" class="u-s334"></div>
             </div>`;
         }
         container.innerHTML = sanitizeHtmlForCsp(html);
+        container.querySelectorAll("[data-pct]").forEach((bar: Element) => {
+            const htmlBar = bar as HTMLElement;
+            htmlBar.style.width = `${htmlBar.dataset.pct || 0}%`;
+        });
         bindSafeCloudIconFallbacks(container);
 
         container.querySelector("#btn-horizon-disconnect")?.addEventListener("click", () => disconnectHorizon());
         container.querySelector("#btn-horizon-link")?.addEventListener("click", () => runHorizonLogin($("horizon-provider-select")?.value));
+        container.querySelector("#btn-horizon-list-rollbacks")?.addEventListener("click", () => {
+            horizonApi.call(["--rollback"]).catch(() => {});
+        });
         container.querySelector("#btn-horizon-update")?.addEventListener("click", (e: Event) => {
             if (checkOffline(e)) return;
             handleHorizonInstall();
@@ -1052,7 +1070,7 @@ export function setupHorizonSettings(): void {
         container.querySelector("#btn-horizon-set-e2e")?.addEventListener("click", async () => {
             const inp = $("horizon-e2e-passphrase-input") as HTMLInputElement | null;
             const pass = inp ? inp.value.trim() : "";
-            const res = await ipcInvoke("horizon:set-e2e-key", { passphrase: pass });
+            const res = await horizonApi.setE2eKey(pass) as any;
             if (res?.success) {
                 if (inp) inp.value = "";
                 showToast(`${translate("horizon_e2e_saved", "Clé E2E enregistrée et protégée localement.")}`, "success");
@@ -1061,7 +1079,7 @@ export function setupHorizonSettings(): void {
             }
         });
         container.querySelector("#btn-horizon-show-e2e")?.addEventListener("click", async () => {
-            const res = await ipcInvoke("horizon:get-e2e-key");
+            const res = await horizonApi.getE2eKey() as any;
             const pass = res?.passphrase;
             if (!res?.success) {
                 if (res?.error) showToast(res.error, "error");
@@ -1081,7 +1099,7 @@ export function setupHorizonSettings(): void {
             if (horizonScheduleCloudRefresh) {
                 horizonScheduleCloudRefresh({ refreshQuota: true });
             } else {
-                ipcInvoke("call-horizon", ["--sync", "--list"]).catch((e: any) => {
+                horizonApi.call(["--sync", "--list"]).catch((e: any) => {
                     if (typeof sysLog !== "undefined") sysLog("Erreur Horizon sync list: " + e.message, true);
                 });
             }
@@ -1134,7 +1152,7 @@ export function setupHorizonSettings(): void {
             return;
         }
         showToast(translate("msg_opening_browser_login", "Ouverture du navigateur pour connexion..."), "info");
-        await ipcInvoke("call-horizon", ["--login", `--provider=${provider}`]);
+        await horizonApi.call(["--login", `--provider=${provider}`]);
         await refreshHorizonUI();
     };
 
@@ -1150,14 +1168,14 @@ export function setupHorizonSettings(): void {
         if (action === "sync") {
             try {
                 const [hSettings, hStatus] = await Promise.all([
-                    ipcInvoke("get-horizon-settings"),
-                    ipcInvoke("check-horizon-status"),
+                    horizonApi.getSettings(),
+                    horizonApi.checkStatus(),
                 ]);
                 const hv = String(hStatus?.localVersion || "").replace(/^v/i, "").split(/[-+]/)[0].trim();
                 const [maj = 0, min = 0, pat = 0] = hv ? hv.split(".").map((n: string) => parseInt(n, 10) || 0) : [0, 0, 0];
                 const is143 = maj > 1 || (maj === 1 && (min > 4 || (min === 4 && pat >= 3)));
                 if (is143 && hSettings && hSettings.dryRunPreview === true) {
-                    const prevRes = await ipcInvoke("call-horizon", ["--sync", "--dry-run"]);
+                    const prevRes = await horizonApi.call(["--sync", "--dry-run"]) as any;
                     const prevJson = prevRes?.lastJson as any;
                     const items = prevJson?.items;
                     if (Array.isArray(items) && items.length === 0) {
@@ -1188,7 +1206,7 @@ export function setupHorizonSettings(): void {
             }
         }
 
-        await ipcInvoke("call-horizon", `--${action}`);
+        await horizonApi.call(`--${action}`);
         if (action === "sync" || action === "upload") {
             if (action === "sync") {
                 await mergeInstanceConfigFromDisk(null);
@@ -1213,7 +1231,7 @@ export function setupHorizonSettings(): void {
         if (_isHorizonCleaning) return;
         _isHorizonCleaning = true;
         try {
-            const status = await ipcInvoke("check-horizon-status");
+            const status = await horizonApi.checkStatus() as any;
             if (!status?.installed) {
                 showToast(translate("horizon_not_installed", "Module Cloud non détecté"), "error");
                 return;
@@ -1224,7 +1242,7 @@ export function setupHorizonSettings(): void {
             }
 
             showLoading(translate("horizon_cleaning_preview", "Analyse du stockage Cloud en cours..."));
-            const previewRes = await ipcInvoke("call-horizon", ["--clean"]);
+            const previewRes = await horizonApi.call(["--clean"]) as any;
             hideLoading();
 
             const previewLast = previewRes?.lastJson as any;
@@ -1256,7 +1274,7 @@ export function setupHorizonSettings(): void {
 
             if (await showCustomConfirm(confirmMsg, true)) {
                 showLoading(translate("horizon_cleaning_exec", "Nettoyage du Cloud en cours..."));
-                const applyRes = await ipcInvoke("call-horizon", ["--clean", "--apply"]);
+                const applyRes = await horizonApi.call(["--clean", "--apply"]) as any;
                 hideLoading();
 
                 const applyLast = applyRes?.lastJson as any;
@@ -1294,7 +1312,7 @@ export function setupHorizonSettings(): void {
         const unsubscribeProgress = ipcOn("horizon-install-progress", horizonProgressHandler);
 
         try {
-            const res = await ipcInvoke("install-horizon");
+            const res = await horizonApi.install() as any;
             if (unsubscribeProgress) unsubscribeProgress();
             hideLoading();
             if (res.success) {
@@ -1324,7 +1342,6 @@ export function setupHorizonSettings(): void {
         const btn = $(btnId);
         if (btn) btn.classList.add("active");
 
-        applyTranslations();
         if (tabId === "tab-glob-horizon") {
             refreshHorizonUI();
             clearHorizonUpdateBadges();

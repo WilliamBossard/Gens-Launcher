@@ -3,7 +3,7 @@ import { detectModCompatibilityConflicts, findModCompatibilityIssues, normalizeM
 import { store } from "../store.js";
 import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, openSystemPath, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t, updateLoadingPercent } from "../utils";
 import { createCurseForgeBuilderCard, renderCatalogProgressive } from "./mods/ModCatalogRenderer";
-import { fsUtils, ipcInvoke, pathUtils } from "../tauri/client";
+import { archiveApi, fsUtils, modApi, pathUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
 import { fetchLoaderVersions, renderUI, updateIconCache } from "./InstancesUI";
 import { writeInstanceMetaForCloud } from "../launch/launchUI";
@@ -125,7 +125,7 @@ async function streamVerifiedAsset({
         sysLog(`[SECURITY][WARN] ${msg}`, false);
         showToast(msg, "info");
     }
-    const dlRes = await ipcInvoke("download-file-stream", {
+    const dlRes = await modApi.downloadFileStream({
         url,
         destPath,
         expectedHash,
@@ -138,10 +138,7 @@ async function streamVerifiedAsset({
 
 async function readJarModMetadata(jarPath: string) {
     try {
-        const res = await ipcInvoke("read-zip-text", {
-            zipPath: jarPath,
-            entryNames: ["fabric.mod.json", "quilt.mod.json"],
-        });
+        const res = await archiveApi.readZipText(jarPath, ["fabric.mod.json", "quilt.mod.json"]);
         if (!res?.success || !res?.text) return null;
         const parsed = JSON.parse(res.text);
         if (parsed?.quilt_loader) {
@@ -483,10 +480,23 @@ function setupMods(): void {
         let installedItems: string[] = [];
         if (store.selectedInstanceIdx !== null && type !== "modpack") {
             const selInst = store.allInstances[store.selectedInstanceIdx];
-            const targetFolder = type === "shader" ? "shaderpacks" : type === "resourcepack" ? "resourcepacks" : "mods";
-            const destPath = path.join(store.instancesRoot, safeDir(selInst.name), targetFolder);
-            if (await existsSafe(destPath)) {
-                installedItems = (await fs.promises.readdir(destPath)).map((f: string) => f.toLowerCase());
+            if (type === "datapack") {
+                const savesPath = path.join(store.instancesRoot, safeDir(selInst.name), "saves");
+                if (await existsSafe(savesPath)) {
+                    const worlds = await fs.promises.readdir(savesPath).catch(() => []);
+                    const dpLists = await Promise.all(
+                        worlds.map((w: string) =>
+                            fs.promises.readdir(path.join(savesPath, w, "datapacks")).catch(() => []),
+                        ),
+                    );
+                    installedItems = dpLists.flat().map((f: string) => f.toLowerCase());
+                }
+            } else {
+                const targetFolder = type === "shader" ? "shaderpacks" : type === "resourcepack" ? "resourcepacks" : "mods";
+                const destPath = path.join(store.instancesRoot, safeDir(selInst.name), targetFolder);
+                if (await existsSafe(destPath)) {
+                    installedItems = (await fs.promises.readdir(destPath)).map((f: string) => f.toLowerCase());
+                }
             }
         }
         try {
@@ -498,7 +508,7 @@ function setupMods(): void {
                 }
                 const sortIndex = query ? "relevance" : "downloads";
                 const url = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(query)}&facets=${encodeURIComponent(facets)}&index=${sortIndex}&limit=20`;
-                const res = await ipcInvoke("search-modrinth", url);
+                const res = await modApi.searchModrinth(url);
                 if (signal.aborted) return;
                 if (!res.success) throw new Error(res.error);
                 const data = res.data;
@@ -510,7 +520,13 @@ function setupMods(): void {
                 }
                 const frag = document.createDocumentFragment();
                 data.hits.forEach((mod: any) => {
-                    const downloads = (mod.downloads / 1000000).toFixed(1) + "M DLs";
+                    const dlNum = Number(mod.downloads || 0);
+                    const downloads =
+                        dlNum >= 1000000
+                            ? `${(dlNum / 1000000).toFixed(1)}M DLs`
+                            : dlNum >= 1000
+                              ? `${Math.round(dlNum / 1000)}k DLs`
+                              : `${dlNum} DLs`;
                     const safeTitle = escapeHTML(mod.title);
                     const safeDesc = escapeHTML(mod.description);
                     const safeAuthor = escapeHTML(mod.author || translate("lbl_author", "Auteur"));
@@ -528,16 +544,46 @@ function setupMods(): void {
                 ${
                     isInstalled
                         ? `<button class="btn-secondary u-s269" disabled>${translate("btn_already_installed", "Installé")}</button>`
-                        : `<button class="btn-primary btn-install-mod">${translate("btn_install", "Installer")}</button>`
+                        : `<div class="mod-item-actions"><select class="catalog-ver-select is-hidden"></select><button type="button" class="btn-secondary btn-pick-mod-ver" title="${escapeHTML(translate("btn_pick_version", "Choisir une version"))}" aria-label="${escapeHTML(translate("btn_pick_version", "Choisir une version"))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button class="btn-primary btn-install-mod">${translate("btn_install", "Installer")}</button></div>`
                 }`;
                     if (!isInstalled) {
                         const btn = card.querySelector(".btn-install-mod") as HTMLButtonElement | null;
+                        const verBtn = card.querySelector(".btn-pick-mod-ver") as HTMLButtonElement | null;
+                        const verSelect = card.querySelector(".catalog-ver-select") as HTMLSelectElement | null;
+                        if (verBtn && verSelect) {
+                            verBtn.addEventListener("click", async () => {
+                                if (verSelect.options.length === 0) {
+                                    verBtn.disabled = true;
+                                    try {
+                                        const params = new URLSearchParams();
+                                        if (loader && (type === "mod" || type === "modpack")) params.set("loaders", JSON.stringify([loader]));
+                                        if (version) params.set("game_versions", JSON.stringify([version]));
+                                        const vResp = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(String(mod.project_id || ""))}/version?${params.toString()}`);
+                                        if (vResp.ok) {
+                                            const vers = await vResp.json();
+                                            if (Array.isArray(vers)) {
+                                                vers.slice(0, 20).forEach((v: any) => {
+                                                    const opt = document.createElement("option");
+                                                    opt.value = String(v.id || "");
+                                                    opt.textContent = String(v.version_number || v.name || v.id);
+                                                    verSelect.appendChild(opt);
+                                                });
+                                            }
+                                        }
+                                    } catch {}
+                                    verBtn.disabled = false;
+                                }
+                                verSelect.classList.remove("is-hidden");
+                                verBtn.classList.add("is-hidden");
+                            });
+                        }
                         if (btn) {
                             btn.dataset.projectId = String(mod.project_id || "");
                             btn.dataset.projType = type;
                             btn.dataset.source = "modrinth";
                             btn.addEventListener("click", () => {
-                                installGlobalMod(btn.dataset.projectId || "", false, btn.dataset.projType, btn.dataset.source);
+                                const pickedVer = verSelect && !verSelect.classList.contains("is-hidden") && verSelect.value ? verSelect.value : null;
+                                installGlobalMod(btn.dataset.projectId || "", false, btn.dataset.projType, btn.dataset.source, new Set(), "", "", pickedVer);
                             });
                         }
                     }
@@ -564,7 +610,8 @@ function setupMods(): void {
                 }
                 let url = `https://api.curseforge.com/v1/mods/search?gameId=432&classId=${cfClassId}&searchFilter=${encodeURIComponent(query)}&gameVersion=${version}&sortField=2&sortOrder=desc&pageSize=20`;
                 if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
+                const res = await modApi.fetchCurseforge({ url, apiKey });
+                if (signal.aborted) return;
                 if (!res.success) throw new Error(translate("msg_cf_api_invalid", "Clé invalide") + " " + (res.error || ""));
                 const data = res.data;
                 if (!data?.data) throw new Error("Réponse API CurseForge invalide");
@@ -633,6 +680,7 @@ function setupMods(): void {
         }
     };
 
+    const _installInFlight = new Set<string>();
     _installGlobalMod = async (
         projectId: string,
         isDependency = false,
@@ -644,6 +692,12 @@ function setupMods(): void {
         preferredVersionId: string | null = null,
     ) => {
         if (visitedDeps.has(projectId)) return;
+        const lockKey = `${source}:${projType}:${projectId}`;
+        if (!isDependency) {
+            if (_installInFlight.has(lockKey)) return;
+            _installInFlight.add(lockKey);
+        }
+        try {
         visitedDeps.add(projectId);
         if (projType !== "modpack" && store.selectedInstanceIdx === null) {
             showToast(translate("msg_select_inst", "Sélectionnez une instance d'abord !"), "error");
@@ -883,7 +937,7 @@ function setupMods(): void {
                 }
                 let url = `https://api.curseforge.com/v1/mods/${encodeURIComponent(projectId)}/files?gameVersion=${encodeURIComponent(version)}`;
                 if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
+                const res = await modApi.fetchCurseforge({ url, apiKey });
                 if (!res.success) throw new Error(translate("msg_cf_api_invalid", "Erreur API"));
                 const data = res.data;
                 if (!data.data || data.data.length === 0) {
@@ -916,7 +970,7 @@ function setupMods(): void {
                 if (projType === "modpack" && !isDependency) {
                     let downloadUrl = fileData.downloadUrl;
                     if (!/^https:\/\//i.test(downloadUrl || "") && fileData.id) {
-                        const linkRes = await ipcInvoke("fetch-curseforge", {
+                        const linkRes = await modApi.fetchCurseforge({
                             url: `https://api.curseforge.com/v1/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileData.id)}/download-url`,
                             apiKey,
                         });
@@ -947,7 +1001,7 @@ function setupMods(): void {
                         let downloaded = false;
                         for (const testUrl of candidateUrls) {
                             try {
-                                const dlRes = await ipcInvoke("download-file-stream", {
+                                const dlRes = await modApi.downloadFileStream({
                                     url: testUrl,
                                     destPath: tempPath,
                                     expectedHash: cfSha1,
@@ -987,7 +1041,7 @@ function setupMods(): void {
                 }
                 let downloadUrl = fileData.downloadUrl;
                 if (!/^https:\/\//i.test(downloadUrl || "") && fileData.id) {
-                    const linkRes = await ipcInvoke("fetch-curseforge", {
+                    const linkRes = await modApi.fetchCurseforge({
                         url: `https://api.curseforge.com/v1/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileData.id)}/download-url`,
                         apiKey,
                     });
@@ -1046,7 +1100,7 @@ function setupMods(): void {
                                 sysLog(`[SECURITY][WARN] ${warnMsg}`, false);
                                 showToast(warnMsg, "info");
                             }
-                            const dlRes = await ipcInvoke("download-file-stream", {
+                            const dlRes = await modApi.downloadFileStream({
                                 url: candidateUrl,
                                 destPath: filePath,
                                 expectedHash: cfHashes?.sha1 || null,
@@ -1099,6 +1153,9 @@ function setupMods(): void {
         } catch (e) {
             sysLog("Erreur catalog install: " + e, true);
             if (!isDependency) statusText.textContent = translate("msg_err_dl", "Erreur.");
+        }
+        } finally {
+            if (!isDependency) _installInFlight.delete(lockKey);
         }
     };
 
@@ -1196,7 +1253,7 @@ function setupMods(): void {
                         : `[["project_type:${type}"],["versions:${version}"]]`;
                 const sortIndex = query ? "relevance" : "downloads";
                 const url = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(query)}&facets=${encodeURIComponent(facets)}&index=${sortIndex}&limit=20`;
-                const res = await ipcInvoke("search-modrinth", url);
+                const res = await modApi.searchModrinth(url);
                 if (signal.aborted) return;
                 if (!res.success) throw new Error(res.error);
                 const data = res.data;
@@ -1212,8 +1269,8 @@ function setupMods(): void {
                     resDiv.innerHTML = `<div class="u-s275">${translate("msg_builder_no_results", "Aucun résultat pour cette version / ce loader.")}</div>`;
                     return;
                 }
-                data.hits.forEach((mod: any) => {
-                    if (!mod.project_id) return;
+                const validHits = (data.hits as any[]).filter((mod: any) => Boolean(mod?.project_id));
+                renderCatalogProgressive(resDiv, validHits, (mod: any) => {
                     const safeId = escapeHTML(mod.project_id);
                     const safeTitle = escapeHTML(mod.title || mod.project_id);
                     const safeDesc = escapeHTML(mod.description || "");
@@ -1226,8 +1283,8 @@ function setupMods(): void {
                               : mod.downloads + " DLs";
                     const isAdded = builderSelectedMods.some((m) => m.id === mod.project_id);
                     const btnHtml = isAdded
-                        ? `<button class="btn-secondary u-s273" disabled>${translate("btn_added", "Ajouté")}</button>`
-                        : `<button class="btn-primary builder-add-btn u-s274">${translate("btn_add_to_pack", "Ajouter")}</button>`;
+                        ? `<button class="btn-secondary u-s273" disabled>${escapeHTML(translate("btn_added", "Ajouté"))}</button>`
+                        : `<button class="btn-primary builder-add-btn u-s274">${escapeHTML(translate("btn_add_to_pack", "Ajouter"))}</button>`;
                     const safeIconUrl = mod.icon_url && /^https:\/\//i.test(mod.icon_url) ? escapeHTML(mod.icon_url) : "";
                     const iconHtml = safeIconUrl
                         ? `<img src="${safeIconUrl}" alt="" loading="lazy" class="u-s276">`
@@ -1243,7 +1300,7 @@ function setupMods(): void {
                             <div class="u-s281">${safeDesc}</div>
                             <div class="btn-container u-s282" data-mod-id="${safeId}">${btnHtml}</div>
                         </div>`;
-                    resDiv.appendChild(card);
+                    return card;
                 });
             } else if (source === "curseforge") {
                 const apiKey = store.globalSettings.cfApiKey;
@@ -1266,7 +1323,8 @@ function setupMods(): void {
 
                 let url = `https://api.curseforge.com/v1/mods/search?gameId=432&classId=${cfClassId}&searchFilter=${encodeURIComponent(query)}&gameVersion=${version}&sortField=2&sortOrder=desc&pageSize=20`;
                 if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
+                const res = await modApi.fetchCurseforge({ url, apiKey });
+                if (signal.aborted) return;
                 if (signal.aborted) return;
                 if (!res.success) throw new Error(res.error);
                 const data = res.data;
@@ -1291,15 +1349,19 @@ function setupMods(): void {
                 });
             }
 
-            resDiv.querySelectorAll(".builder-add-btn").forEach((btn: Element) => {
-                btn.addEventListener("click", (e: Event) => {
-                    const container = (e.target as HTMLElement).closest(".btn-container");
+            if (!resDiv.dataset.builderClickBound) {
+                resDiv.dataset.builderClickBound = "1";
+                resDiv.addEventListener("click", (e: Event) => {
+                    const target = e.target as HTMLElement | null;
+                    const btn = target?.closest(".builder-add-btn");
+                    if (!btn) return;
+                    const container = btn.closest(".btn-container");
                     if (container) {
                         const modId = container.getAttribute("data-mod-id");
                         if (modId) addModToBuilder(modId);
                     }
                 });
-            });
+            }
         } catch (e: any) {
             if (e.name === "AbortError") return;
             sysLog("Erreur recherche builder: " + e, true);
@@ -1475,7 +1537,7 @@ function setupMods(): void {
                             if (!apiKey) throw new Error("Clé API CurseForge manquante");
                             let url = `https://api.curseforge.com/v1/mods/${encodeURIComponent(mod.id)}/files?gameVersion=${encodeURIComponent(version)}`;
                             if (modLoaderType > 0) url += `&modLoaderType=${modLoaderType}`;
-                            const res = await ipcInvoke("fetch-curseforge", { url, apiKey });
+                            const res = await modApi.fetchCurseforge({ url, apiKey });
                             if (!res.success) throw new Error(res.error);
                             const data = res.data;
                             if (!data?.data || data.data.length === 0) {
@@ -1487,7 +1549,7 @@ function setupMods(): void {
                             const cfFile = data.data[0];
                             if (!cfFile.downloadUrl && cfFile.id && cfFile.fileName) {
                                 try {
-                                    const dlUrlRes = await ipcInvoke("fetch-curseforge", {
+                                    const dlUrlRes = await modApi.fetchCurseforge({
                                         url: `https://api.curseforge.com/v1/mods/${encodeURIComponent(mod.id)}/files/${encodeURIComponent(cfFile.id)}/download-url`,
                                         apiKey,
                                     });
@@ -1617,9 +1679,16 @@ function setupMods(): void {
                     updateBtn.style.background = "#f48a21";
                     updateBtn.style.color = "#fff";
                     updateBtn.textContent = `Mettre à jour (${latest.version_number || ""})`;
-                    updateBtn.onclick = () => {
+                    updateBtn.onclick = async () => {
                         const resolvedIdx = store.allInstances.findIndex((i: any) => i.name === expectedName && i.modrinthId === expectedModrinthId);
                         if (resolvedIdx === -1) return;
+                        const targetInst = store.allInstances[resolvedIdx];
+                        const modsDir = path.join(store.instancesRoot, safeDir(targetInst.name), "mods");
+                        const localMods = (await fs.promises.readdir(modsDir).catch(() => [])).filter((f: string) =>
+                            f.toLowerCase().endsWith(".jar"),
+                        );
+                        const summary = `${translate("msg_mp_update_diff", "Mise à jour du modpack")} : ${targetInst.modpackVersion || "?"} → ${latest.version_number || "?"}\n${localMods.length} mod(s) locaux seront sauvegardés dans .mods_backup_* avant remplacement.`;
+                        if (!(await showCustomConfirm(summary, false))) return;
                         performModpackUpdate(
                             mrpackFile.url,
                             mrpackFile.filename,

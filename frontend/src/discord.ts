@@ -1,5 +1,5 @@
 import { store } from "./store";
-import { fsUtils, ipcSend, pathUtils } from "./tauri/client";
+import { appApi, fsUtils, pathUtils } from "./tauri/client";
 import { existsSafe, safeDir, t } from "./utils";
 
 const fs = ({ promises: fsUtils });
@@ -32,7 +32,7 @@ async function updateRPC(inst?: any, customState?: string): Promise<void> {
         store.globalSettings.offlineMode ||
         !store.isTrulyOnline
     ) {
-        ipcSend("update-discord", "clear");
+        appApi.updateDiscord("clear");
         return;
     }
     if (!store.currentLangObj || Object.keys(store.currentLangObj).length === 0) {
@@ -73,14 +73,14 @@ async function updateRPC(inst?: any, customState?: string): Promise<void> {
                 ],
             };
         }
-        ipcSend("update-discord", activity);
+        appApi.updateDiscord(activity);
     } catch (e) {
         console.error("Erreur préparation RPC:", e);
     }
 }
 
 function clearRPC(): void {
-    ipcSend("update-discord", "clear");
+    appApi.updateDiscord("clear");
 }
 
 const initRPC = updateRPC;

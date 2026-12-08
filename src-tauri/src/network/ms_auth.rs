@@ -18,6 +18,15 @@ const MS_SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
 
 static AUTH_RUNNING: AtomicBool = AtomicBool::new(false);
 
+fn ms_auth_cancel_notify() -> &'static tokio::sync::Notify {
+    static NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+pub fn notify_ms_auth_cancel() {
+    ms_auth_cancel_notify().notify_waiters();
+}
+
 struct AuthRunningGuard;
 impl Drop for AuthRunningGuard {
     fn drop(&mut self) {
@@ -27,7 +36,13 @@ impl Drop for AuthRunningGuard {
 
 fn refresh_locks() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock()
+        && guard.len() > 32
+    {
+        guard.retain(|_, v| Arc::strong_count(v) > 1);
+    }
+    map
 }
 
 fn is_valid_session_label(label: &str) -> bool {
@@ -269,12 +284,14 @@ pub async fn login_microsoft(
     let mut refresh_token = String::new();
     let mut consecutive_net_errs: u32 = 0;
     let deadline = Instant::now() + Duration::from_secs(expires_in);
+    let cancel_notify = ms_auth_cancel_notify();
     let wait_cancel = || async {
         loop {
+            let notified = cancel_notify.notified();
             if cancel_flag.load(Ordering::SeqCst) {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            notified.await;
         }
     };
     while Instant::now() < deadline {
@@ -407,30 +424,25 @@ pub async fn refresh_microsoft(client: &Client, session_label: &str) -> Result<V
     let cache_path = safe_data_dir()
         .join("msa-cache")
         .join(format!("{}.json", session_label));
-    let raw = match fs::read_to_string(&cache_path) {
-        Ok(s) => s,
-        Err(_) => {
-            return Ok(
-                json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
-            );
-        }
-    };
-    let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    let enc = parsed
-        .get("refreshToken")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let refresh_tok = match decrypt_string(enc) {
-        Ok(t) => t,
-        Err(_) => {
-            return Ok(
-                json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
-            );
-        }
+    let cache_path_read = cache_path.clone();
+    let refresh_tok = tokio::task::spawn_blocking(move || -> Option<String> {
+        let raw = fs::read_to_string(&cache_path_read).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        let enc = parsed.get("refreshToken").and_then(|v| v.as_str())?;
+        decrypt_string(enc).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(refresh_tok) = refresh_tok else {
+        return Ok(
+            json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
+        );
     };
 
-    let tok: Value = client
+    let tok_resp = client
         .post("https://login.live.com/oauth20_token.srf")
+        .timeout(Duration::from_secs(30))
         .form(&[
             ("grant_type", "refresh_token"),
             ("client_id", MS_CLIENT_ID),
@@ -439,10 +451,13 @@ pub async fn refresh_microsoft(client: &Client, session_label: &str) -> Result<V
         ])
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
         .map_err(|e| e.to_string())?;
+    if !tok_resp.status().is_success() {
+        return Ok(
+            json!({ "success": false, "error": "EXPIRED_TOKEN_REQUIRES_INTERACTIVE_LOGIN" }),
+        );
+    }
+    let tok: Value = tok_resp.json().await.map_err(|e| e.to_string())?;
 
     let Some(ms_access) = tok.get("access_token").and_then(|v| v.as_str()) else {
         return Ok(

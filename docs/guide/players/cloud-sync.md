@@ -55,3 +55,4 @@ If a game world becomes corrupted or a buggy mod damages your save data:
 
 - **Your Personal Storage:** Backups are hosted exclusively on your personal cloud account (Google Drive, Dropbox, or OneDrive). No third-party servers store your files.
 - **Atomic Lockfile Protection:** If your game is currently running on one PC, an atomic lockfile (`horizon.lock`) prevents conflicting writes or accidental overwrites from a second computer.
+- **Local Rollback Snapshots:** In **Settings → Horizon**, click **List available rollbacks** to inspect local pre-sync rollback snapshots and restore one on demand.
