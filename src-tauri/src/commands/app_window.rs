@@ -97,15 +97,16 @@ pub fn cmd_confirm_update(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn cmd_hide_window(app: AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        #[cfg(target_os = "linux")]
-        {
+pub fn cmd_hide_window(app: AppHandle, state: State<'_, AppState>) {
+    state.renderer_shown.store(true, Ordering::SeqCst);
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app_handle.get_webview_window("main") {
+            #[cfg(target_os = "linux")]
             let _ = w.set_skip_taskbar(true);
-            let _ = w.minimize();
+            let _ = w.hide();
         }
-        let _ = w.hide();
-    }
+    });
 }
 
 #[tauri::command]
