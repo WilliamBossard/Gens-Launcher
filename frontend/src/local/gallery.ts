@@ -1,4 +1,4 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { renderProgressiveList } from "../ui/components/VirtualList";
 import { closeManagedModal, openManagedModal } from "../ui/ModalManager";
 import { fsUtils, pathUtils } from "../tauri/client";

@@ -248,3 +248,83 @@ pub async fn cmd_download_curseforge_files(
     )
     .await
 }
+
+#[tauri::command]
+pub async fn cmd_fetch_forge_versions(
+    state: State<'_, AppState>,
+    mc_version: String,
+) -> Result<Value, String> {
+    static FORGE_META_CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(std::time::Instant, Value)>>,
+    > = std::sync::OnceLock::new();
+    let cache = FORGE_META_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let cached_all = cache.lock().ok().and_then(|g| {
+        g.as_ref().and_then(|(ts, val)| {
+            if ts.elapsed() < std::time::Duration::from_secs(300) {
+                Some(val.clone())
+            } else {
+                None
+            }
+        })
+    });
+
+    let all_meta = if let Some(v) = cached_all {
+        Some(v)
+    } else {
+        let client = &state.http;
+        let timeout = std::time::Duration::from_secs(15);
+        if let Ok(resp) = client
+            .get("https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json")
+            .timeout(timeout)
+            .send()
+            .await
+            && resp.status().is_success()
+            && let Ok(all) = resp.json::<Value>().await
+        {
+            if let Ok(mut g) = cache.lock() {
+                *g = Some((std::time::Instant::now(), all.clone()));
+            }
+            Some(all)
+        } else {
+            None
+        }
+    };
+
+    if let Some(all) = all_meta
+        && let Some(arr) = all.get(&mc_version).and_then(|v| v.as_array())
+    {
+        let versions: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter_map(|s| s.split('-').next_back().map(str::to_string))
+            .collect();
+        if !versions.is_empty() {
+            return Ok(json!({ "success": true, "versions": versions }));
+        }
+    }
+
+    let client = &state.http;
+    let timeout = std::time::Duration::from_secs(15);
+    let bmcl_url = format!("https://bmclapi2.bangbang93.com/forge/minecraft/{mc_version}");
+    if let Ok(resp) = client.get(&bmcl_url).timeout(timeout).send().await
+        && resp.status().is_success()
+        && let Ok(arr) = resp.json::<Vec<Value>>().await
+    {
+        let versions: Vec<String> = arr
+            .iter()
+            .filter_map(|item| {
+                item.get("version")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .collect();
+        if !versions.is_empty() {
+            return Ok(json!({ "success": true, "versions": versions }));
+        }
+    }
+
+    Ok(json!({
+        "success": false,
+        "error": format!("Forge API introuvable pour MC {mc_version}")
+    }))
+}

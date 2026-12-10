@@ -84,6 +84,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
         run: |
           $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $tag = "v$version"
@@ -112,13 +113,16 @@ jobs:
           )
           $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "latest.yml"), ($lines -join "`n") + "`n", $utf8NoBom)
-          gh release upload $tag latest.yml --clobber
+          if (-not $env:UPDATER_SIGNING_KEY) { throw "Secret UPDATER_SIGNING_KEY manquant pour signer latest.yml" }
+          node -e "const fs=require('fs'),c=require('crypto'); const k=Buffer.from(process.env.UPDATER_SIGNING_KEY,'base64').toString('utf8'); const sig=c.sign(null,fs.readFileSync('latest.yml'),k).toString('base64'); fs.writeFileSync('latest.yml.sig', sig + '\n');"
+          gh release upload $tag latest.yml latest.yml.sig --clobber
 
       - name: Generate & Upload latest-linux.yml (Linux AppImage — Electron -> Rust & Rust -> Rust)
         if: matrix.platform == 'ubuntu-latest'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
           TAG="v${VERSION}"
@@ -132,13 +136,16 @@ jobs:
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
           printf 'version: %s\nfiles:\n  - url: %s\n    sha512: %s\n    size: %s\npath: %s\nsha512: %s\nreleaseDate: '\''%s'\''\n' \
             "$VERSION" "$CLEAN_NAME" "$SHA512" "$SIZE" "$CLEAN_NAME" "$SHA512" "$DATE" > latest-linux.yml
-          gh release upload "$TAG" latest-linux.yml --clobber
+          [ -n "${UPDATER_SIGNING_KEY:-}" ] || { echo "Secret UPDATER_SIGNING_KEY manquant"; exit 1; }
+          node -e "const fs=require('fs'),c=require('crypto'); const k=Buffer.from(process.env.UPDATER_SIGNING_KEY,'base64').toString('utf8'); const sig=c.sign(null,fs.readFileSync('latest-linux.yml'),k).toString('base64'); fs.writeFileSync('latest-linux.yml.sig', sig + '\n');"
+          gh release upload "$TAG" latest-linux.yml latest-linux.yml.sig --clobber
 
       - name: Generate & Upload latest-mac.yml (macOS Universal ZIP for Electron Squirrel.Mac + DMG for Rust)
         if: matrix.platform == 'macos-latest'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
           TAG="v${VERSION}"
@@ -164,4 +171,6 @@ jobs:
           # so Rust updater selects the .dmg with its verified SHA-512 on both Apple Silicon and Intel.
           printf 'version: %s\nfiles:\n  - url: %s\n    sha512: %s\n    size: %s\n  - url: %s\n    sha512: %s\n    size: %s\npath: %s\nsha512: %s\nreleaseDate: '\''%s'\''\n' \
             "$VERSION" "$ZIP_NAME" "$ZIP_SHA512" "$ZIP_SIZE" "$DMG_NAME" "$DMG_SHA512" "$DMG_SIZE" "$ZIP_NAME" "$ZIP_SHA512" "$DATE" > latest-mac.yml
-          gh release upload "$TAG" latest-mac.yml --clobber
+          [ -n "${UPDATER_SIGNING_KEY:-}" ] || { echo "Secret UPDATER_SIGNING_KEY manquant"; exit 1; }
+          node -e "const fs=require('fs'),c=require('crypto'); const k=Buffer.from(process.env.UPDATER_SIGNING_KEY,'base64').toString('utf8'); const sig=c.sign(null,fs.readFileSync('latest-mac.yml'),k).toString('base64'); fs.writeFileSync('latest-mac.yml.sig', sig + '\n');"
+          gh release upload "$TAG" latest-mac.yml latest-mac.yml.sig --clobber

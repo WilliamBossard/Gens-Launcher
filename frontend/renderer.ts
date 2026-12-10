@@ -22,7 +22,7 @@ import { restoreRunningInstances, setupUICore, updateOfflineUIState } from "./sr
 import "./src/utils";
 import { setupWorldsAndGallery } from "./src/worlds";
 import { appApi, gameApi, getBootInfo, initPathToFileUrl, ipcOn, osUtils, pathUtils, updaterApi } from "./src/tauri/client";
-import { setAbortAutoLaunchHandler, showCustomConfirm, showToast, t } from "./src/utils";
+import { setAbortAutoLaunchHandler, showCustomConfirm, showToast, sysLog, t } from "./src/utils";
 
 initPathToFileUrl();
 setAbortAutoLaunchHandler(abortAutoLaunch);
@@ -67,6 +67,19 @@ for (const [name, fn] of _setupFunctions) {
         showToast(`Erreur d'initialisation : ${name}`, "error");
     }
 }
+
+const disableBrowserAutofill = (el: Element | null) => {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        if (!el.getAttribute("autocomplete")) el.setAttribute("autocomplete", "off");
+        if (el.getAttribute("spellcheck") === null) el.setAttribute("spellcheck", "false");
+    }
+};
+document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll("input, textarea").forEach(disableBrowserAutofill);
+});
+document.addEventListener("focusin", (e) => {
+    disableBrowserAutofill(e.target as Element | null);
+});
 
 ipcOn("update-msg", (data: any) => {
     const text = data.key && store.currentLangObj[data.key] ? store.currentLangObj[data.key] : data.text;
@@ -167,15 +180,26 @@ async function init(): Promise<void> {
         }
         window.dispatchEvent(new Event("resize"));
         restoreRunningInstances();
-        loadNews();
+        loadNews().catch((e: any) => sysLog("Erreur chargement news: " + (e?.message || e), true));
         setTimeout(() => {
             checkCloudAtStartup();
             checkHorizonUpdateAtStartup();
         }, 1200);
-        checkServerStatus();
+        checkServerStatus().catch((e: any) => sysLog("Erreur statut serveur: " + (e?.message || e), true));
+        if (store._serverStatusInterval) clearInterval(store._serverStatusInterval);
         store._serverStatusInterval = setInterval(() => {
             if (store.globalSettings.serverIp?.trim()) checkServerStatus();
         }, 120000);
+        window.addEventListener(
+            "beforeunload",
+            () => {
+                if (store._serverStatusInterval) {
+                    clearInterval(store._serverStatusInterval);
+                    store._serverStatusInterval = null;
+                }
+            },
+            { once: true },
+        );
         try {
             const cached = await gameApi.getMojangVersions(false);
             if (Array.isArray(cached) && cached.length > 0) {

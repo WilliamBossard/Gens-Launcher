@@ -1,4 +1,4 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { existsSafe, hideLoading, isPathInsideDir, isSafeIconDataUri, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
 import { archiveApi, copyFileToSandbox, fsUtils, getBootInfo, instanceApi, ipcOn, modApi, pathUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
@@ -414,6 +414,13 @@ export function setup(): void {
                     sysLog("[IMPORT] Redirection vers l'importateur CurseForge.");
                     hideLoading();
                     return await handleCurseForgeImport(sandboxZip, manifestText);
+                }
+                const mmcPackPath = path.join(extractRoot, "mmc-pack.json");
+                if ((await existsSafe(mmcPackPath)) && handlePrismImport) {
+                    const mmcPackText = await fs.promises.readFile(mmcPackPath, "utf8");
+                    sysLog("[IMPORT] Redirection vers l'importateur Prism/MultiMC (sous-dossier).");
+                    hideLoading();
+                    return await handlePrismImport(sandboxZip, mmcPackText);
                 }
                 throw new Error(t("msg_err_import_invalid", "Fichier instance.json introuvable. Ce n'est pas une sauvegarde valide du launcher."));
             }

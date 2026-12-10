@@ -137,6 +137,7 @@ fn main() {
             commands::cmd_search_modrinth,
             commands::cmd_check_mod_updates,
             commands::cmd_fetch_curseforge,
+            commands::cmd_fetch_forge_versions,
             commands::cmd_fetch_mojang_raw_skin,
             commands::cmd_fetch_mojang_profile,
             commands::cmd_upload_mojang_skin,
@@ -232,6 +233,7 @@ fn main() {
             )
             .resizable(!is_auto)
             .decorations(!is_auto)
+            .disable_drag_drop_handler()
             .visible(false)
             .center()
             .initialization_script(&boot_script)
@@ -260,6 +262,20 @@ fn main() {
                     }
                 });
             }
+
+            // Background cleanup of orphaned .tmp.* files (> 24h)
+            tauri::async_runtime::spawn_blocking(|| {
+                let removed = sandbox::cleanup_stale_temp_files(
+                    &sandbox::safe_data_dir(),
+                    std::time::Duration::from_secs(24 * 3600),
+                );
+                if removed > 0 {
+                    system::main_log(&format!(
+                        "Nettoyage démarrage : {} fichier(s) temporaire(s) orphelin(s) supprimé(s).",
+                        removed
+                    ));
+                }
+            });
 
             // Auto-connect Discord RPC on startup
             if disable_rpc || initial_offline {

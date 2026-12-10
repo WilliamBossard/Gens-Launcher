@@ -300,8 +300,13 @@ pub async fn cmd_nbt_parse(
 }
 
 #[tauri::command]
-pub fn cmd_nbt_write(root: Value) -> Result<Value, String> {
-    match nbt::write_nbt(&root) {
+pub fn cmd_nbt_write(root: Value, gzip: Option<bool>) -> Result<Value, String> {
+    let res = if gzip.unwrap_or(false) {
+        nbt::write_nbt_gzip(&root)
+    } else {
+        nbt::write_nbt(&root)
+    };
+    match res {
         Ok(bytes) => Ok(json!({
             "success": true,
             "dataB64": encoding::base64_encode(&bytes)

@@ -33,6 +33,7 @@ pub struct GameManager {
     running_pids: Mutex<HashMap<String, u32>>,
     pending_launches: Mutex<HashSet<String>>,
     abort_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    stopped_by_user: Mutex<HashSet<String>>,
 }
 
 impl GameManager {
@@ -41,6 +42,7 @@ impl GameManager {
             running_pids: Mutex::new(HashMap::new()),
             pending_launches: Mutex::new(HashSet::new()),
             abort_flags: Mutex::new(HashMap::new()),
+            stopped_by_user: Mutex::new(HashSet::new()),
         }
     }
 
@@ -106,6 +108,9 @@ impl GameManager {
     }
 
     pub fn force_stop(&self, app: Option<&AppHandle>, instance_id: &str) -> Value {
+        if let Ok(mut stopped_set) = self.stopped_by_user.lock() {
+            stopped_set.insert(instance_id.to_string());
+        }
         let mut stopped = false;
         if let Ok(flags) = self.abort_flags.lock()
             && let Some(flag) = flags.get(instance_id)
@@ -213,6 +218,11 @@ impl GameManager {
         }
         if let Ok(mut flags) = self.abort_flags.lock() {
             flags.remove(&inst_id);
+        }
+        if res.is_err()
+            && let Ok(mut stopped) = self.stopped_by_user.lock()
+        {
+            stopped.remove(&inst_id);
         }
         if let Err(err) = res {
             let _ = app.emit(
@@ -664,13 +674,25 @@ impl GameManager {
             args.push(format!("-Xms{}M", safe_min));
             args.push(format!("-Xmx{}M", max_n));
         } else {
+            let is_valid_mem = |s: &str| -> bool {
+                let s = s.trim();
+                s.len() >= 2
+                    && matches!(s.as_bytes().last(), Some(b'm' | b'M' | b'g' | b'G'))
+                    && s[..s.len() - 1].bytes().all(|b| b.is_ascii_digit())
+            };
             if let Some(min_m) = opts.pointer("/memory/min").and_then(|v| v.as_str()) {
-                args.push(format!("-Xms{}", min_m));
+                if is_valid_mem(min_m) {
+                    args.push(format!("-Xms{}", min_m.trim()));
+                }
             } else if let Some(min_n) = min_mem_num {
                 args.push(format!("-Xms{}M", min_n));
             }
             if let Some(max_m) = opts.pointer("/memory/max").and_then(|v| v.as_str()) {
-                args.push(format!("-Xmx{}", max_m));
+                if is_valid_mem(max_m) {
+                    args.push(format!("-Xmx{}", max_m.trim()));
+                } else {
+                    args.push("-Xmx4G".into());
+                }
             } else if let Some(max_n) = max_mem_num {
                 args.push(format!("-Xmx{}M", max_n));
             } else {
@@ -828,21 +850,49 @@ impl GameManager {
                         args.push(id.to_string());
                     }
                     "multiplayer" => {
+                        if id.trim_start().starts_with('-') {
+                            return Err(
+                                "Identifiant QuickPlay invalide (préfixe '-' interdit).".into()
+                            );
+                        }
+                        if id.trim_start().starts_with('-') {
+                            return Err(
+                                "Identifiant QuickPlay invalide (préfixe '-' interdit).".into()
+                            );
+                        }
                         args.push("--quickPlayMultiplayer".into());
                         args.push(id.to_string());
                     }
                     "realms" => {
+                        if id.trim_start().starts_with('-') {
+                            return Err(
+                                "Identifiant QuickPlay Realms invalide (préfixe '-' interdit)."
+                                    .into(),
+                            );
+                        }
+                        if id.trim_start().starts_with('-') {
+                            return Err(
+                                "Identifiant QuickPlay Realms invalide (préfixe '-' interdit)."
+                                    .into(),
+                            );
+                        }
                         args.push("--quickPlayRealms".into());
                         args.push(id.to_string());
                     }
                     "legacy" => {
                         let mut parts = id.splitn(2, ':');
-                        let host = parts.next().unwrap_or(id);
-                        let port = parts.next().unwrap_or("25565");
-                        args.push("--server".into());
-                        args.push(host.to_string());
-                        args.push("--port".into());
-                        args.push(port.to_string());
+                        let host = parts.next().unwrap_or(id).trim();
+                        let port = parts.next().unwrap_or("25565").trim();
+                        if !host.is_empty()
+                            && !host.starts_with('-')
+                            && !port.is_empty()
+                            && !port.starts_with('-')
+                        {
+                            args.push("--server".into());
+                            args.push(host.to_string());
+                            args.push("--port".into());
+                            args.push(port.to_string());
+                        }
                     }
                     _ => {}
                 }
@@ -851,6 +901,9 @@ impl GameManager {
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
                 {
+                    if qpath.trim_start().starts_with('-') {
+                        return Err("Chemin QuickPlay invalide (préfixe '-' interdit).".into());
+                    }
                     args.push("--quickPlayPath".into());
                     args.push(qpath.to_string());
                 }
@@ -871,6 +924,9 @@ impl GameManager {
                     .map(|s| s.to_string())
                     .or_else(|| port.as_u64().map(|n| n.to_string()));
                 if let Some(p) = ps.filter(|s| !s.is_empty()) {
+                    if p.trim_start().starts_with('-') {
+                        return Err("Port serveur invalide (préfixe '-' interdit).".into());
+                    }
                     args.push("--port".into());
                     args.push(p);
                 }
@@ -896,6 +952,9 @@ impl GameManager {
                     .map(|s| s.to_string())
                     .or_else(|| port.as_u64().map(|n| n.to_string()));
                 if let Some(p) = ps.filter(|s| !s.is_empty()) {
+                    if p.trim_start().starts_with('-') {
+                        return Err("Port proxy invalide (préfixe '-' interdit).".into());
+                    }
                     args.push("--proxyPort".into());
                     args.push(p);
                 }
@@ -905,6 +964,9 @@ impl GameManager {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
             {
+                if user.trim_start().starts_with('-') {
+                    return Err("Nom d'utilisateur proxy invalide (préfixe '-' interdit).".into());
+                }
                 args.push("--proxyUser".into());
                 args.push(user.to_string());
             }
@@ -953,12 +1015,20 @@ impl GameManager {
             // CREATE_NEW_PROCESS_GROUP so Minecraft survives launcher shutdown
             cmd.creation_flags(0x00000200);
         }
+        cmd.args(&args).current_dir(&cwd_dir);
         #[cfg(not(target_os = "windows"))]
-        let _ = detached;
-        cmd.args(&args)
-            .current_dir(&cwd_dir)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        if detached {
+            // Avoid SIGPIPE killing Minecraft if the launcher exits while running
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        } else {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
+        #[cfg(target_os = "windows")]
+        if detached {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        } else {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
 
         if abort_flag.load(Ordering::SeqCst) {
             return Err("Lancement annulé.".into());
@@ -968,7 +1038,12 @@ impl GameManager {
             .map_err(|e| format!("Échec lancement Java ({}): {}", java_exe, e))?;
         let lock_file = root.join("instance.lock");
         if let Some(pid) = child.id() {
-            let _ = tokio::fs::write(&lock_file, pid.to_string()).await;
+            let lock_clone = lock_file.clone();
+            let pid_bytes = pid.to_string().into_bytes();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::sandbox::write_atomic(&lock_clone, &pid_bytes);
+            })
+            .await;
             if let Ok(mut map) = self.running_pids.lock() {
                 map.insert(inst_id.to_string(), pid);
             }
@@ -992,7 +1067,7 @@ impl GameManager {
         };
 
         // Batching mc-data (60ms / 200 lignes / 64 Ko) + écriture optionnelle logFilePath
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(2048);
         let app_log = app.clone();
         let id_log = inst_id.to_string();
         let log_task = tokio::spawn(async move {
@@ -1067,7 +1142,7 @@ impl GameManager {
                 while let Ok(Some(line)) = reader.next_line().await {
                     let s1 = redact_secret(&line, tok_out.as_deref());
                     let safe_line = redact_secret(&s1, ppass_out.as_deref());
-                    let _ = tx_out.send(safe_line);
+                    let _ = tx_out.try_send(safe_line);
                 }
             });
         }
@@ -1080,18 +1155,25 @@ impl GameManager {
                 while let Ok(Some(line)) = reader.next_line().await {
                     let s1 = redact_secret(&line, tok_err.as_deref());
                     let safe_line = redact_secret(&s1, ppass_err.as_deref());
-                    let _ = tx_err.send(safe_line);
+                    let _ = tx_err.try_send(safe_line);
                 }
             });
         }
         drop(tx);
 
-        let code = child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
+        let raw_code = child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
         let _ = tokio::time::timeout(Duration::from_secs(2), log_task).await;
         let _ = tokio::fs::remove_file(&lock_file).await;
         if let Ok(mut map) = self.running_pids.lock() {
             map.remove(inst_id);
         }
+        let was_stopped = self
+            .stopped_by_user
+            .lock()
+            .map(|mut s| s.remove(inst_id))
+            .unwrap_or(false)
+            || abort_flag.load(Ordering::SeqCst);
+        let code = if was_stopped { 0 } else { raw_code };
         let _ = app.emit("mc-close", json!({ "instanceId": inst_id, "code": code }));
         Ok(())
     }

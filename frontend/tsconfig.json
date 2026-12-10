@@ -21,7 +21,6 @@
   "exclude": [
     "dist",
     "node_modules",
-    "vite.config.mjs",
-    "src/gens-core/components/skinview3d.bundle.min.js"
+    "vite.config.mjs"
   ]
 }

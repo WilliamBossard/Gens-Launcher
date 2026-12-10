@@ -184,7 +184,7 @@ pub fn export_diagnostic(app: &AppHandle, opts: &Value) -> Result<Value, String>
     };
 
     let file = fs::File::create(&dest).map_err(|e| e.to_string())?;
-    let mut zip = ZipWriter::new(file);
+    let mut zip = ZipWriter::new(std::io::BufWriter::new(file));
     let zip_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
     let homedir = std::env::var("HOME")
@@ -787,6 +787,98 @@ pub fn analyze_crash_from_logs(
                 json!({}),
             );
         }
+    }
+
+    // 9b. Mixin injection / transformer failure
+    for mixin_marker in ["MixinApplyError", "MixinTransformerError"] {
+        if find_case_insensitive_at(latest_report, mixin_marker, 0).is_some()
+            || find_case_insensitive_at(&combined, mixin_marker, 0).is_some()
+        {
+            let excerpt = matching_lines(latest_report, mixin_marker, 5);
+            let excerpt = if excerpt.is_empty() {
+                matching_lines(&combined, mixin_marker, 5)
+            } else {
+                excerpt
+            };
+            return crash_result(
+                "crash_mixin_cause",
+                "Conflit de Mixin entre mods",
+                "crash_mixin_action",
+                "Un mod n'a pas pu injecter son code (Mixin). Vérifiez la compatibilité de vos mods avec cette version de Minecraft et du loader.",
+                excerpt,
+                None,
+                None,
+                json!({}),
+            );
+        }
+    }
+
+    // 9c. Java class version mismatch (UnsupportedClassVersionError)
+    if find_case_insensitive_at(latest_report, "UnsupportedClassVersionError", 0).is_some()
+        || find_case_insensitive_at(&combined, "UnsupportedClassVersionError", 0).is_some()
+    {
+        let excerpt = matching_lines(&combined, "UnsupportedClassVersionError", 5);
+        return crash_result(
+            "crash_java_class_version_cause",
+            "Version de Java incompatible (UnsupportedClassVersionError)",
+            "crash_java_class_version_action",
+            "Un mod ou le jeu requiert une version de Java plus récente. Sélectionnez Java 17 ou Java 21 dans la configuration de l'instance.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+
+    // 9d. Metaspace OutOfMemoryError
+    if find_case_insensitive_at(latest_report, "OutOfMemoryError: Metaspace", 0).is_some()
+        || find_case_insensitive_at(&combined, "OutOfMemoryError: Metaspace", 0).is_some()
+    {
+        let excerpt = matching_lines(&combined, "Metaspace", 5);
+        return crash_result(
+            "crash_metaspace_cause",
+            "Mémoire Metaspace Java saturée",
+            "crash_metaspace_action",
+            "Trop de classes de mods chargées en mémoire. Augmentez la limite Metaspace (-XX:MaxMetaspaceSize=512M) ou retirez quelques mods.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
+    }
+
+    // 9e. Ticking entity / Ticking block entity
+    for tick_marker in ["Ticking entity", "Ticking block entity"] {
+        if find_case_insensitive_at(latest_report, tick_marker, 0).is_some() {
+            let excerpt = matching_lines(latest_report, tick_marker, 6);
+            return crash_result(
+                "crash_ticking_cause",
+                "Entité ou bloc corrompu dans le monde (Ticking)",
+                "crash_ticking_action",
+                "Une entité ou un bloc moddé fait planter le monde. Restaurez une sauvegarde du monde ou utilisez un mod de suppression d'entités.",
+                excerpt,
+                None,
+                None,
+                json!({}),
+            );
+        }
+    }
+
+    // 9f. GLFW / OpenGL window initialization failure
+    if find_case_insensitive_at(latest_report, "GLFW error", 0).is_some()
+        || find_case_insensitive_at(&combined, "GLFW error", 0).is_some()
+    {
+        let excerpt = matching_lines(&combined, "GLFW error", 5);
+        return crash_result(
+            "crash_glfw_cause",
+            "Erreur d'initialisation graphique (GLFW / OpenGL)",
+            "crash_glfw_action",
+            "Mettez à jour vos pilotes GPU ou vérifiez les paramètres de résolution/plein écran.",
+            excerpt,
+            None,
+            None,
+            json!({}),
+        );
     }
 
     // 10. Suspected mod in crash report

@@ -1,4 +1,4 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { existsSafe, hideLoading, isValidVersionId, nextAvailableInstanceName, safeDir, safeWriteJSONAsync, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { archiveApi, fsUtils, instanceApi, pathUtils } from "../tauri/client";
 import { renderUI } from "../ui/InstancesUI";

@@ -28,6 +28,7 @@ hmac = "0.13"
 sha2 = "0.11"
 sha1 = "0.11"
 rand = "0.10"
+ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

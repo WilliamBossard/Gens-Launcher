@@ -1,4 +1,4 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { instanceApi, pathUtils } from "../tauri/client";
 import { safeDir } from "../utils";
 
@@ -40,7 +40,7 @@ export function setup(): void {
         const inst = store.allInstances[store.selectedInstanceIdx];
         if (!inst) return [];
         const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-        const items = (await instanceApi.listContent(instDir, `saves/${worldName}/datapacks`, [".zip"])
+        const items = (await instanceApi.listContent(instDir, `saves/${worldName}/datapacks`, [".zip", ".jar"])
             .catch(() => [])) as Array<{ fileName: string; enabled: boolean }>;
         return items.map((i) => i.fileName);
     };

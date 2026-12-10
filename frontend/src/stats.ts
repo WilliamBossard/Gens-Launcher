@@ -1,7 +1,7 @@
 import { ACHIEVEMENTS, checkAchievement } from "./achievements";
 import { store } from "./store";
 import { appApi, fsUtils, pathUtils } from "./tauri/client";
-import { existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t } from "./utils";
+import { escapeHTML, et, existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t } from "./utils";
 
 let _openStatsModal: (...args: any[]) => any = () => {};
 export function openStatsModal(...args: any[]): any {
@@ -201,8 +201,8 @@ export function setupStats(): void {
                 let advHtml = "";
                 ACHIEVEMENTS.forEach((adv: any) => {
                     const isUnlocked = unlocked.includes(adv.id);
-                    const safeName = t(adv.nameKey, "???");
-                    const safeDesc = t(adv.descKey, "???");
+                    const safeName = et(adv.nameKey, "???");
+                    const safeDesc = et(adv.descKey, "???");
                     advHtml += `
                     <div class="adv-card ${isUnlocked ? "unlocked" : "locked"}">
                         <img src="${adv.icon}" class="adv-icon">
@@ -235,7 +235,16 @@ export function setupStats(): void {
         let totalSessions = 0;
         let longestSessionMs = 0;
         try {
-            for (const inst of store.allInstances) {
+            const modCounts = await Promise.all(
+                store.allInstances.map(async (inst: any) => {
+                    const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
+                    if (!(await existsSafe(modsPath))) return 0;
+                    const files = await fs.promises.readdir(modsPath);
+                    return files.filter((f: string) => f.endsWith(".jar") || f.endsWith(".jar.disabled")).length;
+                }),
+            );
+            for (let i = 0; i < store.allInstances.length; i++) {
+                const inst = store.allInstances[i];
                 const playTime = inst.playTime || 0;
                 totalTimeMs += playTime;
                 if (playTime > maxTime) {
@@ -247,11 +256,7 @@ export function setupStats(): void {
                 for (const s of sessions) {
                     if (s.ms > longestSessionMs) longestSessionMs = s.ms;
                 }
-                const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
-                if (await existsSafe(modsPath)) {
-                    const files = await fs.promises.readdir(modsPath);
-                    totalMods += files.filter((f: string) => f.endsWith(".jar") || f.endsWith(".jar.disabled")).length;
-                }
+                totalMods += modCounts[i] || 0;
             }
             const h = Math.floor(totalTimeMs / 3600000);
             const m = Math.floor((totalTimeMs % 3600000) / 60000);
@@ -325,6 +330,48 @@ export function setupStats(): void {
                     const htmlBar = bar as HTMLElement;
                     htmlBar.style.height = `${htmlBar.dataset.barHeight || 2}%`;
                 });
+
+                // Répartition du temps de jeu par instance (Top 5)
+                const parentEl = graphDiv.parentElement;
+                if (parentEl) {
+                    let breakdownEl = document.getElementById("dashboard-instance-breakdown");
+                    if (!breakdownEl) {
+                        breakdownEl = document.createElement("div");
+                        breakdownEl.id = "dashboard-instance-breakdown";
+                        breakdownEl.className = "horizon-quota-section u-s138";
+                        parentEl.appendChild(breakdownEl);
+                    }
+                    const ranked = [...store.allInstances]
+                        .filter((i: any) => (i.playTime || 0) > 0)
+                        .sort((a: any, b: any) => (b.playTime || 0) - (a.playTime || 0))
+                        .slice(0, 5);
+                    if (ranked.length > 0) {
+                        const sumMs = store.allInstances.reduce((acc: number, i: any) => acc + (i.playTime || 0), 0) || 1;
+                        breakdownEl.innerHTML = `<div class="horizon-quota-subtitle">${et("stats_top_instances", "Top instances (temps de jeu)")}</div>` +
+                            ranked.map((inst: any) => {
+                                const ms = inst.playTime || 0;
+                                const pct = Math.max(2, Math.round((ms / sumMs) * 100));
+                                const hh = Math.floor(ms / 3600000);
+                                const mm = Math.floor((ms % 3600000) / 60000);
+                                const timeTxt = hh > 0 ? `${hh}h ${mm}m` : `${mm}m`;
+                                return `<div class="horizon-quota-inst-row">
+                                    <div class="horizon-quota-inst-head">
+                                        <span>${escapeHTML(inst.name)}</span>
+                                        <span>${timeTxt} (${pct}%)</span>
+                                    </div>
+                                    <div class="horizon-quota-inst-track">
+                                        <div class="horizon-quota-inst-fill" data-inst-pct="${pct}"></div>
+                                    </div>
+                                </div>`;
+                            }).join("");
+                        breakdownEl.querySelectorAll("[data-inst-pct]").forEach((el) => {
+                            const bar = el as HTMLElement;
+                            bar.style.width = `${bar.dataset.instPct || 0}%`;
+                        });
+                    } else {
+                        breakdownEl.innerHTML = "";
+                    }
+                }
             }
         } catch (e) {
             console.error(e);

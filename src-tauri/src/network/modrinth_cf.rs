@@ -14,28 +14,45 @@ pub async fn search_modrinth(_client: &Client, url: &str) -> Result<Value, Strin
         Ok(u) if u.scheme() == "https" && u.host_str() == Some("api.modrinth.com") => u,
         _ => return Ok(json!({ "success": false, "error": "Domaine Modrinth non autorisé" })),
     };
-    let resp = super::no_redirect_client()
-        .get(parsed)
-        .header("Accept", "application/json")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let status = resp.status().as_u16();
-    if resp.status().is_redirection() {
-        return Ok(
-            json!({ "success": false, "status": status, "error": "Redirection Modrinth bloquée" }),
-        );
+    let mut last_err = String::new();
+    for attempt in 0..3u64 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(400 * attempt)).await;
+        }
+        let resp = match super::no_redirect_client()
+            .get(parsed.clone())
+            .header("Accept", "application/json")
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        let status = resp.status().as_u16();
+        if resp.status().is_redirection() {
+            return Ok(
+                json!({ "success": false, "status": status, "error": "Redirection Modrinth bloquée" }),
+            );
+        }
+        if (status == 429 || status >= 500) && attempt < 2 {
+            last_err = format!("HTTP {}", status);
+            continue;
+        }
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let data: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        if status < 400 {
+            return Ok(json!({ "success": true, "status": status, "data": data }));
+        } else {
+            return Ok(
+                json!({ "success": false, "status": status, "error": format!("HTTP {}", status), "data": data }),
+            );
+        }
     }
-    let text = resp.text().await.map_err(|e| e.to_string())?;
-    let data: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-    if status < 400 {
-        Ok(json!({ "success": true, "status": status, "data": data }))
-    } else {
-        Ok(
-            json!({ "success": false, "status": status, "error": format!("HTTP {}", status), "data": data }),
-        )
-    }
+    Err(last_err)
 }
 
 pub async fn fetch_curseforge(_client: &Client, payload: &Value) -> Result<Value, String> {
@@ -60,49 +77,65 @@ pub async fn fetch_curseforge(_client: &Client, payload: &Value) -> Result<Value
         .unwrap_or("GET")
         .to_ascii_uppercase();
     let no_redir = super::no_redirect_client();
-    let mut req = match method.as_str() {
-        "GET" => no_redir.get(parsed),
-        "POST" => no_redir.post(parsed),
-        _ => {
+    let body_val = payload.get("body").filter(|b| !b.is_null());
+    let mut last_err = String::new();
+    for attempt in 0..3u64 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(400 * attempt)).await;
+        }
+        let mut req = match method.as_str() {
+            "GET" => no_redir.get(parsed.clone()),
+            "POST" => no_redir.post(parsed.clone()),
+            _ => {
+                return Ok(json!({
+                    "success": false,
+                    "error": format!("Méthode HTTP non autorisée: {}", method)
+                }));
+            }
+        };
+        req = req
+            .header("x-api-key", api_key.trim())
+            .header("Accept", "application/json")
+            .timeout(Duration::from_secs(20));
+        if let Some(body) = body_val {
+            if let Some(raw_str) = body.as_str() {
+                req = req
+                    .header("Content-Type", "application/json")
+                    .body(raw_str.to_string());
+            } else {
+                req = req.json(body);
+            }
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        let status = resp.status().as_u16();
+        if resp.status().is_redirection() {
             return Ok(json!({
                 "success": false,
-                "error": format!("Méthode HTTP non autorisée: {}", method)
+                "status": status,
+                "error": "Redirection CurseForge bloquée (protection x-api-key)"
             }));
         }
-    };
-    req = req
-        .header("x-api-key", api_key.trim())
-        .header("Accept", "application/json")
-        .timeout(Duration::from_secs(20));
-    if let Some(body) = payload.get("body")
-        && !body.is_null()
-    {
-        if let Some(raw_str) = body.as_str() {
-            req = req
-                .header("Content-Type", "application/json")
-                .body(raw_str.to_string());
+        if (status == 429 || status >= 500) && attempt < 2 {
+            last_err = format!("HTTP {}", status);
+            continue;
+        }
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let data: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        if status < 400 {
+            return Ok(json!({ "success": true, "status": status, "data": data }));
         } else {
-            req = req.json(body);
+            return Ok(
+                json!({ "success": false, "status": status, "error": format!("HTTP {}", status), "data": data }),
+            );
         }
     }
-    let resp = req.send().await.map_err(|e| e.to_string())?;
-    let status = resp.status().as_u16();
-    if resp.status().is_redirection() {
-        return Ok(json!({
-            "success": false,
-            "status": status,
-            "error": "Redirection CurseForge bloquée (protection x-api-key)"
-        }));
-    }
-    let text = resp.text().await.map_err(|e| e.to_string())?;
-    let data: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-    if status < 400 {
-        Ok(json!({ "success": true, "status": status, "data": data }))
-    } else {
-        Ok(
-            json!({ "success": false, "status": status, "error": format!("HTTP {}", status), "data": data }),
-        )
-    }
+    Err(last_err)
 }
 
 /// Hash all `.jar` mods in `mods_dir` (SHA-1) and query Modrinth batch update endpoints.
@@ -143,9 +176,9 @@ pub async fn check_mod_updates(
         handles.push(tokio::spawn(async move {
             let _permit = permit_sem.acquire().await.ok()?;
             tokio::task::spawn_blocking(move || {
-                crate::crypto::hash_file(&full_path, "sha1")
-                    .ok()
-                    .map(|h| (h, name))
+                let sha1 = crate::crypto::hash_file(&full_path, "sha1").ok()?;
+                let fp = compute_cf_murmur2(&full_path).ok();
+                Some((sha1, fp, name))
             })
             .await
             .ok()
@@ -154,11 +187,15 @@ pub async fn check_mod_updates(
     }
 
     let mut hashes_map = serde_json::Map::new();
+    let mut fp_map = serde_json::Map::new();
     let mut hash_list = Vec::new();
     for h in handles {
-        if let Ok(Some((hash, name))) = h.await {
+        if let Ok(Some((hash, fp, name))) = h.await {
             hash_list.push(Value::String(hash.clone()));
-            hashes_map.insert(hash, Value::String(name));
+            hashes_map.insert(hash, Value::String(name.clone()));
+            if let Some(fp_val) = fp {
+                fp_map.insert(name, json!(fp_val));
+            }
         }
     }
 
@@ -220,16 +257,119 @@ pub async fn check_mod_updates(
         "success": true,
         "status": status,
         "hashes": Value::Object(hashes_map),
+        "fingerprints": Value::Object(fp_map),
         "updates": updates,
         "currentVersions": current_versions
     }))
 }
 
-fn sanitize_cf_filename(raw: &str, fallback_id: u64) -> String {
-    if raw.is_empty() {
-        return format!("file_{}.jar", fallback_id);
+/// Compute CurseForge's whitespace-stripped MurmurHash2 (seed = 1) for a `.jar` file.
+/// Uses a single-pass buffered read for typical mod JARs (<= 32 MiB) and falls back to O(1)-memory streaming for larger files.
+pub fn compute_cf_murmur2(path: &std::path::Path) -> Result<u32, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const SINGLE_PASS_LIMIT: u64 = 32 * 1024 * 1024;
+    const M: u32 = 0x5bd1e995;
+    const R: u32 = 24;
+
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file_len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+    if file_len <= SINGLE_PASS_LIMIT {
+        let mut raw = Vec::with_capacity(file_len as usize);
+        file.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+        raw.retain(|&b| !matches!(b, 0x09 | 0x0a | 0x0d | 0x20));
+        let len = u32::try_from(raw.len())
+            .map_err(|_| "Fichier trop volumineux pour le calcul MurmurHash2.".to_string())?;
+        let mut h: u32 = 1 ^ len;
+        let (chunks, rem) = raw.as_chunks::<4>();
+        for &chunk in chunks {
+            let mut k = u32::from_le_bytes(chunk);
+            k = k.wrapping_mul(M);
+            k ^= k >> R;
+            k = k.wrapping_mul(M);
+            h = h.wrapping_mul(M);
+            h ^= k;
+        }
+        if rem.len() >= 3 {
+            h ^= (rem[2] as u32) << 16;
+        }
+        if rem.len() >= 2 {
+            h ^= (rem[1] as u32) << 8;
+        }
+        if !rem.is_empty() {
+            h ^= rem[0] as u32;
+            h = h.wrapping_mul(M);
+        }
+        h ^= h >> 13;
+        h = h.wrapping_mul(M);
+        h ^= h >> 15;
+        return Ok(h);
     }
-    raw.chars()
+
+    let mut buf = [0u8; 64 * 1024];
+
+    // Pass 1: count non-whitespace bytes so the MurmurHash2 seed (`1 ^ len`) is exact without buffering huge files.
+    let mut normalized_len: u64 = 0;
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        normalized_len += buf[..n]
+            .iter()
+            .filter(|&&b| !matches!(b, 0x09 | 0x0a | 0x0d | 0x20))
+            .count() as u64;
+    }
+    let len = u32::try_from(normalized_len)
+        .map_err(|_| "Fichier trop volumineux pour le calcul MurmurHash2.".to_string())?;
+
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+
+    let mut h: u32 = 1 ^ len;
+    let mut rem = [0u8; 4];
+    let mut rem_len = 0usize;
+
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            if matches!(b, 0x09 | 0x0a | 0x0d | 0x20) {
+                continue;
+            }
+            rem[rem_len] = b;
+            rem_len += 1;
+            if rem_len == 4 {
+                let mut k = u32::from_le_bytes(rem);
+                k = k.wrapping_mul(M);
+                k ^= k >> R;
+                k = k.wrapping_mul(M);
+                h = h.wrapping_mul(M);
+                h ^= k;
+                rem_len = 0;
+            }
+        }
+    }
+
+    if rem_len >= 3 {
+        h ^= (rem[2] as u32) << 16;
+    }
+    if rem_len >= 2 {
+        h ^= (rem[1] as u32) << 8;
+    }
+    if rem_len > 0 {
+        h ^= rem[0] as u32;
+        h = h.wrapping_mul(M);
+    }
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^= h >> 15;
+    Ok(h)
+}
+
+fn sanitize_cf_filename(raw: &str, fallback_id: u64) -> String {
+    let cleaned: String = raw
+        .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric()
                 || matches!(c, '.' | '-' | '_' | '+' | '[' | ']' | '(' | ')' | ' ')
@@ -240,7 +380,11 @@ fn sanitize_cf_filename(raw: &str, fallback_id: u64) -> String {
             }
         })
         .take(200)
-        .collect()
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return format!("file_{}.jar", fallback_id);
+    }
+    cleaned
 }
 
 fn determine_cf_target_folder(file_name: &str, class_id: Option<u64>) -> &'static str {

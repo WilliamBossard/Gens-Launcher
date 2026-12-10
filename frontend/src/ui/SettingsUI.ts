@@ -673,7 +673,7 @@ export function setupHorizonSettings(): void {
         if (typeof html !== "string") return html;
         try {
             const doc = new DOMParser().parseFromString(html, "text/html");
-            doc.querySelectorAll("script, iframe, object, embed, link[rel='import'], base, form, style, meta, math").forEach((el) => el.remove());
+            doc.querySelectorAll("script, iframe, object, embed, link[rel='import'], base, form, style, meta, math, svg").forEach((el) => el.remove());
             doc.querySelectorAll("*").forEach((el) => {
                 for (const attr of Array.from(el.attributes)) {
                     const name = attr.name.toLowerCase();
@@ -693,7 +693,6 @@ export function setupHorizonSettings(): void {
                             val.startsWith("data:image/webp;") ||
                             val.startsWith("data:image/gif;") ||
                             val.startsWith("data:image/bmp;") ||
-                            val.startsWith("data:image/svg+xml;") ||
                             val.startsWith("./") ||
                             val.startsWith("assets/") ||
                             val.startsWith("#");
@@ -1092,7 +1091,7 @@ export function setupHorizonSettings(): void {
             if (clipboardUtils.writeText) {
                 await clipboardUtils.writeText(pass);
             }
-            showToast(`${translate("horizon_e2e_copied", "Clé de récupération copiée dans le presse-papier :")} ${pass}`, "success");
+            showToast(translate("horizon_e2e_copied", "Clé de récupération copiée dans le presse-papier."), "success");
         });
         container.querySelector("#btn-horizon-clean-cloud")?.addEventListener("click", () => cleanHorizonCloud());
         if (isEnabled && status.linked) {

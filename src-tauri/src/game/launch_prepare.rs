@@ -105,7 +105,9 @@ pub(super) async fn prepare_libraries_and_natives(
                     candidate_dls.push((url.to_string(), target, sha1));
                 }
             }
-        } else if let Some(name) = lib.get("name").and_then(|v| v.as_str())
+        } else if lib.pointer("/downloads/classifiers").is_none()
+            && lib.get("natives").is_none()
+            && let Some(name) = lib.get("name").and_then(|v| v.as_str())
             && let Some(rel) = maven_coord_to_path(name)
         {
             let target = safe_sub_path(libs_dir, &rel)?;
@@ -217,16 +219,15 @@ pub(super) async fn prepare_libraries_and_natives(
                 if abort_c.load(Ordering::SeqCst) {
                     return;
                 }
-                if !is_file_valid_async(target.clone(), sha1.clone()).await
-                    && let Err(e) = download_verified_with_abort(
-                        &http_c,
-                        &url,
-                        &target,
-                        sha1.as_deref(),
-                        3,
-                        Some(&abort_c),
-                    )
-                    .await
+                if let Err(e) = download_verified_with_abort(
+                    &http_c,
+                    &url,
+                    &target,
+                    sha1.as_deref(),
+                    3,
+                    Some(&abort_c),
+                )
+                .await
                     && let Ok(mut list) = errs_c.lock()
                 {
                     list.push(format!("{}: {}", url, e));

@@ -1,5 +1,5 @@
 import { renderProgressiveList } from "../ui/components/VirtualList";
-import { store } from "../store.js";
+import { store } from "../store";
 import { instanceApi, pathUtils } from "../tauri/client";
 import { escapeHTML, safeDir, showCustomConfirm, showToast, t } from "../utils";
 

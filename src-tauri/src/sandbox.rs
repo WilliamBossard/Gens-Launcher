@@ -290,6 +290,20 @@ pub fn assert_renderer_write_sandbox(raw: &str, mode: AccessMode) -> Result<Path
     Ok(safe_path)
 }
 
+#[cfg(not(test))]
+fn cached_read_roots_with_real() -> &'static Vec<(PathBuf, PathBuf)> {
+    static ROOTS_CACHE: std::sync::OnceLock<Vec<(PathBuf, PathBuf)>> = std::sync::OnceLock::new();
+    ROOTS_CACHE.get_or_init(|| {
+        allowed_read_roots()
+            .into_iter()
+            .map(|r| {
+                let real = resolve_nearest_real_path(&r);
+                (r, real)
+            })
+            .collect()
+    })
+}
+
 fn allowed_read_roots() -> Vec<PathBuf> {
     let mut roots = vec![
         safe_data_dir(),
@@ -335,19 +349,40 @@ pub fn assert_read_sandbox_opts(
         );
     }
 
-    let roots = allowed_read_roots();
-    if roots.iter().any(|r| is_under(&p, r)) {
-        let real_target = resolve_nearest_real_path(&p);
-        let real_ok = roots
-            .iter()
-            .any(|r| is_under(&real_target, &resolve_nearest_real_path(r)));
-        if real_ok {
-            if enforce_renderer_guard {
-                assert_renderer_path_allowed(&p, AccessMode::Read)?;
-                assert_renderer_path_allowed(&real_target, AccessMode::Read)?;
-            }
-            return Ok(p);
+    #[cfg(not(test))]
+    let roots_match = {
+        let roots = cached_read_roots_with_real();
+        if roots.iter().any(|(r, _)| is_under(&p, r)) {
+            let real_target = resolve_nearest_real_path(&p);
+            let real_ok = roots
+                .iter()
+                .any(|(_, real_r)| is_under(&real_target, real_r));
+            Some((real_ok, real_target))
+        } else {
+            None
         }
+    };
+    #[cfg(test)]
+    let roots_match = {
+        let roots = allowed_read_roots();
+        if roots.iter().any(|r| is_under(&p, r)) {
+            let real_target = resolve_nearest_real_path(&p);
+            let real_ok = roots
+                .iter()
+                .any(|r| is_under(&real_target, &resolve_nearest_real_path(r)));
+            Some((real_ok, real_target))
+        } else {
+            None
+        }
+    };
+    if let Some((real_ok, real_target)) = roots_match
+        && real_ok
+    {
+        if enforce_renderer_guard {
+            assert_renderer_path_allowed(&p, AccessMode::Read)?;
+            assert_renderer_path_allowed(&real_target, AccessMode::Read)?;
+        }
+        return Ok(p);
     }
 
     if allow_java_exe {
@@ -364,7 +399,12 @@ pub fn assert_read_sandbox_opts(
                 .unwrap_or("")
                 .to_lowercase();
             let real_is_unc = real_java.to_string_lossy().starts_with(r"\\");
-            if !real_is_unc && VALID_JAVA_BASENAMES.contains(&real_base.as_str()) {
+            let in_bin_dir = real_java
+                .parent()
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin"));
+            if !real_is_unc && in_bin_dir && VALID_JAVA_BASENAMES.contains(&real_base.as_str()) {
                 if enforce_renderer_guard {
                     assert_renderer_path_allowed(&p, AccessMode::Read)?;
                     assert_renderer_path_allowed(&real_java, AccessMode::Read)?;
@@ -397,7 +437,11 @@ pub fn rename_with_retry(src: &Path, dest: &Path) -> Result<(), String> {
     Err(last_err)
 }
 
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_atomic_with_mode(
+    path: &Path,
+    bytes: &[u8],
+    _unix_mode: Option<u32>,
+) -> Result<(), String> {
     static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -412,12 +456,35 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .unwrap_or(0),
         seq
     ));
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        if let Some(mode) = _unix_mode {
+            opts.mode(mode);
+        }
+        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    }
     if let Err(e) = rename_with_retry(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
     Ok(())
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_with_mode(path, bytes, None)
+}
+
+pub fn write_atomic_secret(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_with_mode(path, bytes, Some(0o600))
 }
 
 pub fn folder_size(dir: &Path) -> u64 {
@@ -441,19 +508,63 @@ pub fn folder_size(dir: &Path) -> u64 {
     total
 }
 
-pub fn copy_dir_no_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
+pub fn copy_dir_no_symlinks_guarded(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_dir_no_symlinks_opts(src, dst, true)
+}
+
+fn copy_dir_no_symlinks_opts(
+    src: &Path,
+    dst: &Path,
+    enforce_renderer_guard: bool,
+) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
-        let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+        let entry_path = entry.path();
+        let meta = fs::symlink_metadata(&entry_path).map_err(|e| e.to_string())?;
         if meta.file_type().is_symlink() {
+            continue;
+        }
+        if enforce_renderer_guard
+            && assert_renderer_path_allowed(&entry_path, AccessMode::Read).is_err()
+        {
             continue;
         }
         let target = dst.join(entry.file_name());
         if meta.is_dir() {
-            copy_dir_no_symlinks(&entry.path(), &target)?;
+            copy_dir_no_symlinks_opts(&entry_path, &target, enforce_renderer_guard)?;
         } else {
-            fs::copy(entry.path(), target).map_err(|e| e.to_string())?;
+            fs::copy(&entry_path, target).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
+}
+
+/// Remove orphaned `.tmp.*` files older than `max_age` in the given directory (non-recursive).
+pub fn cleanup_stale_temp_files(dir: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.contains(".tmp.") {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        if let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age >= max_age
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }

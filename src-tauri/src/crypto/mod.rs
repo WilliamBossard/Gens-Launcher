@@ -446,12 +446,7 @@ fn derive_pbkdf2_key_from_disk() -> Result<[u8; 32], String> {
         rand::fill(&mut rnd);
         let hex = hex_encode(&rnd);
         if !try_os_keyring_set(&hex) {
-            write_atomic(&secret_path, hex.as_bytes())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&secret_path, fs::Permissions::from_mode(0o600));
-            }
+            crate::sandbox::write_atomic_secret(&secret_path, hex.as_bytes())?;
         }
         hex.into_bytes()
     };
@@ -461,12 +456,7 @@ fn derive_pbkdf2_key_from_disk() -> Result<[u8; 32], String> {
     } else {
         let mut rnd = [0u8; 16];
         rand::fill(&mut rnd);
-        write_atomic(&salt_path, &rnd)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&salt_path, fs::Permissions::from_mode(0o600));
-        }
+        crate::sandbox::write_atomic_secret(&salt_path, &rnd)?;
         rnd.to_vec()
     };
 

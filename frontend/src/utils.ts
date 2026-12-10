@@ -231,7 +231,7 @@ const originalError = console.error;
 const SENSITIVE_LOG_KEY_RE =
     /^(access_?token|refresh_?token|xsts_?token|mc_?token|password|secret|api_?key|cfApiKey|authorization|cookie|proxyPass)$/i;
 
-function redactSensitiveString(text: string): string {
+export function redactSensitiveString(text: string): string {
     return text
         .replace(/(Bearer\s+)[A-Za-z0-9._\-+/=]+/gi, "$1[REDACTED]")
         .replace(/(--(?:accessToken|proxyPass|xuid|clientId)\s+)(\S+)/gi, "$1[REDACTED]")
@@ -265,10 +265,66 @@ console.error = (...args: any[]) => {
     sysLog(args.map(sanitizeLogArg).join(" "), true);
 };
 
+export const appendLogLine = (text: string, className = ""): void => {
+    const logOutput = document.getElementById("log-output");
+    if (!logOutput) return;
+    const div = document.createElement("div");
+    div.className = className ? `log-line ${className}` : "log-line";
+    div.textContent = text;
+    logOutput.appendChild(div);
+    while (logOutput.childElementCount > 500 && logOutput.firstChild) {
+        logOutput.removeChild(logOutput.firstChild);
+    }
+    const consoleContainer = document.getElementById("console-container");
+    const isConsoleVisible = !consoleContainer || (consoleContainer.style.display !== "none" && !consoleContainer.classList.contains("hidden"));
+    if (isConsoleVisible) {
+        logOutput.scrollTop = logOutput.scrollHeight;
+    }
+};
+
 export const appendLog = (html: string): void => {
     const logOutput = document.getElementById("log-output");
     if (!logOutput) return;
-    logOutput.insertAdjacentHTML("beforeend", html);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const frag = document.createDocumentFragment();
+    const appendSafeNode = (src: Node, target: Node): void => {
+        if (src.nodeType === Node.TEXT_NODE) {
+            target.appendChild(document.createTextNode(src.textContent || ""));
+            return;
+        }
+        if (src.nodeType !== Node.ELEMENT_NODE) return;
+        const el = src as Element;
+        const tag = el.tagName.toLowerCase();
+        if (tag !== "div" && tag !== "span" && tag !== "br") return;
+        const clean = document.createElement(tag);
+        const cls = el.getAttribute("class");
+        if (cls) clean.setAttribute("class", cls);
+        for (const child of Array.from(src.childNodes)) {
+            appendSafeNode(child, clean);
+        }
+        target.appendChild(clean);
+    };
+    for (const child of Array.from(doc.body.childNodes)) {
+        appendSafeNode(child, frag);
+    }
+    logOutput.appendChild(frag);
+    while (logOutput.childElementCount > 500 && logOutput.firstChild) {
+        logOutput.removeChild(logOutput.firstChild);
+    }
+    const consoleContainer = document.getElementById("console-container");
+    const isConsoleVisible = !consoleContainer || (consoleContainer.style.display !== "none" && !consoleContainer.classList.contains("hidden"));
+    if (isConsoleVisible) {
+        logOutput.scrollTop = logOutput.scrollHeight;
+    }
+};
+
+export const appendSystemLogLine = (text: string, extraClass = "log-sys"): void => {
+    const logOutput = document.getElementById("log-output");
+    if (!logOutput) return;
+    const div = document.createElement("div");
+    div.className = `log-line ${extraClass}`.trim();
+    div.textContent = `[SYSTEM] ${text}`;
+    logOutput.appendChild(div);
     while (logOutput.childElementCount > 500 && logOutput.firstChild) {
         logOutput.removeChild(logOutput.firstChild);
     }

@@ -23,6 +23,7 @@ const API_LATEST: &str =
     "https://api.github.com/repos/WilliamBossard/Gens-Launcher/releases/latest";
 #[cfg(target_os = "linux")]
 const APT_KEY_SHA256: &str = "9d9f654a0455664fdd3ce1b4fcdccf424fe3bd17614cc9c5ba5133710a7d8cd0";
+const UPDATER_ED25519_PUBKEY_B64: &str = "NyF/3kpiyjgAHcI5ydGRTeJ+/E1NmTntqjY8Q8lzbf8=";
 const MAX_UPDATE_BYTES: u64 = 512 * 1024 * 1024; // 512 MiB max
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,7 +114,10 @@ impl UpdateManager {
         let current = env!("CARGO_PKG_VERSION");
 
         // Linux .deb path: check GitHub release tag only (download handled by APT)
-        if Self::is_deb_package_installation() {
+        let is_deb = tokio::task::spawn_blocking(Self::is_deb_package_installation)
+            .await
+            .unwrap_or(false);
+        if is_deb {
             match http
                 .get(API_LATEST)
                 .timeout(Duration::from_secs(10))
@@ -190,6 +194,26 @@ impl UpdateManager {
                 return json!({ "success": false, "error": e.to_string() });
             }
         };
+
+        let sig_url = format!("{}.sig", yml_url);
+        let sig_resp = http
+            .get(&sig_url)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await;
+        let sig_text = match sig_resp {
+            Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
+            _ => String::new(),
+        };
+        if let Err(sig_err) = verify_manifest_ed25519(&yml_text, &sig_text) {
+            if is_manual {
+                let _ = app.emit(
+                    "update-msg",
+                    json!({ "key": "msg_update_error", "text": sig_err, "type": "error" }),
+                );
+            }
+            return json!({ "success": false, "error": sig_err });
+        }
 
         let Some(info) = parse_electron_yml(&yml_text) else {
             return self
@@ -531,18 +555,25 @@ impl UpdateManager {
                             .map(|d| d.as_nanos())
                             .unwrap_or(0)
                     ));
-                    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+                    tokio::fs::create_dir_all(&tmp_dir)
+                        .await
+                        .map_err(|e| e.to_string())?;
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
-                        let _ = fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700));
+                        let _ =
+                            tokio::fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700))
+                                .await;
                     }
                     let tmp = tmp_dir.join("apt_key.asc");
-                    fs::write(&tmp, &key_bytes).map_err(|e| e.to_string())?;
+                    tokio::fs::write(&tmp, &key_bytes)
+                        .await
+                        .map_err(|e| e.to_string())?;
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
-                        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+                        let _ = tokio::fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+                            .await;
                     }
                     tmp_key_file = Some(tmp);
                     parts.push("gpg --batch --yes --dearmor -o \"$1\" \"$2\"".into());
@@ -774,4 +805,18 @@ pub fn parse_electron_yml_for_target(
         sha512: top_sha512,
         size: top_size,
     })
+}
+
+pub fn verify_manifest_ed25519(yml_text: &str, sig_b64: &str) -> Result<(), String> {
+    let trimmed_sig = sig_b64.trim();
+    if trimmed_sig.is_empty() {
+        return Err("Signature Ed25519 du manifeste de mise à jour manquante.".into());
+    }
+    let pub_bytes = crate::encoding::base64_decode(UPDATER_ED25519_PUBKEY_B64)
+        .map_err(|e| format!("Clé publique Ed25519 invalide: {}", e))?;
+    let sig_bytes = crate::encoding::base64_decode(trimmed_sig)
+        .map_err(|_| "Format de signature Ed25519 invalide.".to_string())?;
+    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pub_bytes);
+    key.verify(yml_text.as_bytes(), &sig_bytes)
+        .map_err(|_| "Signature Ed25519 du manifeste de mise à jour invalide.".to_string())
 }

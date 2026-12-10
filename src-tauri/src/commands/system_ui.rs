@@ -77,8 +77,15 @@ pub fn cmd_check_shortcut_exists(safe_name: String) -> Value {
 }
 
 #[tauri::command]
-pub fn cmd_create_desktop_shortcut(instance_name: String, icon_path: Option<String>) -> Value {
-    system::create_desktop_shortcut(&instance_name, icon_path.as_deref())
+pub async fn cmd_create_desktop_shortcut(
+    instance_name: String,
+    icon_path: Option<String>,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        system::create_desktop_shortcut(&instance_name, icon_path.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -618,3 +618,77 @@ fn test_nbt_gzip_types_and_max_depth_guard() {
     deep.resize(deep.len() + 70, 0);
     assert!(nbt::parse_nbt(&deep).is_err());
 }
+
+#[test]
+fn test_audit_remediation_security_and_murmur2() {
+    // 1. read_horizon_json must block "auth" category (matching renderer denylist)
+    assert!(horizon::read_horizon_json("auth", "token_google.json").is_err());
+
+    // 2. Streaming compute_cf_murmur2 must strip whitespace and match MurmurHash2 (seed=1)
+    with_temp_sandbox(|root| {
+        let f1 = root.join("mod_clean.jar");
+        let f2 = root.join("mod_ws.jar");
+        std::fs::write(&f1, b"HelloWorld12345").unwrap();
+        std::fs::write(&f2, b"Hello \t\r\nWorld 12345").unwrap();
+        let h1 = network::compute_cf_murmur2(&f1).unwrap();
+        let h2 = network::compute_cf_murmur2(&f2).unwrap();
+        assert_eq!(h1, h2);
+        assert_ne!(h1, 0);
+
+        // 3. cleanup_stale_temp_files only removes .tmp.* older than max_age
+        let normal = root.join("keep.json");
+        let tmp_fresh = root.join("data.json.tmp.123.1");
+        std::fs::write(&normal, b"{}").unwrap();
+        std::fs::write(&tmp_fresh, b"{}").unwrap();
+        let removed_old =
+            sandbox::cleanup_stale_temp_files(root, std::time::Duration::from_secs(3600));
+        assert_eq!(removed_old, 0);
+        assert!(tmp_fresh.exists());
+        let removed_zero = sandbox::cleanup_stale_temp_files(root, std::time::Duration::ZERO);
+        assert_eq!(removed_zero, 1);
+        assert!(!tmp_fresh.exists());
+        assert!(normal.exists());
+
+        // 4. write_horizon_json / read_horizon_json must block sensitive root files
+        assert!(horizon::write_horizon_json("root", "horizon_version.json", &json!({})).is_err());
+        assert!(horizon::write_horizon_json("root", "horizon_settings.json", &json!({})).is_err());
+        std::fs::create_dir_all(root.join("Horizon")).unwrap();
+        std::fs::write(
+            root.join("Horizon").join("horizon_version.json"),
+            r#"{"version":"1"}"#,
+        )
+        .unwrap();
+        let read_res = horizon::read_horizon_json("root", "horizon_version.json").unwrap();
+        assert_eq!(
+            read_res.get("exists").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+
+        // 5. compress_folder must exclude bin/.machine_id and bin/salt.key
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(bin_dir.join(".machine_id"), b"secret-id").unwrap();
+        std::fs::write(bin_dir.join("salt.key"), b"secret-salt").unwrap();
+        std::fs::write(bin_dir.join("public.txt"), b"ok").unwrap();
+        let out_zip = root.join("bin_dump.zip");
+        archive::compress_folder(
+            None,
+            &bin_dir.to_string_lossy(),
+            &out_zip.to_string_lossy(),
+            &[],
+        )
+        .unwrap();
+        let f = std::fs::File::open(&out_zip).unwrap();
+        let za = zip::ZipArchive::new(f).unwrap();
+        let names: Vec<String> = za
+            .file_names()
+            .filter_map(|r| r.ok().map(|s| s.into_owned()))
+            .collect();
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.contains(".machine_id") || n.contains("salt.key"))
+        );
+        assert!(names.iter().any(|n| n == "public.txt"));
+    });
+}

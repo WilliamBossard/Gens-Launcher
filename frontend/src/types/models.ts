@@ -98,6 +98,7 @@ export interface GlobalSettings {
   autoDownloadUpdates: boolean;
   totalInstancesCreated: number;
   collapsedGroups: Record<string, boolean>;
+  groupOrder?: string[];
   disableAnimations: boolean;
   disableTransparency: boolean;
   defaultOptionsInstance: string | null;

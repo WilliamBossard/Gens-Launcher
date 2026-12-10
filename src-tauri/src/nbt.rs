@@ -1,9 +1,11 @@
 //! Pure-Rust binary NBT parser (uncompressed & gzipped, anti-Gzip-bomb & bounds-checked,
 //! compatible with prismarine-nbt JSON format).
 
+use flate2::Compression;
 use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 use serde_json::{Map, Value, json};
-use std::io::Read;
+use std::io::{Read, Write};
 
 const MAX_NBT_DECOMPRESSED_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB (parité Node)
 const MAX_NBT_ARRAY_LEN: usize = 1_000_000;
@@ -324,6 +326,13 @@ pub fn write_nbt(root: &Value) -> Result<Vec<u8>, String> {
         write_nbt_payload(&mut out, root_tag, val, 0)?;
     }
     Ok(out)
+}
+
+pub fn write_nbt_gzip(root: &Value) -> Result<Vec<u8>, String> {
+    let raw = write_nbt(root)?;
+    let mut enc = GzEncoder::new(Vec::with_capacity(raw.len() / 2), Compression::default());
+    enc.write_all(&raw).map_err(|e| e.to_string())?;
+    enc.finish().map_err(|e| e.to_string())
 }
 
 /// Ensure `servers.dat` in `<instance_dir>` contains `servers`.

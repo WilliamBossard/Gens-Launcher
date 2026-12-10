@@ -30,12 +30,7 @@ fn get_or_create_seal_key() -> Result<Vec<u8>, String> {
     rand::fill(&mut rand_bytes);
     let hex_key = hex_encode(&rand_bytes);
     let enc = encrypt_string(&hex_key)?;
-    let _ = write_atomic(&key_path, enc.as_bytes());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
-    }
+    let _ = crate::sandbox::write_atomic_secret(&key_path, enc.as_bytes());
     Ok(hex_key.into_bytes())
 }
 
@@ -463,13 +458,13 @@ pub async fn install_horizon(app: &AppHandle, client: &Client) -> Result<Value, 
         let _ = fs::set_permissions(&exe_path, fs::Permissions::from_mode(0o755));
     }
 
-    let seal_mac = compute_seal_hmac(&tag, &actual_sha).unwrap_or_default();
-    let _ = write_atomic(
+    let seal_mac = compute_seal_hmac(&tag, &actual_sha)?;
+    write_atomic(
         &horizon_dir().join("horizon_version.json"),
         json!({ "version": tag, "sha256": actual_sha, "hmac": seal_mac })
             .to_string()
             .as_bytes(),
-    );
+    )?;
     if is_version_at_least(&tag, "1.4.2") {
         tokio::task::spawn_blocking(migrate_legacy_bin)
             .await

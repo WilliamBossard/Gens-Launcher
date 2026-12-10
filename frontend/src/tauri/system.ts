@@ -20,8 +20,8 @@ export const nbtUtils = {
         if (!res?.success) throw new Error(res?.error || "NBT parse error");
         return res.data;
     },
-    async write(data: any): Promise<Uint8Array> {
-        const res = await tauriInvoke<any>("cmd_nbt_write", { root: data ?? null });
+    async write(data: any, gzip = false): Promise<Uint8Array> {
+        const res = await tauriInvoke<any>("cmd_nbt_write", { root: data ?? null, gzip });
         if (!res?.success || typeof res.dataB64 !== "string") {
             throw new Error(res?.error || "NBT write error");
         }

@@ -46,7 +46,7 @@ export function setupStorage(): void {
                     }),
                 );
                 if (store.allInstances.length !== initialCount) {
-                    safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                    await safeWriteJSONAsync(store.instanceFile, store.allInstances);
                     console.log("Nettoyage : Instances fantômes supprimées du fichier instances.json.");
                 }
             }
@@ -83,7 +83,7 @@ export function setupStorage(): void {
 
             if (store.globalSettings.defaultRam > store.maxSafeRam) {
                 store.globalSettings.defaultRam = store.maxSafeRam;
-                safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+                await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
             }
             return;
         }
@@ -148,7 +148,7 @@ export function setupStorage(): void {
                             } catch {
                                 loadedInstances = await readSecureJson(store.instanceFile);
                                 if (Array.isArray(loadedInstances)) {
-                                    safeWriteJSONAsync(store.instanceFile, loadedInstances);
+                                    await safeWriteJSONAsync(store.instanceFile, loadedInstances);
                                     console.log("Fichier instances.json déchiffré et remis en clair.");
                                 }
                             }
@@ -165,7 +165,7 @@ export function setupStorage(): void {
                                 );
 
                                 if (store.allInstances.length !== initialCount) {
-                                    safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                                    await safeWriteJSONAsync(store.instanceFile, store.allInstances);
                                     console.log("Nettoyage : Instances fantômes supprimées du fichier instances.json.");
                                 }
                             }
@@ -219,7 +219,7 @@ export function setupStorage(): void {
 
         if (store.globalSettings.defaultRam > store.maxSafeRam) {
             store.globalSettings.defaultRam = store.maxSafeRam;
-            safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+            await safeWriteJSONAsync(store.settingsFile, store.globalSettings);
         }
     };
 }

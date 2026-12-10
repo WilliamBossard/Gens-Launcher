@@ -1,4 +1,4 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { escapeHTML, existsSafe, safeDir, safeWriteJSONAsync, showCustomConfirm, showToast, t, yieldUI } from "../utils";
 import { renderProgressiveList } from "../ui/components/VirtualList";
 import { archiveApi, fsUtils, pathUtils } from "../tauri/client";
@@ -193,7 +193,10 @@ export function setup(): void {
         return warnings;
     }
 
+    let _modsRenderSeq = 0;
+    let _filterModsTimer: ReturnType<typeof setTimeout> | null = null;
     _renderModsManager = async () => {
+        const seq = ++_modsRenderSeq;
         const modsListDiv = document.getElementById("mods-list");
         if (!modsListDiv) return;
         const savedScroll = modsListDiv.scrollTop;
@@ -204,6 +207,7 @@ export function setup(): void {
         const modsPath = path.join(store.instancesRoot, safeDir(inst.name), "mods");
         if (!(await existsSafe(modsPath))) await fs.promises.mkdir(modsPath, { recursive: true });
         const allFiles = await fs.promises.readdir(modsPath);
+        if (seq !== _modsRenderSeq) return;
         const files = allFiles.filter((f: string) => f.endsWith(".jar") || f.endsWith(".jar.disabled"));
 
         const hasMods = files.length > 0;
@@ -273,11 +277,15 @@ export function setup(): void {
         renderUI({});
 
         _filterLocalMods = () => {
-            renderUI(_lastWarnings);
+            if (_filterModsTimer) clearTimeout(_filterModsTimer);
+            _filterModsTimer = setTimeout(() => {
+                if (seq === _modsRenderSeq) renderUI(_lastWarnings);
+            }, 150);
         };
 
         if (hasMods) {
             getModWarnings(inst).then((warnings) => {
+                if (seq !== _modsRenderSeq) return;
                 const tabMods = document.getElementById("tab-mods");
                 if (store.selectedInstanceIdx === instIdx && tabMods && tabMods.classList.contains("active")) {
                     renderUI(warnings);

@@ -11,6 +11,8 @@ pub(crate) use download::{
     HashVerify, StreamDownloadOpts, get_https_with_validated_redirects, stream_https_to_file,
 };
 pub use download::{download_file_stream, download_mrpack_files};
+#[cfg(test)]
+pub use modrinth_cf::compute_cf_murmur2;
 pub use modrinth_cf::{
     check_mod_updates, download_curseforge_files, fetch_curseforge, search_modrinth,
 };

@@ -4,7 +4,7 @@ import { doMrPackUpdate, handleMrPackImport, setup as setupModrinth } from "./ar
 import { doCurseForgeUpdate, handleZipImport, setup as setupCurseforge } from "./archives/curseforge";
 import { setup as setupExport } from "./archives/export";
 import { setup as setupPrism } from "./archives/prism";
-import { getFilePath } from "./tauri/client";
+import { fsUtils, getFilePath, pathUtils } from "./tauri/client";
 import { showCustomConfirm, showToast, t } from "./utils";
 
 let _handleImport: (...args: any[]) => any = () => {};
@@ -22,12 +22,26 @@ export function setupArchives(): void {
         if (!input.files || input.files.length === 0) return;
         const file = input.files[0];
         if (!file) return;
-        const p = typeof file === "string" ? file : getFilePath(file);
+        let p = typeof file === "string" ? file : getFilePath(file);
         input.value = "";
+        let tempPath = "";
+        if (!p && typeof file !== "string" && typeof file.arrayBuffer === "function") {
+            const safeName = String(file.name || "modpack.zip").replace(/[^a-zA-Z0-9._\-+() ]/g, "_");
+            tempPath = pathUtils.join(store.dataDir, `temp_import_${Date.now()}_${safeName}`);
+            const ab = await file.arrayBuffer();
+            await fsUtils.writeFile(tempPath, new Uint8Array(ab));
+            p = tempPath;
+        }
         const lower = (p || "").toLowerCase();
-        if (lower.endsWith(".zip")) await handleZipImport(p);
-        else if (lower.endsWith(".mrpack")) await handleMrPackImport(p);
-        else showToast(t("msg_err_format", "Format non supporté !"), "error");
+        try {
+            if (lower.endsWith(".zip")) await handleZipImport(p);
+            else if (lower.endsWith(".mrpack")) await handleMrPackImport(p);
+            else showToast(t("msg_err_format", "Format non supporté !"), "error");
+        } finally {
+            if (tempPath) {
+                await fsUtils.unlink(tempPath).catch(() => {});
+            }
+        }
     };
 
     _handleUpdateModpack = async (input: HTMLInputElement) => {

@@ -201,10 +201,21 @@ pub(super) async fn download_verified_with_abort(
 }
 
 pub(super) fn extract_natives_jar(jar_path: &Path, natives_dir: &Path) -> Result<(), String> {
-    let file = fs::File::open(jar_path).map_err(|e| e.to_string())?;
+    use std::io::Read;
+    const MAX_NATIVE_BYTES: u64 = 128 * 1024 * 1024;
+    const MAX_NATIVES_JAR_TOTAL: u64 = 512 * 1024 * 1024;
+
+    let file = std::io::BufReader::new(fs::File::open(jar_path).map_err(|e| e.to_string())?);
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut total_written: u64 = 0;
+
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        if let Some(mode) = entry.unix_mode()
+            && (mode & 0o170000) == 0o120000
+        {
+            return Err("Entrée symlink interdite dans une archive natives.".into());
+        }
         let name = entry.name().map_err(|e| e.to_string())?.to_string();
         if entry.is_dir() || name.starts_with("META-INF/") {
             continue;
@@ -217,8 +228,23 @@ pub(super) fn extract_natives_jar(jar_path: &Path, natives_dir: &Path) -> Result
             && let Some(fname) = Path::new(&name).file_name()
         {
             let dst = natives_dir.join(fname);
+            if let Ok(meta) = fs::symlink_metadata(&dst)
+                && (meta.file_type().is_symlink() || meta.is_file())
+            {
+                let _ = fs::remove_file(&dst);
+            }
             let mut out = fs::File::create(&dst).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            let mut limited = entry.take(MAX_NATIVE_BYTES + 1);
+            let n = std::io::copy(&mut limited, &mut out).map_err(|e| e.to_string())?;
+            if n > MAX_NATIVE_BYTES {
+                let _ = fs::remove_file(&dst);
+                return Err(format!("Fichier native trop volumineux: {}", name));
+            }
+            total_written = total_written.saturating_add(n);
+            if total_written > MAX_NATIVES_JAR_TOTAL {
+                let _ = fs::remove_file(&dst);
+                return Err("Archive natives dépassant la limite de taille autorisée.".into());
+            }
         }
     }
     Ok(())
@@ -273,7 +299,7 @@ pub async fn verify_repair_instance(
     } else {
         "linux"
     };
-    let arch_name = std::env::consts::ARCH;
+    let arch_name = super::rules::current_arch_name();
     let libs_dir = root.join("libraries");
 
     for (ver_id, ver_json) in &version_jsons {
@@ -307,12 +333,14 @@ pub async fn verify_repair_instance(
                     lib.pointer("/downloads/artifact/sha1")
                         .and_then(|v| v.as_str()),
                 ) {
+                    let safe_lib_dest =
+                        crate::game::launch_utils::safe_sub_path(&libs_dir, rel_path)?;
                     let url = lib
                         .pointer("/downloads/artifact/url")
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
-                    targets.push((libs_dir.join(rel_path), url, sha1.to_string()));
+                    targets.push((safe_lib_dest, url, sha1.to_string()));
                 }
             }
         }
@@ -323,6 +351,7 @@ pub async fn verify_repair_instance(
             .or_else(|| ver_json.get("assets"))
             .and_then(|v| v.as_str())
         {
+            crate::game_validation::validate_safe_segment(idx_id, "assetIndex")?;
             let idx_path = root
                 .join("assets")
                 .join("indexes")

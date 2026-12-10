@@ -544,11 +544,13 @@
           </div>
 
           <div id="tab-logs" class="settings-content">
-            <div class="u-s071">
-              <select id="edit-log-config-select" class="u-s323"></select>
-              <button type="button" id="btn-save-log-config" class="btn-secondary is-hidden" data-i18n="btn_save_options_file">Enregistrer options.txt</button>
+            <div class="log-config-toolbar">
+              <select id="edit-log-config-select" class="log-config-select"></select>
+              <input type="search" id="edit-log-config-search" class="log-config-search" placeholder="Filtrer les lignes..." data-i18n-placeholder="ph_filter_logs" />
+              <button type="button" id="btn-refresh-log-config" class="btn-secondary log-config-btn" title="Actualiser">↻</button>
+              <button type="button" id="btn-save-log-config" class="btn-primary log-config-btn is-hidden" data-i18n="btn_save_options_file">Enregistrer options.txt</button>
             </div>
-            <textarea id="edit-log-config-viewer" class="u-s140" readonly></textarea>
+            <textarea id="edit-log-config-viewer" class="log-config-viewer" readonly spellcheck="false"></textarea>
           </div>
 
           <div id="tab-notes" class="settings-content">

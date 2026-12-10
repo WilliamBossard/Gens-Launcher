@@ -3,7 +3,7 @@
 use crate::encoding::{base64_encode, hex_encode};
 use crate::game_validation::{
     ALLOWED_DOWNLOAD_DOMAINS, MULTI_TENANT_DOMAINS, assert_allowed_https_url,
-    assert_public_https_url, is_allowed_domain,
+    assert_public_https_url_resolved, is_allowed_domain,
 };
 use crate::sandbox::{AccessMode, assert_renderer_write_sandbox, rename_with_retry};
 use futures_util::StreamExt;
@@ -69,7 +69,7 @@ pub(crate) struct StreamDownloadOpts<'a> {
     pub abort_flag: Option<&'a AtomicBool>,
 }
 
-fn validate_hop_url(
+async fn validate_hop_url(
     url_str: &str,
     allowed_domains: Option<&[&str]>,
     require_hash_on_multi_tenant: bool,
@@ -106,9 +106,9 @@ fn validate_hop_url(
                     )
                 });
             }
-            Ok(())
+            assert_public_https_url_resolved(url_str).await
         }
-        None => assert_public_https_url(url_str),
+        None => assert_public_https_url_resolved(url_str).await,
     }
 }
 
@@ -124,7 +124,8 @@ pub(crate) async fn get_https_with_validated_redirects(
         require_hash_on_multi_tenant,
         has_expected_hash,
         false,
-    )?;
+    )
+    .await?;
     let no_redir = super::no_redirect_client();
     let mut current_url = url_str.to_string();
     let mut hops = 0u8;
@@ -153,7 +154,8 @@ pub(crate) async fn get_https_with_validated_redirects(
                 require_hash_on_multi_tenant,
                 has_expected_hash,
                 true,
-            )?;
+            )
+            .await?;
             current_url = next_str;
             continue;
         }
@@ -190,13 +192,16 @@ pub(crate) async fn stream_https_to_file(
             .await
             .map_err(|e| e.to_string())?;
     }
+    static DL_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = DL_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp_path = opts.dest.with_extension(format!(
-        "tmp.{}.{}",
+        "tmp.{}.{}.{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        seq
     ));
 
     let mut file = tokio::fs::File::create(&tmp_path)
@@ -468,7 +473,14 @@ pub async fn download_mrpack_files(
 
             if is_safe_rel {
                 let dest_path = inst_c.join(rel_path);
-                if dest_path.starts_with(&inst_c) && dest_path != inst_c {
+                if dest_path.starts_with(&inst_c)
+                    && dest_path != inst_c
+                    && crate::sandbox::assert_renderer_write_sandbox(
+                        &dest_path.to_string_lossy(),
+                        crate::sandbox::AccessMode::Write,
+                    )
+                    .is_ok()
+                {
                     if let Some(parent) = dest_path.parent() {
                         let _ = tokio::fs::create_dir_all(parent).await;
                     }

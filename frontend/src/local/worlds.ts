@@ -1,9 +1,20 @@
-import { store } from "../store.js";
-import { escapeHTML, existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t, yieldUI } from "../utils";
+import { store } from "../store";
+import { copyToClipboard, escapeHTML, existsSafe, hideLoading, safeDir, showCustomConfirm, showLoading, showToast, t, yieldUI } from "../utils";
 import { renderProgressiveList } from "../ui/components/VirtualList";
 import { closeManagedModal, openManagedModal } from "../ui/ModalManager";
 import { archiveApi, fsUtils, getBootInfo, nbtUtils, osUtils, pathUtils } from "../tauri/client";
 import { deleteWorldDatapack, listWorldDatapacks, toggleWorldDatapack } from "./datapacks";
+
+interface LevelDatMeta {
+    mtimeMs: number;
+    worldName: string;
+    seedStr: string;
+    gameModeLabel: string;
+    difficultyLabel: string;
+    commandsLabel: string;
+    worldMcVer: string;
+}
+const _levelDatMetaCache = new Map<string, LevelDatMeta>();
 
 let _backupSingleWorld: (...args: any[]) => any = () => {};
 export function backupSingleWorld(...args: any[]): any {
@@ -181,14 +192,57 @@ export function setup(): void {
                 batch.map(async ({ f, stats }) => {
                     const folderPath = path.join(savesDir, f);
                     let worldName = f;
+                    let seedStr = "";
+                    let gameModeLabel = "";
+                    let difficultyLabel = "";
+                    let commandsLabel = "";
+                    let worldMcVer = "";
                     try {
                         const levelDat = path.join(folderPath, "level.dat");
                         if (await existsSafe(levelDat)) {
-                            const buffer = await fs.promises.readFile(levelDat);
-                            const { parsed } = await nbtUtils.parse(buffer);
-                            if (parsed?.value?.Data?.value?.LevelName) {
-                                worldName = parsed.value.Data.value.LevelName.value;
+                            const lStat = await fs.promises.stat(levelDat);
+                            const cached = _levelDatMetaCache.get(levelDat);
+                            let meta: LevelDatMeta;
+                            if (cached && cached.mtimeMs === lStat.mtimeMs) {
+                                meta = cached;
+                            } else {
+                                const buffer = await fs.promises.readFile(levelDat);
+                                const { parsed } = await nbtUtils.parse(buffer);
+                                const dataTag = parsed?.value?.Data?.value;
+                                let parsedSeed = "";
+                                const rawSeed = dataTag?.WorldGenSettings?.value?.seed?.value ?? dataTag?.RandomSeed?.value;
+                                if (Array.isArray(rawSeed) && rawSeed.length === 2) {
+                                    const signed = (BigInt.asIntN(32, BigInt(rawSeed[0])) << 32n) | BigInt.asUintN(32, BigInt(rawSeed[1]));
+                                    parsedSeed = signed.toString();
+                                } else if (rawSeed !== undefined && rawSeed !== null) {
+                                    parsedSeed = String(rawSeed);
+                                }
+                                const gt = dataTag?.GameType?.value;
+                                const gmNames = ["Survie", "Créatif", "Aventure", "Spectateur"];
+                                const diff = dataTag?.Difficulty?.value;
+                                const diffNames = ["Paisible", "Facile", "Normal", "Difficile"];
+                                meta = {
+                                    mtimeMs: lStat.mtimeMs,
+                                    worldName: dataTag?.LevelName?.value ? String(dataTag.LevelName.value) : f,
+                                    seedStr: parsedSeed,
+                                    gameModeLabel: typeof gt === "number" && gmNames[gt] ? gmNames[gt] : "",
+                                    difficultyLabel: typeof diff === "number" && diffNames[diff] ? diffNames[diff] : "",
+                                    commandsLabel:
+                                        dataTag?.allowCommands?.value !== undefined
+                                            ? Number(dataTag.allowCommands.value) === 1
+                                                ? "Commandes: ON"
+                                                : "Commandes: OFF"
+                                            : "",
+                                    worldMcVer: dataTag?.Version?.value?.Name?.value ? String(dataTag.Version.value.Name.value) : "",
+                                };
+                                _levelDatMetaCache.set(levelDat, meta);
                             }
+                            worldName = meta.worldName;
+                            seedStr = meta.seedStr;
+                            gameModeLabel = meta.gameModeLabel;
+                            difficultyLabel = meta.difficultyLabel;
+                            commandsLabel = meta.commandsLabel;
+                            worldMcVer = meta.worldMcVer;
                         }
                     } catch (err: any) {
                         if (err?.code !== "ENOENT") console.error("[GensLauncher] Erreur interceptée: " + err.message);
@@ -203,19 +257,40 @@ export function setup(): void {
                         stats.mtime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
                     const safeWorldName = escapeHTML(worldName);
                     const safeF = escapeHTML(f);
+                    const metaParts = [worldMcVer, gameModeLabel, difficultyLabel].filter(Boolean).map(escapeHTML);
+                    const metaHtml = metaParts.length > 0 ? `<span class="u-s036">${metaParts.join(" · ")}</span>` : "";
+                    const gmSelectHtml = gameModeLabel
+                        ? `<select class="world-gamemode-select u-s121" data-folder="${safeF}" title="Mode de jeu">
+                            ${["Survie", "Créatif", "Aventure", "Spectateur"]
+                                .map((lbl, idx) => `<option value="${idx}" ${lbl === gameModeLabel ? "selected" : ""}>${lbl}</option>`)
+                                .join("")}
+                          </select>`
+                        : "";
+                    const cmdToggleHtml = commandsLabel
+                        ? `<button class="btn-secondary btn-toggle-commands u-s121" data-folder="${safeF}" data-cmd-on="${commandsLabel.endsWith("ON") ? "1" : "0"}">${escapeHTML(commandsLabel)}</button>`
+                        : "";
+                    const seedHtml = seedStr
+                        ? `<span class="u-s036">Seed: <code>${escapeHTML(seedStr)}</code> <button class="btn-secondary btn-copy-world-seed u-s121" data-seed="${escapeHTML(seedStr)}" title="Copier le seed">📋</button></span>`
+                        : "";
                     return `
-            <div class="u-s234">
-                <div class="u-s235">
-                    <span class="u-s236">${safeWorldName}</span>
-                    <span class="u-s036">${t("lbl_folder", "Dossier : ")}${safeF}</span>
-                    <span class="u-s237">${t("lbl_created", "Créé le : ")}${created} | ${t("lbl_played", "Joué le : ")}${modified}</span>
-                </div>
-                <div class="u-s238">
-                    <button class="btn-secondary btn-world-datapacks u-s121" data-folder="${safeF}">${t("btn_datapacks", "Datapacks")}</button>
-                    <button class="btn-secondary btn-restore-world u-s239" data-folder="${safeF}">${t("btn_restore", "Restaurer")}</button>
-                    <button class="btn-secondary btn-backup-world u-s121" data-folder="${safeF}">${t("btn_world_backup", "Sauvegarder")}</button>
-                    <button class="btn-secondary btn-copy-world u-s121" data-folder="${safeF}">${t("btn_world_copy", "Copier")}</button>
-                    <button class="btn-secondary btn-delete-world u-s240" data-folder="${safeF}">${t("btn_delete", "Supprimer")}</button>
+            <div class="world-card-col u-s234">
+                <div class="world-card-row">
+                    <div class="u-s235">
+                        <span class="u-s236">${safeWorldName}</span>
+                        <span class="u-s036">${t("lbl_folder", "Dossier : ")}${safeF}</span>
+                        ${metaHtml}
+                        ${seedHtml}
+                        <span class="u-s237">${t("lbl_created", "Créé le : ")}${created} | ${t("lbl_played", "Joué le : ")}${modified}</span>
+                    </div>
+                    <div class="u-s238">
+                        ${gmSelectHtml}
+                        ${cmdToggleHtml}
+                        <button class="btn-secondary btn-world-datapacks u-s121" data-folder="${safeF}">${t("btn_datapacks", "Datapacks")}</button>
+                        <button class="btn-secondary btn-restore-world u-s239" data-folder="${safeF}">${t("btn_restore", "Restaurer")}</button>
+                        <button class="btn-secondary btn-backup-world u-s121" data-folder="${safeF}">${t("btn_world_backup", "Sauvegarder")}</button>
+                        <button class="btn-secondary btn-copy-world u-s121" data-folder="${safeF}">${t("btn_world_copy", "Copier")}</button>
+                        <button class="btn-secondary btn-delete-world u-s240" data-folder="${safeF}">${t("btn_delete", "Supprimer")}</button>
+                    </div>
                 </div>
                 <div class="world-datapacks-panel is-hidden" data-dp-world="${safeF}"></div>
             </div>`;
@@ -227,13 +302,71 @@ export function setup(): void {
         }
         if (!listDiv.dataset.worldsEventsBound) {
             listDiv.dataset.worldsEventsBound = "1";
-            listDiv.addEventListener("click", (e) => {
+            const updateWorldLevelDat = async (folder: string, mutator: (dataTag: any) => void) => {
+                if (store.selectedInstanceIdx === null) return false;
+                const curInst = store.allInstances[store.selectedInstanceIdx];
+                if (!curInst) return false;
+                if (store.activeInstances.has(curInst.name)) {
+                    showToast(t("msg_err_world_running", "Impossible de modifier les mondes pendant que l'instance est en cours d'exécution."), "error");
+                    return false;
+                }
+                const safeFolder = safeSegment(folder);
+                if (!safeFolder) return false;
+                const levelDat = path.join(store.instancesRoot, safeDir(curInst.name), "saves", safeFolder, "level.dat");
+                try {
+                    const buffer = await fs.promises.readFile(levelDat);
+                    const { parsed } = await nbtUtils.parse(buffer);
+                    const dataTag = parsed?.value?.Data?.value;
+                    if (!dataTag) throw new Error("Tag Data manquant dans level.dat");
+                    mutator(dataTag);
+                    const encoded = await nbtUtils.write(parsed, true);
+                    await fs.promises.writeFile(levelDat, encoded);
+                    return true;
+                } catch (err: any) {
+                    showToast(t("msg_err_sys", "Erreur système : ") + (err?.message || err), "error");
+                    return false;
+                }
+            };
+            listDiv.addEventListener("change", async (e) => {
                 const target = e.target as HTMLElement | null;
+                const gmSel = target?.closest(".world-gamemode-select") as HTMLSelectElement | null;
+                if (gmSel?.dataset.folder) {
+                    const nextGm = parseInt(gmSel.value, 10);
+                    if (Number.isFinite(nextGm) && (await updateWorldLevelDat(gmSel.dataset.folder, (d) => {
+                        d.GameType = { type: "int", value: nextGm };
+                    }))) {
+                        showToast(t("msg_world_updated", "Paramètre du monde mis à jour !"), "success");
+                    }
+                }
+            });
+            listDiv.addEventListener("click", async (e) => {
+                const target = e.target as HTMLElement | null;
+                const copySeedBtn = target?.closest(".btn-copy-world-seed") as HTMLElement | null;
+                if (copySeedBtn) {
+                    const seed = copySeedBtn.dataset.seed || "";
+                    if (seed) {
+                        copyToClipboard(seed).then((ok) => {
+                            showToast(ok ? t("msg_seed_copied", "Seed copié !") : t("msg_err_copy", "Erreur lors de la copie."), ok ? "success" : "error");
+                        });
+                    }
+                    return;
+                }
                 const btn = target?.closest("button[data-folder]") as HTMLElement | null;
                 const folder = btn?.dataset.folder;
                 if (!btn || !folder) return;
+                if (btn.classList.contains("btn-toggle-commands")) {
+                    const nextVal = btn.dataset.cmdOn === "1" ? 0 : 1;
+                    if (await updateWorldLevelDat(folder, (d) => {
+                        d.allowCommands = { type: "byte", value: nextVal };
+                    })) {
+                        btn.dataset.cmdOn = String(nextVal);
+                        btn.textContent = nextVal === 1 ? "Commandes: ON" : "Commandes: OFF";
+                        showToast(t("msg_world_updated", "Paramètre du monde mis à jour !"), "success");
+                    }
+                    return;
+                }
                 if (btn.classList.contains("btn-world-datapacks")) {
-                    const card = btn.closest(".u-s234");
+                    const card = btn.closest(".world-card-col");
                     const panel = card?.querySelector(".world-datapacks-panel") as HTMLElement | null;
                     if (!panel) return;
                     if (!panel.classList.contains("is-hidden")) {

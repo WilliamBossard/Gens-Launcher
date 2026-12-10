@@ -245,6 +245,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("ctx-cloud-upload")?.addEventListener("click", () => ctxUploadCloud());
     $("ctx-folder")?.addEventListener("click", () => ctxFolder());
     $("ctx-edit")?.addEventListener("click", () => ctxEdit());
+    $("ctx-copy")?.addEventListener("click", () => copyInstance());
     $("ctx-create-shortcut")?.addEventListener("click", () => ctxShortcut());
     $("ctx-delete-shortcut")?.addEventListener("click", () => ctxDeleteShortcut());
     $("ctx-delete")?.addEventListener("click", () => ctxDelete());

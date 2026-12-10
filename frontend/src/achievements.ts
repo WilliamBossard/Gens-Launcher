@@ -112,13 +112,21 @@ export function checkAchievement(id: string): void {
     if (!container) return;
     const toast = document.createElement("div");
     toast.className = "advancement-toast";
-    toast.innerHTML = `
-        <img src="${adv.icon}" class="advancement-icon">
-        <div class="advancement-text">
-            <span class="advancement-title">${t("adv_unlocked", "Progrès réalisé !")}</span>
-            <span class="advancement-name">${t(adv.nameKey, t("lbl_achievement_fallback", "Succès"))}</span>
-        </div>
-    `;
+    const img = document.createElement("img");
+    img.src = adv.icon;
+    img.className = "advancement-icon";
+    const textWrap = document.createElement("div");
+    textWrap.className = "advancement-text";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "advancement-title";
+    titleSpan.textContent = t("adv_unlocked", "Progrès réalisé !");
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "advancement-name";
+    nameSpan.textContent = t(adv.nameKey, t("lbl_achievement_fallback", "Succès"));
+    textWrap.appendChild(titleSpan);
+    textWrap.appendChild(nameSpan);
+    toast.appendChild(img);
+    toast.appendChild(textWrap);
     if (store.globalSettings.disableAnimations) {
         toast.style.animation = "none";
     }

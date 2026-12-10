@@ -614,3 +614,30 @@ pub fn assert_public_https_url(raw_url: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Async variant of [`assert_public_https_url`] that also resolves the hostname via DNS
+/// and rejects any resolved private, loopback, link-local, or reserved IP (DNS rebinding guard).
+pub async fn assert_public_https_url_resolved(raw_url: &str) -> Result<(), String> {
+    assert_public_https_url(raw_url)?;
+    let parsed = Url::parse(raw_url)
+        .map_err(|_| format!("URL invalide pour le téléchargement: {}", raw_url))?;
+    let host = parsed
+        .host_str()
+        .ok_or("Hôte manquant dans l'URL de téléchargement")?;
+    let clean_host = host.trim_matches(|c| c == '[' || c == ']');
+    if clean_host.parse::<std::net::IpAddr>().is_ok() {
+        return Ok(());
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    if let Ok(addrs) = tokio::net::lookup_host((clean_host, port)).await {
+        for addr in addrs {
+            if crate::ping::is_private_or_reserved_ip(addr.ip()) {
+                return Err(format!(
+                    "Hôte résolu vers une adresse IP privée/locale interdite (SSRF): {}",
+                    host
+                ));
+            }
+        }
+    }
+    Ok(())
+}

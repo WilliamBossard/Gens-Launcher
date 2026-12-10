@@ -1,8 +1,9 @@
-import { closeMicrosoftDeviceModal } from "../auth.js";
+import { appEvents } from "../events";
+import { closeMicrosoftDeviceModal } from "../auth";
 import { updateRPC } from "../discord";
 import { store } from "../store";
 import type { MinecraftInstance } from "../types/models";
-import { appendLog, escapeHTML, existsSafe, hideLoading, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t } from "../utils";
+import { appendLog, appendLogLine, appendSystemLogLine, copyToClipboard, escapeHTML, et, existsSafe, hideLoading, redactSensitiveString, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t } from "../utils";
 import {
     analyzeCrash,
     getCloudSettings,
@@ -14,7 +15,7 @@ import {
 import { launchInstance } from "./LaunchManager";
 import { appApi, fsUtils, gameApi, horizonApi, ipcOn, nbtUtils, pathUtils } from "../tauri/client";
 import { checkAchievement } from "../achievements";
-import { applyConsoleFilters, isConsoleAutoScrollPaused } from "../ui/console";
+import { applyConsoleFilters, hasActiveConsoleFilter, isConsoleAutoScrollPaused } from "../ui/console";
 import { abortAutoLaunch, openEditModal, renderUI, selectInstance } from "../ui/InstancesUI";
 import { downloadJavaAuto, scanJavaVersions } from "../ui/SettingsUI";
 
@@ -57,6 +58,7 @@ export function clearConsoleLogBuffer(): void {
 }
 
 export function setupLauncher(): void {
+    appEvents.on("ui:set-state", () => _setUIState());
     _updateLaunchButton = () => {
         const btn = document.getElementById("launch-btn") as HTMLButtonElement | null;
         if (!btn) return;
@@ -156,7 +158,7 @@ export function setupLauncher(): void {
             if (perc % 10 === 0 && perc !== lastLogPerc) {
                 lastLogPerc = perc;
                 if (document.getElementById("log-output")) {
-                    appendLog(`<div class="log-line u-s215">[SYSTEM] ${t("msg_dl", "Téléchargement :")} ${perc}%</div>`);
+                    appendLogLine(`[SYSTEM] ${t("msg_dl", "Téléchargement :")} ${perc}%`, "u-s215");
                 }
             }
         }
@@ -234,7 +236,9 @@ export function setupLauncher(): void {
                         if (logBuffer.length > 0) {
                             appendLog(logBuffer.join(""));
                             logBuffer = [];
-                            applyConsoleFilters();
+                            if (hasActiveConsoleFilter()) {
+                                applyConsoleFilters();
+                            }
                             if (!isConsoleAutoScrollPaused()) {
                                 const out = document.getElementById("log-output");
                                 if (out) out.scrollTop = out.scrollHeight;
@@ -376,12 +380,13 @@ export function setupLauncher(): void {
                 } catch (e: any) {
                     sysLog("Erreur relecture servers.dat après fermeture : " + e.message, true);
                 }
-                safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                await safeWriteJSONAsync(store.instanceFile, store.allInstances);
             }
-            if (!isAutoClose && store.selectedInstanceIdx === closedInstIndex) {
+            const currentClosedIdx = store.allInstances.findIndex((i: any) => i.name === instanceId);
+            if (!isAutoClose && currentClosedIdx !== -1 && store.selectedInstanceIdx === currentClosedIdx) {
                 if (document.getElementById("log-output")) {
                     const exitClass = code === 0 ? "log-success" : "log-error";
-                    appendLog(`<br><div class="log-line ${exitClass}">[SYSTEM] ${t("msg_game_stop", "Le jeu s'est arrêté")} (Code: ${code})</div><br>`);
+                    appendLog(`<br><div class="log-line ${exitClass}">[SYSTEM] ${et("msg_game_stop", "Le jeu s'est arrêté")} (Code: ${code})</div><br>`);
                 }
                 const statusEl = document.getElementById("status-text");
                 if (statusEl) statusEl.textContent = t("status_ready", "Prêt");
@@ -496,9 +501,35 @@ export function setupLauncher(): void {
                             actionHtml += `<br><button id="btn-crash-download-java" class="btn-primary u-s217">${btnText}</button>`;
                         }
                     }
+                    const safeCopyReportLabel = escapeHTML(t("btn_copy_anon_report", "Copier rapport anonymisé (Discord/GitHub)"));
+                    actionHtml += `<br><button id="btn-crash-copy-report" class="btn-secondary u-s217">${safeCopyReportLabel}</button>`;
                     const crashAction = document.getElementById("crash-action");
                     if (crashAction) {
                         crashAction.innerHTML = actionHtml;
+                        crashAction.querySelector("#btn-crash-copy-report")?.addEventListener("click", async () => {
+                            const tail = redactSensitiveString(String(store._currentCrashLog || ""))
+                                .split(/\r?\n/)
+                                .slice(-60)
+                                .join("\n");
+                            const report = [
+                                `**Gens Launcher Crash Report**`,
+                                `- **Instance**: ${closedInst?.name || instanceId} (${closedInst?.version || "?"} / ${closedInst?.loader || "vanilla"})`,
+                                `- **Exit Code**: ${code}`,
+                                `- **Cause**: ${analysis.cause || "Unknown"}`,
+                                `- **Action**: ${analysis.action || "None"}`,
+                                "",
+                                "```log",
+                                tail || "(no log)",
+                                "```",
+                            ].join("\n");
+                            const copied = await copyToClipboard(report);
+                            showToast(
+                                copied
+                                    ? t("msg_report_copied", "Rapport anonymisé prêt à coller sur Discord/GitHub !")
+                                    : t("msg_err_copy", "Erreur lors de la copie."),
+                                copied ? "success" : "error",
+                            );
+                        });
                         crashAction.querySelector("#btn-crash-disable-mod")?.addEventListener("click", async () => {
                             try {
                                 const instDir = path.join(store.instancesRoot, safeDir(instanceId));
@@ -707,8 +738,8 @@ export function setupLauncher(): void {
                 if (logOutput) logOutput.innerHTML = "";
                 resetLogLineCount();
             },
-            addSystemLog: (htmlMsg: string) => {
-                appendLog(`<div class="log-line log-sys">[SYSTEM] ${htmlMsg}</div>`);
+            addSystemLog: (msg: string) => {
+                appendSystemLogLine(msg);
             },
         };
 

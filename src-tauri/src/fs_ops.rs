@@ -2,8 +2,8 @@
 
 use crate::encoding::{base64_decode, base64_encode, hex_decode, hex_encode};
 use crate::sandbox::{
-    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, copy_dir_no_symlinks,
-    rename_with_retry, write_atomic,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox,
+    copy_dir_no_symlinks_guarded, rename_with_retry, write_atomic,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -172,6 +172,11 @@ pub fn fs_append_file(path_str: &str, data: &Value, enc_raw: Option<&str>) -> Va
         Ok(b) => b,
         Err(e) => return err(e, Some("EINVAL")),
     };
+    if let Ok(meta) = fs::symlink_metadata(&p)
+        && meta.file_type().is_symlink()
+    {
+        return err("Écriture sur lien symbolique bloquée.", Some("EACCES"));
+    }
     if let Some(parent) = p.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -254,13 +259,15 @@ pub fn fs_rm(path_str: &str, recursive: bool, force: bool) -> Value {
         Ok(p) => p,
         Err(e) => return err(e, Some("EACCES")),
     };
-    if !p.exists() {
+    let Ok(meta) = fs::symlink_metadata(&p) else {
         if force {
             return ok(Value::Null);
         }
         return err("Fichier ou dossier introuvable", Some("ENOENT"));
-    }
-    let res = if p.is_dir() {
+    };
+    let res = if meta.file_type().is_symlink() {
+        fs::remove_file(&p)
+    } else if meta.is_dir() {
         if recursive {
             fs::remove_dir_all(&p)
         } else {
@@ -310,6 +317,11 @@ pub fn fs_copy_file(src_str: &str, dst_str: &str) -> Value {
         Ok(p) => p,
         Err(e) => return err(e, Some("EACCES")),
     };
+    if let Ok(meta) = fs::symlink_metadata(&dst)
+        && meta.file_type().is_symlink()
+    {
+        return err("Copie vers un lien symbolique bloquée.", Some("EACCES"));
+    }
     if let Some(parent) = dst.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -336,8 +348,13 @@ pub fn fs_cp(src_str: &str, dst_str: &str) -> Value {
             Some("EACCES"),
         );
     }
+    if let Ok(meta) = fs::symlink_metadata(&dst)
+        && meta.file_type().is_symlink()
+    {
+        return err("Copie vers un lien symbolique bloquée.", Some("EACCES"));
+    }
     let res = if src.is_dir() {
-        copy_dir_no_symlinks(&src, &dst)
+        copy_dir_no_symlinks_guarded(&src, &dst)
     } else {
         fs::copy(&src, &dst).map(|_| ()).map_err(|e| e.to_string())
     };
@@ -687,20 +704,25 @@ pub fn list_instance_content(
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     }
 
+    let is_datapacks = subdir == "datapacks" || subdir.ends_with("/datapacks");
     let mut items: Vec<Value> = Vec::new();
     for entry in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
         let Ok(fname) = entry.file_name().into_string() else {
             continue;
         };
-        if !entry.path().is_file() {
-            continue;
-        }
-        let low = fname.to_lowercase();
-        let matches = extensions.iter().any(|ext| {
-            let e = ext.to_lowercase();
-            low.ends_with(&e) || low.ends_with(&format!("{}.disabled", e))
-        });
-        if matches {
+        let entry_path = entry.path();
+        if entry_path.is_file() {
+            let low = fname.to_lowercase();
+            let matches = extensions.iter().any(|ext| {
+                let e = ext.to_lowercase();
+                low.ends_with(&e) || low.ends_with(&format!("{}.disabled", e))
+            });
+            if matches {
+                let enabled = !low.ends_with(".disabled");
+                items.push(json!({ "fileName": fname, "enabled": enabled }));
+            }
+        } else if is_datapacks && entry_path.is_dir() && entry_path.join("pack.mcmeta").is_file() {
+            let low = fname.to_lowercase();
             let enabled = !low.ends_with(".disabled");
             items.push(json!({ "fileName": fname, "enabled": enabled }));
         }
@@ -735,8 +757,9 @@ pub fn toggle_instance_content(
     } else {
         format!("{}.disabled", safe_file)
     };
+    let is_datapacks = subdir == "datapacks" || subdir.ends_with("/datapacks");
     let dst = dir.join(dest_name);
-    if src != dst && src.is_file() {
+    if src != dst && (src.is_file() || (is_datapacks && src.is_dir())) {
         rename_with_retry(&src, &dst)?;
     }
     Ok(())
@@ -751,7 +774,12 @@ pub fn delete_instance_content(
     let safe_sub = validate_content_subdir(subdir)?;
     let safe_file = validate_content_filename(file_name)?;
     let inst_root = assert_renderer_write_sandbox(instance_dir, AccessMode::Delete)?;
+    let is_datapacks = subdir == "datapacks" || subdir.ends_with("/datapacks");
     let target = inst_root.join(safe_sub).join(safe_file);
+    if is_datapacks && target.is_dir() {
+        fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     if !target.is_file() {
         return Ok(false);
     }

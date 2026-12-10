@@ -77,17 +77,23 @@ pub async fn cmd_scan_java_versions(opts: Option<JavaScanOpts>) -> Result<Value,
 }
 
 #[tauri::command]
-pub fn cmd_get_still_running(state: State<'_, AppState>) -> Value {
-    json!(state.game.still_running())
+pub async fn cmd_get_still_running(state: State<'_, AppState>) -> Result<Value, String> {
+    let game = std::sync::Arc::clone(&state.game);
+    tokio::task::spawn_blocking(move || json!(game.still_running()))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn cmd_force_stop_game(
+pub async fn cmd_force_stop_game(
     app: AppHandle,
     state: State<'_, AppState>,
     instance_id: String,
-) -> Value {
-    state.game.force_stop(Some(&app), &instance_id)
+) -> Result<Value, String> {
+    let game = std::sync::Arc::clone(&state.game);
+    tokio::task::spawn_blocking(move || game.force_stop(Some(&app), &instance_id))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

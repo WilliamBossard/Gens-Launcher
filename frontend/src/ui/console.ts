@@ -11,13 +11,21 @@ export function isConsoleAutoScrollPaused(): boolean {
     return _consoleAutoScrollPaused;
 }
 
+export function hasActiveConsoleFilter(): boolean {
+    if (_consoleLogLevel !== "all") return true;
+    const filterInput = $("console-filter") as HTMLInputElement | null;
+    return Boolean(filterInput?.value);
+}
+
 export function applyConsoleFilters(): void {
     const filterInput = $("console-filter") as HTMLInputElement | null;
-    const filter = (filterInput?.value || "").toLowerCase();
+    const rawFilter = filterInput?.value || "";
+    const filter = rawFilter.toLowerCase();
     const logLines = document.querySelectorAll("#log-output .log-line");
     logLines.forEach((line) => {
-        const text = (line.textContent || "").toLowerCase();
-        const matchesText = !filter || text.includes(filter);
+        const text = line.textContent || "";
+        const lower = text.toLowerCase();
+        const matchesText = !filter || lower.includes(filter);
         let matchesLevel = true;
         if (_consoleLogLevel === "error") {
             matchesLevel = line.classList.contains("log-error");
@@ -26,7 +34,33 @@ export function applyConsoleFilters(): void {
         } else if (_consoleLogLevel === "info") {
             matchesLevel = !line.classList.contains("log-warn") && !line.classList.contains("log-error");
         }
-        line.classList.toggle("log-hidden", !(matchesText && matchesLevel));
+        const visible = matchesText && matchesLevel;
+        line.classList.toggle("log-hidden", !visible);
+
+        // Surlignage sûr des occurrences via nœuds DOM (sans innerHTML)
+        if (visible && filter && matchesText) {
+            const frag = document.createDocumentFragment();
+            let pos = 0;
+            let idx = lower.indexOf(filter, pos);
+            while (idx !== -1) {
+                if (idx > pos) {
+                    frag.appendChild(document.createTextNode(text.slice(pos, idx)));
+                }
+                const mark = document.createElement("mark");
+                mark.className = "console-highlight";
+                mark.textContent = text.slice(idx, idx + rawFilter.length);
+                frag.appendChild(mark);
+                pos = idx + rawFilter.length;
+                idx = lower.indexOf(filter, pos);
+            }
+            if (pos < text.length) {
+                frag.appendChild(document.createTextNode(text.slice(pos)));
+            }
+            line.textContent = "";
+            line.appendChild(frag);
+        } else if (!filter && line.querySelector(".console-highlight")) {
+            line.textContent = text;
+        }
     });
 }
 

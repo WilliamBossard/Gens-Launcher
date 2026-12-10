@@ -21,7 +21,7 @@ const DEFAULT_FW_SHA1: &str = "035a51fe6439792a61507630d89382f621da0f1f";
 const DEFAULT_FW_SIZE: u64 = 28679;
 
 pub(super) async fn resolve_forged_wrapped(
-    http: &Client,
+    _http: &Client,
     root: &Path,
     ver_number: &str,
     forge_jar: &Path,
@@ -38,7 +38,8 @@ pub(super) async fn resolve_forged_wrapped(
         .and_then(|v| v.as_str())
         .unwrap_or(DEFAULT_FW_BASE_URL);
     let fw_sha1 = opts
-        .pointer("/overrides/fw/sh1")
+        .pointer("/overrides/fw/sha1")
+        .or_else(|| opts.pointer("/overrides/fw/sh1"))
         .and_then(|v| v.as_str())
         .unwrap_or(DEFAULT_FW_SHA1);
     let fw_size = opts
@@ -69,10 +70,13 @@ pub(super) async fn resolve_forged_wrapped(
     }
 
     let phase = tokio::task::spawn_blocking(move || -> Result<ForgeZipPhase, String> {
+        let forge_jar_sha1 = crate::crypto::hash_file(&forge_jar_owned, "sha1").ok();
         if cached_path_clone.is_file()
             && let Ok(txt) = fs::read_to_string(&cached_path_clone)
             && let Ok(parsed) = serde_json::from_str::<Value>(&txt)
             && parsed.get("forgeWrapperVersion").and_then(|v| v.as_str()) == Some(&fw_version_owned)
+            && (forge_jar_sha1.is_none()
+                || parsed.get("forgeJarSha1").and_then(|v| v.as_str()) == forge_jar_sha1.as_deref())
         {
             let modern = is_modern_forge(&parsed);
             let inherits_1122 =
@@ -351,7 +355,11 @@ pub(super) async fn resolve_forged_wrapped(
                     .into_iter()
                     .map(|(idx, probe_url)| async move {
                         let is_404 = matches!(
-                            http.head(&probe_url).timeout(Duration::from_secs(8)).send().await,
+                            crate::network::no_redirect_client()
+                                .head(&probe_url)
+                                .timeout(Duration::from_secs(8))
+                                .send()
+                                .await,
                             Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND
                         );
                         (idx, is_404)
@@ -406,6 +414,14 @@ pub(super) async fn resolve_forged_wrapped(
             "forgeWrapperVersion".into(),
             Value::String(fw_version.to_string()),
         );
+    }
+
+    let forge_jar_hash = forge_jar.to_path_buf();
+    if let Ok(Ok(jar_sha1)) =
+        tokio::task::spawn_blocking(move || crate::crypto::hash_file(&forge_jar_hash, "sha1")).await
+        && let Some(obj) = doc.as_object_mut()
+    {
+        obj.insert("forgeJarSha1".into(), Value::String(jar_sha1));
     }
 
     if let Ok(pretty) = serde_json::to_string_pretty(&doc) {
@@ -516,8 +532,17 @@ pub async fn prepare_forge_installer(
         return Err(format!("Loader invalide: {}", loader));
     }
     let mc_ver = mc_version.trim();
+    if mc_ver.is_empty()
+        || mc_ver.contains("..")
+        || !mc_ver
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(format!("Version Minecraft invalide ({}).", mc_ver));
+    }
     let loader_ver = loader_version.trim();
     if loader_ver.is_empty()
+        || loader_ver.contains("..")
         || !loader_ver
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))

@@ -1,6 +1,8 @@
 import { updateRPC } from "../discord";
 import { writeInstanceMetaForCloud } from "../launch/launchCore";
 import { clearConsoleLogBuffer, resetLogLineCount, updateLaunchButton } from "../launch/launchUI";
+import { appEvents } from "../events";
+import { renderProgressiveList } from "./components/VirtualList";
 import { store } from "../store";
 import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, isPathInsideDir, isSafeIconDataUri, pathToFileUrl, resolveHorizonFilePath, safeDir, safeWriteJSONAsync, sameFolderSlug, sameFsPath, showCustomConfirm, showLoading, showToast, sysLog, t, yieldUI } from "../utils";
 import { getCachedScreenshot as _getCachedScreenshotImpl, invalidateScreenshotCache, sortSemverDesc } from "./instances/InstanceHelpers";
@@ -173,6 +175,8 @@ const getCachedScreenshot = (inst: any) => _getCachedScreenshotImpl(inst, store.
 export { invalidateScreenshotCache };
 
 export function setupInstances(): void {
+    appEvents.on("ui:render", () => _renderUI());
+    appEvents.on("launch:abort-auto", () => _abortAutoLaunch());
     const $ = (id: string): any => document.getElementById(id);
     const _loaderVersionsCache = new Map<string, { versions: string[]; expiresAt: number }>();
     const LOADER_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -206,31 +210,11 @@ export function setupInstances(): void {
             return cacheAndReturn(versions.sort(sortSemverDesc));
         }
         if (loader === "forge") {
-            try {
-                const res = await fetchFn("https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json");
-                if (res.ok) {
-                    const all = await res.json();
-                    const vers = all[mcVer] || [];
-                    if (vers.length > 0) return cacheAndReturn(vers.map((v: any) => v.split("-").pop()).sort(sortSemverDesc));
-                }
-            } catch (_) {
-                /* fallback to mirror below */
+            const res = await gameApi.fetchForgeVersions(mcVer);
+            if (res?.success && Array.isArray(res.versions) && res.versions.length > 0) {
+                return cacheAndReturn([...res.versions].sort(sortSemverDesc));
             }
-            try {
-                const mirrorRes = await fetchFn(`https://bmclapi2.bangbang93.com/forge/minecraft/${mcVer}`);
-                if (mirrorRes.ok) {
-                    const data = await mirrorRes.json();
-                    if (Array.isArray(data)) {
-                        return cacheAndReturn(
-                            data
-                                .map((item: any) => item.version)
-                                .filter(Boolean)
-                                .sort(sortSemverDesc),
-                        );
-                    }
-                }
-            } catch (_) {}
-            throw new Error(`Forge API introuvable pour MC ${mcVer}`);
+            throw new Error(res?.error || `Forge API introuvable pour MC ${mcVer}`);
         }
         if (loader === "neoforge") {
             const parts = mcVer.split(".");
@@ -529,6 +513,7 @@ export function setupInstances(): void {
         });
     };
 
+    let _editLoaderSeq = 0;
     _updateEditLoaderVersions = async () => {
         if (store.selectedInstanceIdx === null) return;
         const inst = store.allInstances[store.selectedInstanceIdx];
@@ -540,6 +525,7 @@ export function setupInstances(): void {
         if (!loaderSelect || !loaderVerSelect) return;
         const loader = loaderSelect.value;
         const mcVer = versionSelect ? versionSelect.value : inst?.version || "";
+        const seq = ++_editLoaderSeq;
         if (loader === "vanilla") {
             if (loaderVerContainer) loaderVerContainer.style.display = "none";
             return;
@@ -548,6 +534,7 @@ export function setupInstances(): void {
         loaderVerSelect.innerHTML = `<option>${t("msg_loading", "Chargement...")}</option>`;
         try {
             const versions = await fetchLoaderVersions(loader, mcVer);
+            if (seq !== _editLoaderSeq) return;
             loaderVerSelect.innerHTML = "";
             if (versions.length === 0) {
                 loaderVerSelect.innerHTML = `<option value="">${t("msg_no_loader_compat", "Incompatible avec cette version")}</option>`;
@@ -783,21 +770,30 @@ export function setupInstances(): void {
                             inst.backupLimit = parseInt($("edit-backup-limit").value, 10) || 5;
                             if ($("edit-disable-horizon")) inst.disableHorizon = $("edit-disable-horizon").checked;
                         }
-                        if (store.horizonActive && safeNewName !== safeOldName) {
-                            await writeInstanceMetaForCloud(inst);
-                            const uploadRes = await horizonApi.call(["--upload", safeNewName]);
-                            if (horizonOpFailed(uploadRes)) {
-                                showToast(
-                                    t(
-                                        "msg_err_cloud_rename_upload",
-                                        "Renommage local effectué, mais l'envoi Cloud a échoué : l'ancienne sauvegarde Cloud a été conservée.",
-                                    ),
-                                    "error",
-                                );
-                            } else {
-                                await horizonApi.call(["--sync", "--delete", safeOldName]);
-                                await horizonApi.renameInstance(safeOldName, safeNewName)
-                                    .catch(() => false);
+                        if (store.horizonActive && !inst.disableHorizon && safeNewName !== safeOldName) {
+                            const wasOnCloud =
+                                !Array.isArray(store._cloudInstances) ||
+                                store._cloudInstances.some((c: any) => sameFolderSlug(safeDir(c.name || ""), safeOldName));
+                            if (wasOnCloud) {
+                                void (async () => {
+                                    try {
+                                        await writeInstanceMetaForCloud(inst);
+                                        const uploadRes = await horizonApi.call(["--upload", safeNewName]);
+                                        if (horizonOpFailed(uploadRes)) {
+                                            showToast(
+                                                t(
+                                                    "msg_err_cloud_rename_upload",
+                                                    "Renommage local effectué, mais l'envoi Cloud a échoué : l'ancienne sauvegarde Cloud a été conservée.",
+                                                ),
+                                                "error",
+                                            );
+                                        } else {
+                                            await horizonApi.call(["--sync", "--delete", safeOldName]);
+                                            await horizonApi.renameInstance(safeOldName, safeNewName).catch(() => false);
+                                            horizonScheduleCloudRefresh();
+                                        }
+                                    } catch (_) {}
+                                })();
                             }
                         }
                     }
@@ -1211,14 +1207,22 @@ export function setupInstances(): void {
     };
 
     _dragInstanceStart = (e: any, idx: number) => {
-        e.dataTransfer.setData("instIdx", idx);
+        if (e.dataTransfer) {
+            e.dataTransfer.setData("text/plain", String(idx));
+            e.dataTransfer.effectAllowed = "move";
+        }
         store._isInternalDrag = true;
+        (store as any)._draggedInstIdx = idx;
     };
 
     _dropInstanceOnGroup = (e: any, targetGroup: string) => {
         e.preventDefault();
         e.stopPropagation();
-        const idx = parseInt(e.dataTransfer.getData("instIdx"), 10);
+        store._isInternalDrag = false;
+        const rawIdx = e.dataTransfer?.getData("text/plain");
+        const parsed = rawIdx ? parseInt(rawIdx, 10) : NaN;
+        const idx = !Number.isNaN(parsed) ? parsed : Number((store as any)._draggedInstIdx ?? NaN);
+        (store as any)._draggedInstIdx = null;
         if (!Number.isNaN(idx) && store.allInstances[idx]) {
             store.allInstances[idx].group = targetGroup;
             safeWriteJSONAsync(store.instanceFile, store.allInstances);
@@ -1341,24 +1345,112 @@ export function setupInstances(): void {
                 openContextMenu(e, idx);
             }
         });
+        const clearDragVisuals = () => {
+            container.querySelectorAll(".is-dragging").forEach((el) => el.classList.remove("is-dragging"));
+            container.querySelectorAll(".drag-over, .drag-over-above, .drag-over-below").forEach((el) => {
+                el.classList.remove("drag-over", "drag-over-above", "drag-over-below");
+            });
+            (store as any)._draggedGroupKey = null;
+        };
         container.addEventListener("dragstart", (e) => {
             const target = e.target as HTMLElement | null;
             const card = target?.closest(".instance-card") as HTMLElement | null;
             if (card) {
+                (store as any)._draggedGroupKey = null;
+                card.classList.add("is-dragging");
                 const idx = parseInt(card.dataset.index || "0", 10);
                 dragInstanceStart(e, idx);
+                return;
             }
-        });
-        container.addEventListener("dragover", (e) => {
-            const target = e.target as HTMLElement | null;
-            if (target?.closest(".category-header")) e.preventDefault();
-        });
-        container.addEventListener("drop", (e) => {
-            const target = e.target as HTMLElement | null;
             const header = target?.closest(".category-header") as HTMLElement | null;
             if (header) {
-                dropInstanceOnGroup(e, header.dataset.group || "");
+                const groupKey = header.dataset.group ?? "";
+                (store as any)._draggedGroupKey = groupKey;
+                store._isInternalDrag = true;
+                header.classList.add("is-dragging");
+                if (e.dataTransfer) {
+                    e.dataTransfer.setData("text/category", groupKey);
+                    e.dataTransfer.effectAllowed = "move";
+                }
             }
+        });
+        container.addEventListener("dragend", () => {
+            store._isInternalDrag = false;
+            clearDragVisuals();
+        });
+        container.addEventListener("dragover", (e) => {
+            if (!store._isInternalDrag) return;
+            const target = e.target as HTMLElement | null;
+            const header = target?.closest(".category-header") as HTMLElement | null;
+            const grid = target?.closest(".instances-grid") as HTMLElement | null;
+            const prev = grid?.previousElementSibling as HTMLElement | null;
+            const groupHeader = header || (prev?.classList.contains("category-header") ? prev : null);
+            if (!groupHeader) return;
+
+            const draggedGroup = (store as any)._draggedGroupKey;
+            if (draggedGroup !== null && draggedGroup !== undefined) {
+                const targetGroup = groupHeader.dataset.group ?? "";
+                if (targetGroup === draggedGroup) return;
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+                const rect = groupHeader.getBoundingClientRect();
+                const isAbove = header ? e.clientY < rect.top + rect.height / 2 : false;
+                container.querySelectorAll(".drag-over-above, .drag-over-below").forEach((el) => {
+                    el.classList.remove("drag-over-above", "drag-over-below");
+                });
+                groupHeader.classList.add(isAbove ? "drag-over-above" : "drag-over-below");
+                return;
+            }
+
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+            if (!groupHeader.classList.contains("drag-over")) {
+                container.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+                groupHeader.classList.add("drag-over");
+                const groupGrid = groupHeader.nextElementSibling as HTMLElement | null;
+                if (groupGrid?.classList.contains("instances-grid")) {
+                    groupGrid.classList.add("drag-over");
+                }
+            }
+        });
+        container.addEventListener("drop", (e) => {
+            if (!store._isInternalDrag) return;
+            const target = e.target as HTMLElement | null;
+            const header = target?.closest(".category-header") as HTMLElement | null;
+            const grid = target?.closest(".instances-grid") as HTMLElement | null;
+            const prev = grid?.previousElementSibling as HTMLElement | null;
+            const groupHeader = header || (prev?.classList.contains("category-header") ? prev : null);
+            const draggedGroup = (store as any)._draggedGroupKey;
+            const rect = groupHeader?.getBoundingClientRect();
+            const isAbove = header && rect ? e.clientY < rect.top + rect.height / 2 : false;
+            clearDragVisuals();
+            store._isInternalDrag = false;
+            if (!groupHeader) return;
+
+            if (draggedGroup !== null && draggedGroup !== undefined) {
+                e.preventDefault();
+                e.stopPropagation();
+                const targetGroup = groupHeader.dataset.group ?? "";
+                if (targetGroup !== draggedGroup) {
+                    const currentOrder = Array.from(container.querySelectorAll<HTMLElement>(".category-header")).map(
+                        (h) => h.dataset.group ?? "",
+                    );
+                    const filtered = currentOrder.filter((g) => g !== draggedGroup);
+                    const targetIdx = filtered.indexOf(targetGroup);
+                    if (targetIdx !== -1) {
+                        filtered.splice(isAbove ? targetIdx : targetIdx + 1, 0, draggedGroup);
+                    } else {
+                        filtered.push(draggedGroup);
+                    }
+                    store.globalSettings.groupOrder = filtered;
+                    safeWriteJSONAsync(store.settingsFile, store.globalSettings);
+                    renderUI();
+                }
+                return;
+            }
+
+            const targetGroup = groupHeader.dataset.group ?? "";
+            dropInstanceOnGroup(e, targetGroup);
         });
         container.addEventListener("keydown", (e) => {
             const card = (e.target as HTMLElement | null)?.closest(".instance-card") as HTMLElement | null;
@@ -1435,8 +1527,21 @@ export function setupInstances(): void {
                 }
             });
         }
-        const renderKey = Object.entries(groups)
-            .map(([g, list]) => `${g}:${list.map((it) => `${it.originalIndex}|${it.name}|${it.version}|${it.loader}|${it._cachedIconSrc || ""}|${it._hasDesktopShortcut ? 1 : 0}`).join(",")}`)
+        const savedOrder = Array.isArray(store.globalSettings.groupOrder) ? store.globalSettings.groupOrder : [];
+        const groupEntries = Object.keys(groups).map((g) => ({
+            label: g,
+            safeGroup: g === defaultGroup ? "" : g,
+        }));
+        groupEntries.sort((a, b) => {
+            const ia = savedOrder.indexOf(a.safeGroup);
+            const ib = savedOrder.indexOf(b.safeGroup);
+            if (ia === -1 && ib === -1) return 0;
+            if (ia === -1) return 1;
+            if (ib === -1) return -1;
+            return ia - ib;
+        });
+        const renderKey = groupEntries
+            .map(({ label: g }) => `${g}:${groups[g].map((it) => `${it.originalIndex}|${it.name}|${it.version}|${it.loader}|${it._cachedIconSrc || ""}|${it._hasDesktopShortcut ? 1 : 0}`).join(",")}`)
             .join(";");
         if (container.dataset.renderKey === renderKey && container.querySelector(".instance-card")) {
             const isAnyRunning = store.activeInstances.size > 0;
@@ -1470,50 +1575,40 @@ export function setupInstances(): void {
         container.dataset.renderKey = renderKey;
         container.innerHTML = "";
 
-        let fullHtml = "";
-        for (const g in groups) {
-            const safeGroup = g === defaultGroup ? "" : g;
-            const escapedGroupAttr = escapeHTML(safeGroup);
-            const isCollapsed = Boolean(store.globalSettings.collapsedGroups?.[safeGroup]);
-            let html = `<div class="category-header category-header-flex"
-                data-group="${escapedGroupAttr}"
-            >
-                <span>${escapeHTML(g)} (${groups[g].length})</span>
-                <span class="cat-arrow${isCollapsed ? " is-collapsed" : ""}">▼</span>
-            </div>`;
-            html += `<div class="instances-grid${isCollapsed ? " is-hidden" : ""}">`;
-            groups[g].forEach((inst) => {
-                const isActive = store.selectedInstanceIdx === inst.originalIndex ? "active" : "";
-                const isPhantom = inst.version === "...";
-                const phantomClass = isPhantom ? "is-phantom" : "";
-                const isAnyRunning = store.activeInstances.size > 0;
-                const isRunning = store.activeInstances.has(inst.name);
-                const isLockedByMulti = isAnyRunning && !isRunning && !store.globalSettings.multiInstance;
-                const lockedClass = isLockedByMulti ? "is-locked" : "";
-                const fallbackIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
+        const fragment = document.createDocumentFragment();
+        const buildCardEl = (inst: any): HTMLElement => {
+            const isActive = store.selectedInstanceIdx === inst.originalIndex ? "active" : "";
+            const isPhantom = inst.version === "...";
+            const phantomClass = isPhantom ? "is-phantom" : "";
+            const isAnyRunning = store.activeInstances.size > 0;
+            const isRunning = store.activeInstances.has(inst.name);
+            const isLockedByMulti = isAnyRunning && !isRunning && !store.globalSettings.multiInstance;
+            const lockedClass = isLockedByMulti ? "is-locked" : "";
+            const fallbackIcon = (store.defaultIcons as any)[inst.loader] || store.defaultIcons.vanilla;
 
-                const isSafeRemoteOrAsset = (src: string) =>
-                    src.startsWith("https://") ||
-                    src.startsWith("asset://") ||
-                    src.startsWith("http://asset.localhost/") ||
-                    src.startsWith("https://asset.localhost/");
-                const rawIconSrc =
-                    inst._cachedIconSrc && isSafeIconDataUri(inst._cachedIconSrc)
-                        ? inst._cachedIconSrc
-                        : inst._cachedIconSrc && isSafeRemoteOrAsset(inst._cachedIconSrc)
-                          ? inst._cachedIconSrc
-                          : fallbackIcon;
-                const iconSrc = escapeHTML(rawIconSrc);
-                const safeName = escapeHTML(inst.name);
-                const safeVersion = escapeHTML(inst.version);
-                const safeLoader = escapeHTML(inst.loader);
-                const runningBadge = isRunning ? `<div class="u-s249">${escapeHTML(t("lbl_running", "En cours"))}</div>` : "";
-                const shortcutBadge = inst._hasDesktopShortcut
-                    ? `<div class="shortcut-badge u-s250" title="Raccourci bureau créé">
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
-                       </div>`
-                    : "";
-                html += `
+            const isSafeRemoteOrAsset = (src: string) =>
+                src.startsWith("https://") ||
+                src.startsWith("asset://") ||
+                src.startsWith("http://asset.localhost/") ||
+                src.startsWith("https://asset.localhost/");
+            const rawIconSrc =
+                inst._cachedIconSrc && isSafeIconDataUri(inst._cachedIconSrc)
+                    ? inst._cachedIconSrc
+                    : inst._cachedIconSrc && isSafeRemoteOrAsset(inst._cachedIconSrc)
+                      ? inst._cachedIconSrc
+                      : fallbackIcon;
+            const iconSrc = escapeHTML(rawIconSrc);
+            const safeName = escapeHTML(inst.name);
+            const safeVersion = escapeHTML(inst.version);
+            const safeLoader = escapeHTML(inst.loader);
+            const runningBadge = isRunning ? `<div class="u-s249">${escapeHTML(t("lbl_running", "En cours"))}</div>` : "";
+            const shortcutBadge = inst._hasDesktopShortcut
+                ? `<div class="shortcut-badge u-s250" title="Raccourci bureau créé">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+                   </div>`
+                : "";
+            const tpl = document.createElement("template");
+            tpl.innerHTML = `
                 <div class="instance-card instance-card-rel ${isActive} ${phantomClass} ${lockedClass}"
                     role="button"
                     tabindex="0"
@@ -1528,15 +1623,33 @@ export function setupInstances(): void {
                     </div>
                     ${runningBadge}
                     ${shortcutBadge}
-                    <img src="${iconSrc}" class="instance-icon" data-fallback="${escapeHTML(fallbackIcon)}">
+                    <img src="${iconSrc}" class="instance-icon" draggable="false" data-fallback="${escapeHTML(fallbackIcon)}">
                     <div class="instance-name">${safeName}</div>
                     <div class="instance-version u-s251">${isPhantom ? escapeHTML(t("lbl_restoring", "Restauration...")) : safeVersion + " (" + safeLoader + ")"}</div>
                 </div>`;
-            });
-            html += "</div>";
-            fullHtml += html;
+            return tpl.content.firstElementChild as HTMLElement;
+        };
+
+        const groupGrids: Array<{ gridEl: HTMLElement; items: any[] }> = [];
+        for (const { label: g, safeGroup } of groupEntries) {
+            const isCollapsed = Boolean(store.globalSettings.collapsedGroups?.[safeGroup]);
+            const headerEl = document.createElement("div");
+            headerEl.className = "category-header category-header-flex";
+            headerEl.draggable = true;
+            headerEl.dataset.group = safeGroup;
+            headerEl.innerHTML = `<span>${escapeHTML(g)} (${groups[g].length})</span><span class="cat-arrow${isCollapsed ? " is-collapsed" : ""}">▼</span>`;
+            fragment.appendChild(headerEl);
+
+            const gridEl = document.createElement("div");
+            gridEl.className = `instances-grid${isCollapsed ? " is-hidden" : ""}`;
+            fragment.appendChild(gridEl);
+            groupGrids.push({ gridEl, items: groups[g] });
         }
-        container.innerHTML = fullHtml;
+        container.innerHTML = "";
+        container.appendChild(fragment);
+        for (const { gridEl, items } of groupGrids) {
+            renderProgressiveList(gridEl, items, (inst) => buildCardEl(inst), { batchSize: 30 });
+        }
         if (store.allInstances.length > 0) {
             const recent = [...store.allInstances].sort((a, b) => (Number(b.lastPlayed) || 0) - (Number(a.lastPlayed) || 0)).slice(0, 3);
             const jumpKey = recent.map((i) => i.name).join("\0");
@@ -1566,12 +1679,53 @@ export function setupInstances(): void {
         if (tabId === "tab-servers" && renderServersManager) renderServersManager();
         if (tabId === "tab-logs") {
             const sel = document.getElementById("edit-log-config-select") as HTMLSelectElement | null;
+            const searchEl = document.getElementById("edit-log-config-search") as HTMLInputElement | null;
+            const refreshBtn = document.getElementById("btn-refresh-log-config") as HTMLButtonElement | null;
             const viewer = document.getElementById("edit-log-config-viewer") as HTMLTextAreaElement | null;
             const saveBtn = document.getElementById("btn-save-log-config") as HTMLButtonElement | null;
             const inst = store.selectedInstanceIdx !== null ? store.allInstances[store.selectedInstanceIdx] : null;
             if (sel && viewer && inst) {
                 const instDir = path.join(store.instancesRoot, safeDir(inst.name));
-                (async () => {
+                let rawContent = "";
+                const applyFilter = () => {
+                    const q = (searchEl?.value || "").trim().toLowerCase();
+                    if (!q) {
+                        viewer.value = rawContent;
+                        return;
+                    }
+                    viewer.value = rawContent
+                        .split(/\r?\n/)
+                        .filter((line) => line.toLowerCase().includes(q))
+                        .join("\n");
+                };
+                const loadSelected = async () => {
+                    const chosen = sel.value;
+                    if (!chosen) {
+                        rawContent = "";
+                        viewer.value = "";
+                        if (saveBtn) saveBtn.classList.add("is-hidden");
+                        return;
+                    }
+                    const full = path.join(instDir, chosen);
+                    const txt = await fs.promises.readFile(full, "utf-8").catch(() => "");
+                    rawContent = txt.length > 100000 ? txt.slice(-100000) : txt;
+                    const isEditable = chosen === "options.txt";
+                    viewer.readOnly = !isEditable;
+                    if (saveBtn) saveBtn.classList.toggle("is-hidden", !isEditable);
+                    if (searchEl) {
+                        searchEl.classList.toggle("is-hidden", isEditable);
+                        searchEl.placeholder = t("ph_filter_logs", "Filtrer les logs...");
+                    }
+                    if (isEditable) {
+                        viewer.value = rawContent;
+                        viewer.scrollTop = 0;
+                    } else {
+                        applyFilter();
+                        viewer.scrollTop = viewer.scrollHeight;
+                    }
+                };
+                const refreshList = async () => {
+                    const prev = sel.value;
                     const files: string[] = [];
                     if (await existsSafe(path.join(instDir, "options.txt"))) files.push("options.txt");
                     for (const sub of ["logs", "crash-reports"]) {
@@ -1583,31 +1737,26 @@ export function setupInstances(): void {
                                 .forEach((f: string) => files.push(`${sub}/${f}`));
                         }
                     }
-                    sel.innerHTML = files.map((f) => `<option value="${escapeHTML(f)}">${escapeHTML(f)}</option>`).join("");
-                    const loadSelected = async () => {
-                        const chosen = sel.value;
-                        if (!chosen) {
-                            viewer.value = "";
-                            if (saveBtn) saveBtn.classList.add("is-hidden");
-                            return;
-                        }
-                        const full = path.join(instDir, chosen);
-                        const txt = await fs.promises.readFile(full, "utf-8").catch(() => "");
-                        viewer.value = txt.length > 100000 ? txt.slice(-100000) : txt;
-                        const isEditable = chosen === "options.txt";
-                        viewer.readOnly = !isEditable;
-                        if (saveBtn) saveBtn.classList.toggle("is-hidden", !isEditable);
-                    };
-                    sel.onchange = loadSelected;
-                    if (saveBtn) {
-                        saveBtn.onclick = async () => {
-                            if (sel.value !== "options.txt") return;
-                            await fs.promises.writeFile(path.join(instDir, "options.txt"), viewer.value);
-                            showToast(t("msg_saved", "Enregistré !"), "success");
-                        };
+                    if (files.length === 0) {
+                        sel.innerHTML = `<option value="">${escapeHTML(t("msg_no_results", "Aucun résultat."))}</option>`;
+                    } else {
+                        sel.innerHTML = files.map((f) => `<option value="${escapeHTML(f)}">${escapeHTML(f)}</option>`).join("");
+                        if (prev && files.includes(prev)) sel.value = prev;
                     }
                     await loadSelected();
-                })();
+                };
+                sel.onchange = loadSelected;
+                if (searchEl) searchEl.oninput = applyFilter;
+                if (refreshBtn) refreshBtn.onclick = refreshList;
+                if (saveBtn) {
+                    saveBtn.onclick = async () => {
+                        if (sel.value !== "options.txt") return;
+                        rawContent = viewer.value;
+                        await fs.promises.writeFile(path.join(instDir, "options.txt"), rawContent);
+                        showToast(t("msg_saved", "Enregistré !"), "success");
+                    };
+                }
+                refreshList();
             }
         }
     };
@@ -1682,24 +1831,22 @@ export function setupInstances(): void {
         if (dropOverlay) dropOverlay.style.display = "none";
         if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return;
         const files = e.dataTransfer.files;
-        if (files.length === 1) {
-            const f0path = getFilePath(files[0]);
-            if (f0path.endsWith(".zip") || f0path.endsWith(".mrpack")) {
-                const nameLower = files[0].name.toLowerCase();
-                if (
+        const isEditModalOpen = $("modal-edit")?.style.display === "flex";
+        if (files.length === 1 && !isEditModalOpen) {
+            const nameLower = files[0].name.toLowerCase();
+            if (nameLower.endsWith(".mrpack") || (nameLower.endsWith(".zip") &&
                     !nameLower.includes("shader") &&
                     !nameLower.includes("bsl") &&
                     !nameLower.includes("complementary") &&
                     !nameLower.includes("ptgi") &&
                     !nameLower.includes("iris") &&
                     !nameLower.includes("seus")
-                ) {
+                )) {
                     const tempInput: any = { files: [files[0]], value: "" };
                     if (handleImport) {
                         handleImport(tempInput);
                         return;
                     }
-                }
             }
         }
         if (store.selectedInstanceIdx === null) {
@@ -1717,19 +1864,34 @@ export function setupInstances(): void {
             try {
                 if (ext === ".jar" || ext === ".zip") {
                     const nameLower = safeDropName.toLowerCase();
+                    const isShadersTab = $("modal-edit")?.style.display === "flex" && $("tab-shaders")?.classList.contains("active");
+                    const isRpTab = $("modal-edit")?.style.display === "flex" && $("tab-resourcepacks")?.classList.contains("active");
                     const subFolder =
                         ext === ".jar"
                             ? "mods"
-                            : nameLower.includes("shader") ||
+                            : isShadersTab ||
+                                nameLower.includes("shader") ||
                                 nameLower.includes("bsl") ||
                                 nameLower.includes("complementary") ||
                                 nameLower.includes("ptgi") ||
                                 nameLower.includes("iris") ||
                                 nameLower.includes("seus")
                               ? "shaderpacks"
-                              : "resourcepacks";
+                              : isRpTab || ext === ".zip"
+                                ? "resourcepacks"
+                                : "resourcepacks";
                     const relSubDir = path.join("instances", safeDir(inst.name), subFolder);
-                    const cpRes = await copyFileToSandbox(filePath, safeDropName, relSubDir);
+                    let cpRes: any = null;
+                    if (filePath) {
+                        cpRes = await copyFileToSandbox(filePath, safeDropName, relSubDir);
+                    } else {
+                        const ab = await file.arrayBuffer();
+                        const bytes = new Uint8Array(ab);
+                        const destFile = path.join(store.instancesRoot, safeDir(inst.name), subFolder, safeDropName);
+                        await fsUtils.mkdir(path.dirname(destFile), { recursive: true }).catch(() => {});
+                        await fsUtils.writeFile(destFile, bytes);
+                        cpRes = { success: true };
+                    }
                     if (cpRes?.success) {
                         added++;
                     }
@@ -1806,12 +1968,17 @@ export function setupInstances(): void {
                     appApi.overlayReady();
                 });
                 selectInstance(idx);
-                setTimeout(() => {
-                    $("launch-btn").click();
+                if (autoLaunchTimer) clearTimeout(autoLaunchTimer);
+                autoLaunchTimer = setTimeout(() => {
+                    autoLaunchTimer = null;
+                    if (store._isAutoLaunch) {
+                        $("launch-btn").click();
+                    }
                 }, 500);
             }
         };
 
+        let autoLaunchTimer: ReturnType<typeof setTimeout> | null = null;
         ipcOn("trigger-auto-launch", (instName: string) => {
             if (!store._isStorageLoaded) {
                 store._pendingAutoLaunch = instName;
@@ -1821,6 +1988,10 @@ export function setupInstances(): void {
         });
 
         _abortAutoLaunch = () => {
+            if (autoLaunchTimer) {
+                clearTimeout(autoLaunchTimer);
+                autoLaunchTimer = null;
+            }
             if (store._isAutoLaunch) {
                 store._isAutoLaunch = false;
                 const status = $("status-text");
@@ -1885,15 +2056,18 @@ export function setupInstances(): void {
             if (deleteShortcutItem) deleteShortcutItem.style.display = hasShortcut ? "flex" : "none";
             if (hasShortcut) {
                 const safeShortcutName = inst.name.replace(/[<>:"/\\|?*\r\n\0'"`;$]/g, "").trim().substring(0, 100);
-                appApi.checkShortcutExists(safeShortcutName).then((exists: boolean) => {
-                    if (exists === false && inst._hasDesktopShortcut) {
-                        inst._hasDesktopShortcut = false;
-                        safeWriteJSONAsync(store.instanceFile, store.allInstances);
-                        if (createShortcutItem) createShortcutItem.style.display = "flex";
-                        if (deleteShortcutItem) deleteShortcutItem.style.display = "none";
-                        renderUI();
-                    }
-                });
+                appApi
+                    .checkShortcutExists(safeShortcutName)
+                    .then((exists: boolean) => {
+                        if (exists === false && inst._hasDesktopShortcut) {
+                            inst._hasDesktopShortcut = false;
+                            safeWriteJSONAsync(store.instanceFile, store.allInstances);
+                            if (createShortcutItem) createShortcutItem.style.display = "flex";
+                            if (deleteShortcutItem) deleteShortcutItem.style.display = "none";
+                            renderUI();
+                        }
+                    })
+                    .catch(() => {});
             }
         }
         menu.style.display = "flex";
@@ -1934,24 +2108,28 @@ export function setupInstances(): void {
         const instFolder = pathUtils.join(store.instancesRoot, safeDir(inst.name));
         const pngPath = pathUtils.join(instFolder, "icon.png");
         if (await fsUtils.exists(pngPath)) {
-            return "file:///" + encodeURI(pngPath.replace(/\\/g, "/"));
+            return pngPath;
         }
         const rawIcon = typeof inst.icon === "string" ? inst.icon : "";
         let safeCustomIcon: string | null = null;
         if (rawIcon) {
             if (isSafeIconDataUri(rawIcon)) {
                 if (!rawIcon.startsWith("data:image/svg+xml")) {
-                    return rawIcon;
+                    safeCustomIcon = rawIcon;
+                } else {
+                    safeCustomIcon = rawIcon;
                 }
-                safeCustomIcon = rawIcon;
-            } else if (rawIcon.startsWith("file:///")) {
+            } else if (rawIcon.startsWith("file:///") || rawIcon.startsWith("asset://") || rawIcon.startsWith("http://asset.localhost/") || rawIcon.startsWith("https://asset.localhost/")) {
                 try {
-                    let decodedPath = decodeURIComponent(rawIcon.slice("file:///".length));
+                    const rawUrlPath = rawIcon.startsWith("file:///")
+                        ? rawIcon.slice("file:///".length)
+                        : rawIcon.replace(/^https?:\/\/asset\.localhost\/|^asset:\/\//i, "");
+                    let decodedPath = decodeURIComponent(rawUrlPath).split("?")[0];
                     if (!/^[A-Za-z]:/.test(decodedPath) && !decodedPath.startsWith("/")) {
                         decodedPath = "/" + decodedPath;
                     }
-                    if (store.dataDir && isPathInsideDir(decodedPath, store.dataDir)) {
-                        return rawIcon;
+                    if (store.dataDir && isPathInsideDir(decodedPath, store.dataDir) && (await fsUtils.exists(decodedPath))) {
+                        return decodedPath;
                     }
                 } catch (_) {}
             }
@@ -1973,7 +2151,7 @@ export function setupInstances(): void {
                 try {
                     const buffer = Uint8Array.from(atob(base64Png), (c) => c.charCodeAt(0));
                     await fsUtils.writeFile(pngPath, buffer);
-                    resolve("file:///" + encodeURI(pngPath.replace(/\\/g, "/")));
+                    resolve(pngPath);
                 } catch (_) {
                     resolve(null);
                 }

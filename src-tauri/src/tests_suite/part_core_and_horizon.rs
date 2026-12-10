@@ -802,35 +802,36 @@ fn test_public_https_and_redirect_guards() {
 
 #[test]
 fn test_phase1_security_and_unicode_redaction_guards() {
-    let data_dir = sandbox::safe_data_dir();
-    assert!(
-        sandbox::assert_renderer_path_allowed(
-            &data_dir.join("updates").join("setup.exe"),
-            sandbox::AccessMode::Write
-        )
-        .is_err()
-    );
-    assert!(
-        sandbox::assert_renderer_path_allowed(
-            &data_dir.join("updates").join("setup.exe"),
-            sandbox::AccessMode::Delete
-        )
-        .is_err()
-    );
-    assert!(
-        sandbox::assert_renderer_path_allowed(
-            &data_dir.join("bin").join("token_google.json"),
-            sandbox::AccessMode::Read
-        )
-        .is_err()
-    );
-    assert!(
-        sandbox::assert_renderer_path_allowed(
-            &data_dir.join("bin").join(".machine_id"),
-            sandbox::AccessMode::Read
-        )
-        .is_err()
-    );
+    with_temp_sandbox(|data_dir| {
+        assert!(
+            sandbox::assert_renderer_path_allowed(
+                &data_dir.join("updates").join("setup.exe"),
+                sandbox::AccessMode::Write
+            )
+            .is_err()
+        );
+        assert!(
+            sandbox::assert_renderer_path_allowed(
+                &data_dir.join("updates").join("setup.exe"),
+                sandbox::AccessMode::Delete
+            )
+            .is_err()
+        );
+        assert!(
+            sandbox::assert_renderer_path_allowed(
+                &data_dir.join("bin").join("token_google.json"),
+                sandbox::AccessMode::Read
+            )
+            .is_err()
+        );
+        assert!(
+            sandbox::assert_renderer_path_allowed(
+                &data_dir.join("bin").join(".machine_id"),
+                sandbox::AccessMode::Read
+            )
+            .is_err()
+        );
+    });
 
     // Unicode characters whose lowercase expands/shrinks UTF-8 byte length must never panic
     let sample = "İstanbul C:\\Users\\Alice\\AppData\\Gens K Suspected mod: ExampleMod (1.0)";

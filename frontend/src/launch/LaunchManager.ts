@@ -1,7 +1,8 @@
+import { appEvents } from "../events";
 import { updateRPC } from "../discord";
 import { store } from "../store";
 import { showE2EKeyPromptModal } from "../ui/ModalManager";
-import { escapeHTML, existsSafe, safeDir, safeWriteJSONAsync, sysLog, t, yieldUI } from "../utils";
+import { existsSafe, safeDir, safeWriteJSONAsync, sameFolderSlug, showToast, sysLog, t, yieldUI } from "../utils";
 import { authApi, fsUtils, gameApi, getBootInfo, horizonApi, instanceApi, ipcOn, javaApi, modApi, osUtils, pathUtils, writeSecureJson } from "../tauri/client";
 import { renderAccountManager, updateAccountDropdown } from "../ui/AccountUI";
 import { horizonOpFailed } from "../ui/cloudActions";
@@ -76,7 +77,12 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                 sysLog(`[HORIZON] Sync ignorée pour "${inst.name}" (désactivée).`);
             } else if (cloudPrefs.autoSync) {
                 const horizonStatus = await horizonApi.checkStatus() as any;
-                if (horizonStatus.installed && horizonStatus.linked) {
+                const isOnCloud =
+                    !Array.isArray(store._cloudInstances) ||
+                    store._cloudInstances.some((c: any) =>
+                        sameFolderSlug(safeDir(c.name || ""), safeDir(inst.name)),
+                    );
+                if (horizonStatus.installed && horizonStatus.linked && isOnCloud) {
                     const preSyncSnapshot = {
                         version: inst.version,
                         loader: inst.loader,
@@ -103,9 +109,14 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
                     }
                     if (horizonOpFailed(syncRes)) {
                         const lastJson = syncRes?.lastJson as any;
-                        const errMsg = lastJson?.message || `Code ${syncRes?.exitCode ?? "?"}`;
-                        sysLog(`[HORIZON] Avertissement sync avant lancement : ${errMsg}`, true);
-                        if (ui.showToast) ui.showToast(t("msg_warn_cloud_sync", "Synchronisation Cloud incomplète : lancement avec les fichiers locaux."), "warn");
+                        const errMsg = String(lastJson?.message || `Code ${syncRes?.exitCode ?? "?"}`);
+                        const isNotOnCloudYet =
+                            errCode === "NOT_FOUND" ||
+                            /not found|introuvable|no such/i.test(errMsg);
+                        if (!isNotOnCloudYet) {
+                            sysLog(`[HORIZON] Avertissement sync avant lancement : ${errMsg}`, true);
+                            if (ui.showToast) ui.showToast(t("msg_warn_cloud_sync", "Synchronisation Cloud incomplète : lancement avec les fichiers locaux."), "warn");
+                        }
                     } else {
                         sysLog("[HORIZON] Synchronisation terminée.");
                     }
@@ -140,7 +151,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             sysLog("Erreur création fichier log jeu: " + e.message, true);
         }
 
-        if (ui.addSystemLog) ui.addSystemLog(`${t("msg_launching", "Lancement de ")}${escapeHTML(inst.name)}...`);
+        if (ui.addSystemLog) ui.addSystemLog(`${t("msg_launching", "Lancement de ")}${inst.name}...`);
 
         try {
             const injected = await instanceApi.injectDefaultFiles(instancePath, false, false);
@@ -740,7 +751,18 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             opts.quickPlay = extraOpts.quickPlay;
         }
         sysLog("Démarrage du processus MCLC...");
-        gameApi.launch(opts);
+        gameApi.launch(opts).catch((err: any) => {
+            const msg = err?.message || String(err);
+            sysLog(`Erreur lancement jeu : ${msg}`, true);
+            store.activeInstances.delete(inst.name);
+            if (store.primaryRpcInstance === inst.name) {
+                store.primaryRpcInstance = store.activeInstances.size > 0 ? Array.from(store.activeInstances)[0] : null;
+                updateRPC(null);
+            }
+            appEvents.emit("ui:set-state");
+            appEvents.emit("ui:render");
+            showToast(`Erreur lancement : ${msg}`, "error");
+        });
     } finally {
         _launchingInstances.delete(inst.name);
     }

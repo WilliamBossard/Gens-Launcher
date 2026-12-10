@@ -1,28 +1,3 @@
-// Keep these channel lists in sync with preload.js (vérifié par tests/ipc-channels.test.js).
-export const SEND_CHANNELS = [
-  "set-auto-download", "set-offline-mode", "download-update", "hide-window",
-  "minimize-window", "show-window", "restore-main-window", "restart_app", "relaunch-app",
-  "update-jump-list", "launch-game", "update-discord", "cancel-login-microsoft",
-  "set-taskbar-progress", "overlay-ready", "quit-app", "confirm-update"
-] as const;
-
-export const INVOKE_CHANNELS = [
-  "ping-server", "login-microsoft", "refresh-microsoft", "get-horizon-settings",
-  "save-horizon-settings", "check-horizon-status", "call-horizon", "install-horizon", "horizon:disconnect", "horizon:set-e2e-key", "horizon:get-e2e-key",
-  "check-java", "scan-java-versions", "java:install-adoptium", "java:delete", "fetch-curseforge", "fetch-mojang-profile",
-  "fetch-mojang-raw-skin", "extract-tar", "get-still-running", "force-stop-game",
-  "check-for-updates", "check-shortcut-exists", "delete-desktop-shortcut",
-  "create-desktop-shortcut", "compress-folder", "read-zip-text", "read-zip-text-batch", "extract-zip",
-  "search-modrinth", "check-mod-updates", "upload-mojang-skin", "reconnect-discord", "download-file-stream", "download-mrpack-files", "download-curseforge-files",
-  "copy-image-to-sandbox", "copy-file-to-sandbox", "delete-msa-cache", "hash-file",
-  "check-internet", "do-deb-update", "run-forge-installer", "duplicate-instance-folder", "get-folder-size",
-  "fs:readFile", "fs:readTail", "fs:writeFile", "fs:readdir", "fs:stat", "fs:mkdir", "fs:rm",
-  "fs:unlink", "fs:rename", "fs:cp", "fs:copyFile", "fs:chmod", "fs:appendFile",
-  "fs:access", "fs:exists", "system:open-external", "system:open-path",
-  "system:show-item-in-folder", "system:clipboard-write-text", "system:get-mem-info", "system:export-diagnostic", "hash-buffer",
-  "nbt:parse", "nbt:write", "auto-backup-instance", "collect-crash-logs", "bootstrap-storage", "verify-repair-instance", "analyze-crash", "detect-required-java-version", "sync-servers-dat", "ensure-loader-profile", "prepare-forge-installer", "find-managed-java", "detect-loader-from-folder", "copy-filtered-overrides", "inject-default-instance-files", "rename-horizon-instance", "has-instance-libraries", "get-managed-java-status", "set-default-instance-profile", "read-horizon-json", "load-skin-caches", "write-horizon-json", "get-mojang-versions", "inspect-instance-folder", "find-instance-icon", "clean-instance-icons", "read-servers-dat-ips", "list-instance-content", "toggle-instance-content", "delete-instance-content", "list-instance-worlds"
-] as const;
-
 export const RECEIVE_CHANNELS = [
   "trigger-auto-launch", "update-msg", "update-available-prompt", "update-progress",
   "update-downloaded", "microsoft-device-code", "mc-progress", "mc-data",
@@ -30,8 +5,6 @@ export const RECEIVE_CHANNELS = [
   "horizon-install-progress", "download-progress", "repair-progress"
 ] as const;
 
-export type SendChannel = (typeof SEND_CHANNELS)[number];
-export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 export type ReceiveChannel = (typeof RECEIVE_CHANNELS)[number];
 
 export type Unsubscribe = () => void;
@@ -382,7 +355,7 @@ export interface ReceivePayloadByChannel {
   "zip-progress": Record<string, unknown>;
   "launch-game-rejected": LaunchGameRejectedEvent;
   "horizon-install-progress": number;
-  "download-progress": { progressId: string; receivedBytes: number; totalBytes: number; percent: number };
+  "download-progress": { progressId: string; done?: number; total?: number; receivedBytes?: number; totalBytes?: number; percent: number };
   "repair-progress": { percent: number; checked: number; total: number };
 }
 
@@ -393,93 +366,4 @@ export interface ApiFsStat {
   mtime: any;
   mtimeMs: number;
   birthtime: any;
-}
-
-export interface GensLauncherApi {
-  send: (channel: SendChannel, data?: any) => void;
-  invoke: <C extends InvokeChannel>(
-    channel: C,
-    data?: C extends keyof InvokeArgByChannel ? InvokeArgByChannel[C] : any
-  ) => Promise<C extends keyof InvokeResultByChannel ? InvokeResultByChannel[C] : any>;
-  on: <C extends ReceiveChannel>(channel: C, func: (payload: ReceivePayloadByChannel[C]) => void) => Unsubscribe | undefined;
-
-  nbt: {
-    parse: (arr: ArrayBuffer | Uint8Array | number[]) => Promise<any>;
-    write: (data: any) => Promise<Uint8Array>;
-  };
-
-  security: {
-    writeJSON: (filePath: string, data: any) => Promise<void>;
-    readJSON: (filePath: string) => Promise<any>;
-    writeJSONAsync: (filePath: string, data: any) => Promise<void>;
-    readJSONAsync: (filePath: string) => Promise<any>;
-  };
-
-  tools: {
-    hashFile: (filePath: string, algo: "sha1" | "sha256" | "sha512" | "md5") => Promise<string>;
-    hashBuffer: (arr: ArrayBuffer | Uint8Array | number[], algo: "sha1" | "sha256" | "sha512" | "md5") => Promise<string>;
-    extractTar: (archivePath: string, destDir: string) => Promise<any>;
-  };
-
-  path: {
-    join: (...args: string[]) => string;
-    resolve: (...args: string[]) => string;
-    extname: (p: string) => string;
-    dirname: (p: string) => string;
-    basename: (p: string, ext?: string) => string;
-  };
-
-  fs: {
-    promises: {
-      readFile: (p: string, enc?: string) => Promise<any>;
-      readTail?: (p: string, maxBytes?: number) => Promise<string>;
-      readdir: (p: string) => Promise<string[]>;
-      stat: (p: string) => Promise<ApiFsStat>;
-      writeFile: (p: string, d: any, enc?: string) => Promise<void>;
-      rm: (p: string, opts?: any) => Promise<void>;
-      cp: (src: string, dest: string, opts?: any) => Promise<void>;
-      unlink: (p: string) => Promise<void>;
-      chmod: (p: string, mode: any) => Promise<void>;
-      mkdir: (p: string, opts?: any) => Promise<void>;
-      rename: (oldPath: string, newPath: string) => Promise<void>;
-      appendFile: (p: string, d: any, enc?: string) => Promise<void>;
-      access: (p: string, mode?: number) => Promise<void>;
-      copyFile: (src: string, dest: string) => Promise<void>;
-      exists: (p: string) => Promise<boolean>;
-    };
-  };
-
-  os: {
-    totalmem: () => number;
-    freemem: () => number;
-    getMemInfo?: () => Promise<{ totalmem: number; freemem: number }>;
-    cpus: () => any[];
-    hostname: () => string;
-    userInfo: () => { username: string; homedir: string };
-  };
-
-  shell: {
-    openExternal: (url: string) => Promise<any>;
-    openPath: (p: string) => Promise<any>;
-    showItemInFolder: (p: string) => Promise<any>;
-  };
-
-  clipboard: {
-    writeText: (text: string) => Promise<any>;
-  };
-
-  dialog?: {
-    openFile: (opts?: { title?: string; filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
-  };
-
-  appData: string;
-  platform: string;
-  arch: string;
-  version: string;
-  isAutoLaunch: boolean;
-  isAppImage: boolean;
-
-  getFilePath: (file: File) => string;
-  copyImageToSandbox: (srcPath: string, destName: string, subDir?: string) => Promise<any>;
-  copyFileToSandbox: (srcPath: string, destName: string, subDir?: string) => Promise<any>;
 }

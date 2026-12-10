@@ -1,6 +1,6 @@
 import { getCurseForgeCdnUrls, handleCurseForgeImport } from "../archives/curseforge";
 import { detectModCompatibilityConflicts, findModCompatibilityIssues, normalizeModVersionString } from "../local/modCompatibility";
-import { store } from "../store.js";
+import { store } from "../store";
 import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, instanceNameTaken, openSystemPath, safeDir, safeWriteJSONAsync, showCustomConfirm, showLoading, showToast, sysLog, t, updateLoadingPercent } from "../utils";
 import { createCurseForgeBuilderCard, renderCatalogProgressive } from "./mods/ModCatalogRenderer";
 import { archiveApi, fsUtils, modApi, pathUtils } from "../tauri/client";
@@ -556,9 +556,13 @@ function setupMods(): void {
                                     verBtn.disabled = true;
                                     try {
                                         const params = new URLSearchParams();
-                                        if (loader && (type === "mod" || type === "modpack")) params.set("loaders", JSON.stringify([loader]));
+                                        if (type === "datapack") params.set("loaders", JSON.stringify(["datapack"]));
+                                        else if (loader && (type === "mod" || type === "modpack")) params.set("loaders", JSON.stringify([loader]));
                                         if (version) params.set("game_versions", JSON.stringify([version]));
-                                        const vResp = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(String(mod.project_id || ""))}/version?${params.toString()}`);
+                                        const vResp = await fetchWithTimeout(
+                                            `https://api.modrinth.com/v2/project/${encodeURIComponent(String(mod.project_id || ""))}/version?${params.toString()}`,
+                                            10000,
+                                        );
                                         if (vResp.ok) {
                                             const vers = await vResp.json();
                                             if (Array.isArray(vers)) {

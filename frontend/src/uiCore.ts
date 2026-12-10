@@ -190,11 +190,14 @@ export function setupUICore(): void {
         }
     };
 
-    setInterval(() => {
+    const _internetCheckInterval = setInterval(() => {
         if (store?.globalSettings?.offlineMode) return;
         if (typeof document !== "undefined" && document.hidden) return;
         checkRealInternet();
     }, 15000);
+    if (typeof window !== "undefined") {
+        window.addEventListener("beforeunload", () => clearInterval(_internetCheckInterval), { once: true });
+    }
 
     if (typeof document !== "undefined") {
         document.addEventListener("visibilitychange", () => {

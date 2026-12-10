@@ -167,20 +167,49 @@ impl DiscordRpc {
     }
 
     pub fn connect(&self) -> Result<(), String> {
+        let (target_gen, last_data) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Mutex poisoned".to_string())?;
+            guard.allow_connect = true;
+            guard.conn = None;
+            guard.conn_gen = guard.conn_gen.wrapping_add(1);
+            guard.reconnect_attempts = 0;
+            guard.next_retry_at = None;
+            (guard.conn_gen, guard.last_data.clone())
+        };
+
+        // Perform blocking IPC pipe discovery & handshake outside the mutex so
+        // disconnect() / set_enabled() never stall behind a hung Discord pipe.
+        let stream = match Self::open_and_handshake() {
+            Ok(s) => s,
+            Err(e) => {
+                if let Ok(mut guard) = self.inner.lock() {
+                    Self::record_reconnect_failure(&mut guard);
+                }
+                return Err(e);
+            }
+        };
+
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| "Mutex poisoned".to_string())?;
-        guard.allow_connect = true;
-        guard.conn = None;
+        if !guard.allow_connect || guard.conn_gen != target_gen {
+            return Err("Connexion Discord annulée.".to_string());
+        }
         guard.conn_gen = guard.conn_gen.wrapping_add(1);
+        let gen_id = guard.conn_gen;
+        Self::spawn_reader_thread(&stream, gen_id, &self.inner);
+        guard.conn = Some(stream);
         guard.reconnect_attempts = 0;
         guard.next_retry_at = None;
-        Self::connect_locked(&mut guard, &self.inner)?;
-        if let Some(last) = guard.last_data.clone() {
+
+        if let Some(last) = last_data.or_else(|| guard.last_data.clone()) {
             let payload = build_activity_payload(&last);
-            if let Some(stream) = guard.conn.as_mut() {
-                if write_frame(stream, 1, &payload).is_ok() {
+            if let Some(s) = guard.conn.as_mut() {
+                if write_frame(s, 1, &payload).is_ok() {
                     guard.last_activity_at = Some(Instant::now());
                 } else {
                     guard.conn = None;
@@ -190,171 +219,218 @@ impl DiscordRpc {
         Ok(())
     }
 
-    fn connect_locked(
-        inner: &mut DiscordInner,
-        inner_arc: &Arc<Mutex<DiscordInner>>,
-    ) -> Result<(), String> {
+    fn open_and_handshake() -> Result<IpcStream, String> {
         for idx in 0..10 {
             if let Ok(mut stream) = open_ipc_socket(idx) {
                 let handshake = json!({ "v": 1, "client_id": DISCORD_CLIENT_ID });
-                if write_frame(&mut stream, 0, &handshake).is_ok()
-                    && let Ok((op, payload)) = read_frame(&mut stream)
-                {
-                    match classify_incoming_frame(op, payload) {
-                        IncomingFrameAction::Pong(p) => {
-                            let _ = write_frame(&mut stream, 4, &p);
-                        }
-                        IncomingFrameAction::Close => continue,
-                        IncomingFrameAction::Ignore => {}
-                    }
-                    inner.conn_gen = inner.conn_gen.wrapping_add(1);
-                    let gen_id = inner.conn_gen;
-                    #[cfg(unix)]
-                    if let Ok(mut reader_stream) = stream.try_clone() {
-                        let _ = reader_stream.set_read_timeout(Some(Duration::from_secs(5)));
-                        let arc_clone = Arc::clone(inner_arc);
-                        std::thread::spawn(move || {
-                            loop {
-                                match read_frame(&mut reader_stream) {
-                                    Ok((op, pl)) => match classify_incoming_frame(op, pl) {
-                                        IncomingFrameAction::Pong(p) => {
-                                            if let Ok(mut g) = arc_clone.lock() {
-                                                if g.conn_gen != gen_id {
-                                                    break;
-                                                }
-                                                if let Some(s) = g.conn.as_mut()
-                                                    && write_frame(s, 4, &p).is_err()
-                                                {
-                                                    g.conn = None;
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        IncomingFrameAction::Close => {
-                                            if let Ok(mut g) = arc_clone.lock()
-                                                && g.conn_gen == gen_id
-                                            {
-                                                g.conn = None;
-                                            }
-                                            break;
-                                        }
-                                        IncomingFrameAction::Ignore => {}
-                                    },
-                                    Err(ref e)
-                                        if e.contains("timed out")
-                                            || e.contains("Resource temporarily unavailable")
-                                            || e.contains("WouldBlock") =>
-                                    {
-                                        if let Ok(g) = arc_clone.lock()
-                                            && (g.conn_gen != gen_id || g.conn.is_none())
-                                        {
-                                            break;
-                                        }
-                                    }
-                                    Err(_) => {
-                                        if let Ok(mut g) = arc_clone.lock()
-                                            && g.conn_gen == gen_id
-                                        {
-                                            g.conn = None;
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                        });
-                    }
+                if write_frame(&mut stream, 0, &handshake).is_ok() {
                     #[cfg(target_os = "windows")]
-                    if let Ok(mut reader_stream) = stream.try_clone() {
-                        let arc_clone = Arc::clone(inner_arc);
-                        std::thread::spawn(move || {
-                            loop {
-                                std::thread::sleep(Duration::from_millis(1000));
-                                if let Ok(g) = arc_clone.lock()
-                                    && (g.conn_gen != gen_id || g.conn.is_none())
-                                {
-                                    break;
-                                }
-                                match peek_windows_pipe_available(&reader_stream) {
-                                    Ok(0) => {}
-                                    Ok(_) => match read_frame(&mut reader_stream) {
-                                        Ok((op, pl)) => match classify_incoming_frame(op, pl) {
-                                            IncomingFrameAction::Pong(p) => {
-                                                if let Ok(mut g) = arc_clone.lock() {
-                                                    if g.conn_gen != gen_id {
-                                                        break;
-                                                    }
-                                                    if let Some(s) = g.conn.as_mut()
-                                                        && write_frame(s, 4, &p).is_err()
-                                                    {
-                                                        g.conn = None;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            IncomingFrameAction::Close => {
-                                                if let Ok(mut g) = arc_clone.lock()
-                                                    && g.conn_gen == gen_id
-                                                {
-                                                    g.conn = None;
-                                                }
-                                                break;
-                                            }
-                                            IncomingFrameAction::Ignore => {}
-                                        },
-                                        Err(_) => {
-                                            if let Ok(mut g) = arc_clone.lock()
-                                                && g.conn_gen == gen_id
-                                            {
-                                                g.conn = None;
-                                            }
-                                            break;
-                                        }
-                                    },
-                                    Err(_) => {
-                                        if let Ok(mut g) = arc_clone.lock()
-                                            && g.conn_gen == gen_id
-                                        {
-                                            g.conn = None;
-                                        }
-                                        break;
-                                    }
-                                }
+                    {
+                        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                        let mut ready = false;
+                        while std::time::Instant::now() < deadline {
+                            if let Ok(avail) = peek_windows_pipe_available(&stream)
+                                && avail >= 8
+                            {
+                                ready = true;
+                                break;
                             }
-                        });
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                        if !ready {
+                            continue;
+                        }
                     }
-                    inner.conn = Some(stream);
-                    inner.reconnect_attempts = 0;
-                    inner.next_retry_at = None;
-                    return Ok(());
+                    if let Ok((op, payload)) = read_frame(&mut stream) {
+                        match classify_incoming_frame(op, payload) {
+                            IncomingFrameAction::Pong(p) => {
+                                let _ = write_frame(&mut stream, 4, &p);
+                            }
+                            IncomingFrameAction::Close => continue,
+                            IncomingFrameAction::Ignore => {}
+                        }
+                        return Ok(stream);
+                    }
                 }
             }
         }
+        Err("Discord RPC introuvable.".to_string())
+    }
+
+    fn spawn_reader_thread(stream: &IpcStream, gen_id: u64, inner_arc: &Arc<Mutex<DiscordInner>>) {
+        #[cfg(unix)]
+        if let Ok(mut reader_stream) = stream.try_clone() {
+            let _ = reader_stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let arc_clone = Arc::clone(inner_arc);
+            std::thread::spawn(move || {
+                loop {
+                    match read_frame(&mut reader_stream) {
+                        Ok((op, pl)) => match classify_incoming_frame(op, pl) {
+                            IncomingFrameAction::Pong(p) => {
+                                if let Ok(mut g) = arc_clone.lock() {
+                                    if g.conn_gen != gen_id {
+                                        break;
+                                    }
+                                    if let Some(s) = g.conn.as_mut()
+                                        && write_frame(s, 4, &p).is_err()
+                                    {
+                                        g.conn = None;
+                                        break;
+                                    }
+                                }
+                            }
+                            IncomingFrameAction::Close => {
+                                if let Ok(mut g) = arc_clone.lock()
+                                    && g.conn_gen == gen_id
+                                {
+                                    g.conn = None;
+                                }
+                                break;
+                            }
+                            IncomingFrameAction::Ignore => {}
+                        },
+                        Err(ref e)
+                            if e.contains("timed out")
+                                || e.contains("Resource temporarily unavailable")
+                                || e.contains("WouldBlock") =>
+                        {
+                            if let Ok(g) = arc_clone.lock()
+                                && (g.conn_gen != gen_id || g.conn.is_none())
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            if let Ok(mut g) = arc_clone.lock()
+                                && g.conn_gen == gen_id
+                            {
+                                g.conn = None;
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        #[cfg(target_os = "windows")]
+        if let Ok(mut reader_stream) = stream.try_clone() {
+            let arc_clone = Arc::clone(inner_arc);
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(1000));
+                    if let Ok(g) = arc_clone.lock()
+                        && (g.conn_gen != gen_id || g.conn.is_none())
+                    {
+                        break;
+                    }
+                    match peek_windows_pipe_available(&reader_stream) {
+                        Ok(0) => {}
+                        Ok(_) => match read_frame(&mut reader_stream) {
+                            Ok((op, pl)) => match classify_incoming_frame(op, pl) {
+                                IncomingFrameAction::Pong(p) => {
+                                    if let Ok(mut g) = arc_clone.lock() {
+                                        if g.conn_gen != gen_id {
+                                            break;
+                                        }
+                                        if let Some(s) = g.conn.as_mut()
+                                            && write_frame(s, 4, &p).is_err()
+                                        {
+                                            g.conn = None;
+                                            break;
+                                        }
+                                    }
+                                }
+                                IncomingFrameAction::Close => {
+                                    if let Ok(mut g) = arc_clone.lock()
+                                        && g.conn_gen == gen_id
+                                    {
+                                        g.conn = None;
+                                    }
+                                    break;
+                                }
+                                IncomingFrameAction::Ignore => {}
+                            },
+                            Err(_) => {
+                                if let Ok(mut g) = arc_clone.lock()
+                                    && g.conn_gen == gen_id
+                                {
+                                    g.conn = None;
+                                }
+                                break;
+                            }
+                        },
+                        Err(_) => {
+                            if let Ok(mut g) = arc_clone.lock()
+                                && g.conn_gen == gen_id
+                            {
+                                g.conn = None;
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    fn record_reconnect_failure(inner: &mut DiscordInner) {
         if inner.reconnect_attempts < MAX_RECONNECT_ATTEMPTS {
             let delay_secs = (5u64.saturating_mul(1u64 << inner.reconnect_attempts.min(4))).min(60);
             inner.reconnect_attempts += 1;
             inner.next_retry_at = Some(Instant::now() + Duration::from_secs(delay_secs));
         }
-        Err("Discord non détecté (aucun pipe IPC actif).".into())
     }
 
     pub fn update_activity(&self, data: &Value) -> Result<(), String> {
+        let need_connect_gen = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Mutex poisoned".to_string())?;
+            guard.last_data = Some(data.clone());
+            if guard.conn.is_none() {
+                if !guard.allow_connect {
+                    return Ok(());
+                }
+                if let Some(next) = guard.next_retry_at
+                    && (Instant::now() < next || guard.reconnect_attempts >= MAX_RECONNECT_ATTEMPTS)
+                {
+                    return Err("Discord en attente de reconnexion (backoff).".into());
+                }
+                Some(guard.conn_gen)
+            } else {
+                None
+            }
+        };
+
+        if let Some(target_gen) = need_connect_gen {
+            let stream = match Self::open_and_handshake() {
+                Ok(s) => s,
+                Err(e) => {
+                    if let Ok(mut guard) = self.inner.lock() {
+                        Self::record_reconnect_failure(&mut guard);
+                    }
+                    return Err(e);
+                }
+            };
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Mutex poisoned".to_string())?;
+            if guard.conn.is_none() && guard.allow_connect && guard.conn_gen == target_gen {
+                guard.conn_gen = guard.conn_gen.wrapping_add(1);
+                let gen_id = guard.conn_gen;
+                Self::spawn_reader_thread(&stream, gen_id, &self.inner);
+                guard.conn = Some(stream);
+                guard.reconnect_attempts = 0;
+                guard.next_retry_at = None;
+            }
+        }
+
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| "Mutex poisoned".to_string())?;
-        guard.last_data = Some(data.clone());
-
-        if guard.conn.is_none() {
-            if !guard.allow_connect {
-                return Ok(());
-            }
-            if let Some(next) = guard.next_retry_at
-                && (Instant::now() < next || guard.reconnect_attempts >= MAX_RECONNECT_ATTEMPTS)
-            {
-                return Err("Discord en attente de reconnexion (backoff).".into());
-            }
-            Self::connect_locked(&mut guard, &self.inner)?;
-        }
 
         let is_clear = data.as_str() == Some("clear");
         // Respect Discord's 15s rate limit by deferring the latest activity instead of dropping it

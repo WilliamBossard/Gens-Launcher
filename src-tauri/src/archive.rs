@@ -1,8 +1,9 @@
 //! Zip-Slip-safe ZIP & pure-Rust .tar.gz extraction, inspection, and folder compression.
 
 use crate::sandbox::{
-    AccessMode, assert_read_sandbox_opts, assert_renderer_write_sandbox, assert_write_sandbox,
-    copy_dir_no_symlinks, is_under, normalize_lexical, rename_with_retry, safe_data_dir,
+    AccessMode, assert_read_sandbox_opts, assert_renderer_path_allowed,
+    assert_renderer_write_sandbox, assert_write_sandbox, copy_dir_no_symlinks_guarded, is_under,
+    normalize_lexical, rename_with_retry, resolve_nearest_real_path, safe_data_dir,
 };
 use flate2::read::GzDecoder;
 use serde_json::{Map, Value, json};
@@ -78,8 +79,9 @@ fn extract_zip_internal(
         assert_write_sandbox(dest_dir)?
     };
     fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+    let real_dst = resolve_nearest_real_path(&dst);
 
-    let file = fs::File::open(&src).map_err(|e| e.to_string())?;
+    let file = std::io::BufReader::new(fs::File::open(&src).map_err(|e| e.to_string())?);
     let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
     if archive.len() > MAX_EXTRACT_ENTRIES {
         return Err(format!(
@@ -105,6 +107,10 @@ fn extract_zip_internal(
         let target = normalize_lexical(&dst.join(rel));
         if !is_under(&target, &dst) {
             return Err("Zip-Slip bloqué : sortie hors répertoire".into());
+        }
+        let real_target = resolve_nearest_real_path(&target);
+        if !is_under(&real_target, &real_dst) {
+            return Err("Zip-Slip bloqué : parent symbolique hors répertoire".into());
         }
         if entry.is_dir() {
             fs::create_dir_all(&target).map_err(|e| e.to_string())?;
@@ -204,8 +210,9 @@ fn extract_tar_internal(
         assert_write_sandbox(dest_dir)?
     };
     fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+    let real_dst = resolve_nearest_real_path(&dst);
 
-    let file = fs::File::open(&src).map_err(|e| e.to_string())?;
+    let file = std::io::BufReader::new(fs::File::open(&src).map_err(|e| e.to_string())?);
     let mut reader = GzDecoder::new(file);
     let mut header = [0u8; 512];
     let mut total_bytes: u64 = 0;
@@ -351,6 +358,13 @@ fn extract_tar_internal(
                     raw_name
                 ));
             }
+            let real_target = resolve_nearest_real_path(&target);
+            if !is_under(&real_target, &real_dst) {
+                return Err(format!(
+                    "Tar-Slip bloqué : parent symbolique hors répertoire ({})",
+                    raw_name
+                ));
+            }
             if typeflag == b'5' {
                 fs::create_dir_all(&target).map_err(|e| e.to_string())?;
                 if size > 0 {
@@ -364,6 +378,11 @@ fn extract_tar_internal(
                 }
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                if let Ok(meta) = fs::symlink_metadata(&target)
+                    && meta.file_type().is_symlink()
+                {
+                    let _ = fs::remove_file(&target);
                 }
                 let mut out = fs::File::create(&target).map_err(|e| e.to_string())?;
                 let copied = std::io::copy(&mut reader.by_ref().take(size), &mut out)
@@ -430,20 +449,53 @@ pub fn read_zip_text_batch(items: &[Value], entry_names: &[String]) -> Value {
     if items.len() > MAX_BATCH_ITEMS {
         return json!({ "success": false, "results": {} });
     }
-    let mut results = Map::new();
-    for item in items {
-        let Some(path) = item
-            .as_str()
-            .or_else(|| item.get("path").and_then(|v| v.as_str()))
-        else {
-            continue;
-        };
-        if let Ok(r) = read_zip_text(path, entry_names) {
-            results.insert(path.to_string(), r);
-        } else {
-            results.insert(path.to_string(), json!({ "success": false }));
+    let paths: Vec<&str> = items
+        .iter()
+        .filter_map(|item| {
+            item.as_str()
+                .or_else(|| item.get("path").and_then(|v| v.as_str()))
+        })
+        .collect();
+    if paths.len() <= 4 {
+        let mut results = Map::new();
+        for path in paths {
+            let v =
+                read_zip_text(path, entry_names).unwrap_or_else(|_| json!({ "success": false }));
+            results.insert(path.to_string(), v);
         }
+        return json!({ "success": true, "results": results });
     }
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4)
+        .min(paths.len());
+    let chunk_size = paths.len().div_ceil(workers);
+    let mut results = Map::new();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = paths
+            .chunks(chunk_size)
+            .map(|chunk| {
+                s.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|&path| {
+                            let v = read_zip_text(path, entry_names)
+                                .unwrap_or_else(|_| json!({ "success": false }));
+                            (path.to_string(), v)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for h in handles {
+            if let Ok(pairs) = h.join() {
+                for (k, v) in pairs {
+                    results.insert(k, v);
+                }
+            }
+        }
+    });
     json!({ "success": true, "results": results })
 }
 
@@ -550,6 +602,9 @@ fn collect_files_recursive(
             }
         }
         if exclude.iter().any(|ex| ex.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        if assert_renderer_path_allowed(&path, AccessMode::Read).is_err() {
             continue;
         }
         if meta.is_dir() {
@@ -760,12 +815,15 @@ pub fn copy_filtered_overrides(
         if meta.file_type().is_symlink() {
             continue;
         }
+        if assert_renderer_path_allowed(&entry.path(), AccessMode::Read).is_err() {
+            continue;
+        }
         let target = normalize_lexical(&dst.join(&name));
         if !is_under(&target, &dst) {
             continue;
         }
         if meta.is_dir() {
-            copy_dir_no_symlinks(&entry.path(), &target)?;
+            copy_dir_no_symlinks_guarded(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
         }

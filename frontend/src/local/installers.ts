@@ -1,7 +1,7 @@
-import { store } from "../store.js";
+import { store } from "../store";
 import { verifyNewModCompatibility } from "../ui/ModsUI";
 import { escapeHTML, existsSafe, fetchWithTimeout, hideLoading, safeDir, showLoading, showToast, sysLog, t, updateLoadingPercent, yieldUI } from "../utils";
-import { fsUtils, modApi, pathUtils } from "../tauri/client";
+import { fsUtils, modApi, pathUtils, readSecureJson } from "../tauri/client";
 import { renderModsManager } from "./mods";
 
 let _checkModUpdates: (...args: any[]) => any = () => {};
@@ -78,9 +78,12 @@ export function setup(): void {
             pendingUpdates = [];
             const targetInstanceName = inst.name;
             let listHTML = "";
+            const fingerprints: Record<string, number> = res.fingerprints || {};
+            const matchedByModrinth = new Set<string>();
             if (typeof data === "object" && !Array.isArray(data)) {
                 for (const oldHash in data) {
                     if (data[oldHash] && Array.isArray(data[oldHash].files)) {
+                        if (hashes[oldHash]) matchedByModrinth.add(hashes[oldHash]);
                         const curVer = currentVersions?.[oldHash];
                         if (curVer?.date_published && data[oldHash].date_published) {
                             const curTs = new Date(curVer.date_published).getTime();
@@ -100,6 +103,71 @@ export function setup(): void {
                             listHTML += `<div class="u-s138">- <span class="u-s222">${escapeHTML(hashes[oldHash])}</span> -> <span class="u-s223">${escapeHTML(newFileObj.filename)}</span></div>`;
                         }
                     }
+                }
+            }
+
+            // Vérification complémentaire CurseForge (MurmurHash2) pour les mods non reconnus par Modrinth
+            const unmatchedFps: Array<{ name: string; fp: number }> = [];
+            for (const [modName, fpVal] of Object.entries(fingerprints)) {
+                if (!matchedByModrinth.has(modName) && typeof fpVal === "number" && fpVal > 0) {
+                    unmatchedFps.push({ name: modName, fp: fpVal });
+                }
+            }
+            if (unmatchedFps.length > 0) {
+                let cfKey = String(store.globalSettings.cfApiKey || "").trim();
+                if (!cfKey && store.cfApiKeyFile) {
+                    try {
+                        const sec = await readSecureJson<{ cfApiKey?: string; apiKey?: string }>(store.cfApiKeyFile);
+                        const savedKey = sec?.cfApiKey || sec?.apiKey;
+                        if (savedKey) cfKey = String(savedKey).trim();
+                    } catch (_) {}
+                }
+                if (cfKey) {
+                    try {
+                        const fpRes = await modApi.fetchCurseforge({
+                            url: "https://api.curseforge.com/v1/fingerprints/432",
+                            method: "POST",
+                            apiKey: cfKey,
+                            body: { fingerprints: unmatchedFps.map((x) => x.fp) },
+                        });
+                        const matches = fpRes?.data?.data?.exactMatches;
+                        if (fpRes?.success && Array.isArray(matches)) {
+                            const fpToName = new Map(unmatchedFps.map((x) => [x.fp, x.name]));
+                            const maxRelType = channel === "alpha" ? 3 : channel === "beta" ? 2 : 1;
+                            const loaderTag = loaders[0] ? loaders[0].toLowerCase() : "";
+                            for (const m of matches) {
+                                const curFile = m?.file;
+                                const oldName = fpToName.get(Number(curFile?.fileFingerprint));
+                                if (!oldName || !Array.isArray(m?.latestFiles)) continue;
+                                const curTime = curFile?.fileDate ? new Date(curFile.fileDate).getTime() : 0;
+                                const candidates = m.latestFiles
+                                    .filter((lf: any) => {
+                                        if (!lf?.downloadUrl || !lf?.fileName) return false;
+                                        if (typeof lf.releaseType === "number" && lf.releaseType > maxRelType) return false;
+                                        const gvs: string[] = Array.isArray(lf.gameVersions) ? lf.gameVersions.map((v: any) => String(v).toLowerCase()) : [];
+                                        if (!gvs.includes(inst.version.toLowerCase())) return false;
+                                        if (loaderTag && !gvs.includes(loaderTag)) return false;
+                                        const lfTime = lf.fileDate ? new Date(lf.fileDate).getTime() : 0;
+                                        return lfTime > curTime;
+                                    })
+                                    .sort((a: any, b: any) => new Date(b.fileDate || 0).getTime() - new Date(a.fileDate || 0).getTime());
+                                const best = candidates[0];
+                                if (best && best.fileName !== oldName) {
+                                    const sha1Entry = Array.isArray(best.hashes) ? best.hashes.find((h: any) => h.algo === 1) : null;
+                                    pendingUpdates.push({
+                                        oldFile: oldName,
+                                        newFileObj: {
+                                            filename: best.fileName,
+                                            url: best.downloadUrl,
+                                            hashes: sha1Entry?.value ? { sha1: String(sha1Entry.value) } : undefined,
+                                        },
+                                        loader: loaders[0] || "fabric",
+                                    });
+                                    listHTML += `<div class="u-s138">- <span class="u-s222">${escapeHTML(oldName)}</span> -> <span class="u-s223">${escapeHTML(best.fileName)}</span> <span class="u-s224">[CF]</span></div>`;
+                                }
+                            }
+                        }
+                    } catch (_) {}
                 }
             }
             hideLoading();

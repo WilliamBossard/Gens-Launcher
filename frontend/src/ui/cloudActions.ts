@@ -1,7 +1,8 @@
+import { renderProgressiveList } from "./components/VirtualList";
 import { store } from "../store";
 import { getBootInfo, horizonApi, instanceApi, ipcOn, pathUtils } from "../tauri/client";
 import type { HorizonCloudRichItem, HorizonQuotaData, HorizonQuotaInstance, HorizonStatusMessage } from "../types/models";
-import { appendLog, escapeHTML, hideLoading, pathToFileUrl, safeDir, safeWriteJSONAsync, sameFolderSlug, showCustomConfirm, showLoading, showToast, t } from "../utils";
+import { appendLogLine, escapeHTML, hideLoading, pathToFileUrl, safeDir, safeWriteJSONAsync, sameFolderSlug, showCustomConfirm, showLoading, showToast, t } from "../utils";
 import { renderUI, selectInstance, updateIconCache } from "./InstancesUI";
 import { closeGlobalSettings } from "./SettingsUI";
 import { mergeInstanceConfigFromDisk, writeInstanceMetaForCloud } from "../launch/launchUI";
@@ -193,11 +194,11 @@ async function renderHorizonQuotaPanel(el: HTMLElement, data: HorizonQuotaData, 
             </svg>
             <span>${t("horizon_quota_refresh", "Actualiser")}</span>
         </button>`;
+    store._lastQuotaHtml = el.innerHTML;
     el.querySelectorAll("[data-pct]").forEach((bar) => {
         const htmlBar = bar as HTMLElement;
         htmlBar.style.width = `${htmlBar.dataset.pct || 0}%`;
     });
-    store._lastQuotaHtml = el.innerHTML;
     el.querySelector("#btn-refresh-quota")?.addEventListener("click", () => refreshHorizonQuota());
     if (persistCache) {
         try {
@@ -292,22 +293,30 @@ ipcOn("horizon-status", async (rawData: unknown) => {
         }
         const html = cardParts.join("");
         store._lastCloudGridHtml = html;
-        grid.innerHTML = html;
-        grid.querySelectorAll(".instance-card[data-name]").forEach((el: Element) => {
-            const card = el as HTMLElement;
-            const name = card.dataset.name || "";
-            const isLoc = card.dataset.isLocal === "true";
-            const slug = card.dataset.slug || safeDir(name);
-            card.addEventListener("contextmenu", (e) => openCloudContextMenu(e, name, isLoc, slug));
-        });
-        grid.querySelectorAll(".instance-card .instance-icon").forEach((el: Element) => {
-            const img = el as HTMLImageElement;
-            img.addEventListener("error", () => {
-                if (img.dataset.fallbackApplied === "1") return;
-                img.dataset.fallbackApplied = "1";
-                img.src = img.dataset.fallbackIcon || store.defaultIcons.vanilla;
-            });
-        });
+        renderProgressiveList(
+            grid,
+            cardParts,
+            (cardHtml) => {
+                const tpl = document.createElement("template");
+                tpl.innerHTML = cardHtml.trim();
+                const card = tpl.content.firstElementChild as HTMLElement | null;
+                if (!card) return null;
+                const name = card.dataset.name || "";
+                const isLoc = card.dataset.isLocal === "true";
+                const slug = card.dataset.slug || safeDir(name);
+                card.addEventListener("contextmenu", (e) => openCloudContextMenu(e, name, isLoc, slug));
+                const img = card.querySelector(".instance-icon") as HTMLImageElement | null;
+                if (img) {
+                    img.addEventListener("error", () => {
+                        if (img.dataset.fallbackApplied === "1") return;
+                        img.dataset.fallbackApplied = "1";
+                        img.src = img.dataset.fallbackIcon || store.defaultIcons.vanilla;
+                    });
+                }
+                return card;
+            },
+            { batchSize: 24 },
+        );
         try {
             await horizonApi.writeJson("cache", "horizon_cloud_cache.json", data);
         } catch (_) {}
@@ -316,7 +325,7 @@ ipcOn("horizon-status", async (rawData: unknown) => {
     if (data.type === "LOG") {
         if ($("log-output")) {
             const logClass = data.level === "ERROR" ? "log-error" : "log-muted";
-            appendLog(`<div class="log-line ${logClass}">[HORIZON] ${escapeHTML(data.message)}</div>`);
+            appendLogLine(`[HORIZON] ${data.message}`, logClass);
         }
         return;
     }
@@ -544,15 +553,40 @@ ipcOn("horizon-status", async (rawData: unknown) => {
                     "Une version plus récente de cette instance existe sur le Cloud (sauvegardée depuis un autre appareil).\n\nVoulez-vous forcer l'envoi et remplacer la sauvegarde distante ?",
                 );
                 const wantsForce = await showCustomConfirm(promptMsg, true);
-                if (wantsForce && data.instance) {
+                if (data.instance) {
                     const slug = safeDir(data.instance);
-                    showToast(t("horizon_uploading", "Envoi de") + " " + data.instance + "...", "info");
-                    store._isManualHorizon = true;
-                    try {
-                        await horizonApi.call(["--upload", slug, "--force"]);
-                        await horizonScheduleCloudRefresh({ refreshQuota: true });
-                    } finally {
-                        store._isManualHorizon = false;
+                    if (wantsForce) {
+                        showToast(t("horizon_uploading", "Envoi de") + " " + data.instance + "...", "info");
+                        store._isManualHorizon = true;
+                        try {
+                            await horizonApi.call(["--upload", slug, "--force"]);
+                            await horizonScheduleCloudRefresh({ refreshQuota: true });
+                        } finally {
+                            store._isManualHorizon = false;
+                        }
+                    } else {
+                        const wantsPull = await showCustomConfirm(
+                            t(
+                                "horizon_conflict_pull_prompt",
+                                "Voulez-vous télécharger la version plus récente depuis le Cloud à la place ?",
+                            ),
+                            false,
+                        );
+                        if (wantsPull) {
+                            showToast(t("horizon_syncing", "Synchronisation de") + " " + data.instance + "...", "info");
+                            store._isManualHorizon = true;
+                            try {
+                                await horizonApi.call(["--sync", slug]);
+                                await horizonScheduleCloudRefresh({ refreshQuota: true });
+                            } finally {
+                                store._isManualHorizon = false;
+                            }
+                        } else {
+                            showToast(
+                                t("horizon_conflict_kept", "Conflit conservé : aucune modification envoyée ou téléchargée."),
+                                "info",
+                            );
+                        }
                     }
                 }
             }, 300);
@@ -659,11 +693,13 @@ _ctxRestoreCloud = async () => {
     if (!targetName) return;
     let iconData = "";
     let loader = "vanilla";
+    let phantomGroup = "";
     if (store._cloudRichData) {
         const rich = store._cloudRichData.find((r: any) => r.name === targetName || safeDir(r.name) === safeDir(targetName));
         if (rich) {
             iconData = rich.iconData || "";
             loader = rich.loader || "vanilla";
+            phantomGroup = (rich as any).group || "";
         }
     }
     const targetSlug =
@@ -684,7 +720,7 @@ _ctxRestoreCloud = async () => {
                 loader,
                 icon: iconData,
                 ram: store.globalSettings.defaultRam.toString(),
-                group: t("lbl_group_general", "Général"),
+                group: phantomGroup || t("lbl_group_general", "Général"),
             };
             store.allInstances.push(phantom);
             await updateIconCache(phantom);
@@ -919,6 +955,10 @@ _refreshHorizonQuota = async () => {
         </div>`;
     } else {
         el.innerHTML = store._lastQuotaHtml;
+        el.querySelectorAll("[data-pct]").forEach((bar: Element) => {
+            const htmlBar = bar as HTMLElement;
+            htmlBar.style.width = `${htmlBar.dataset.pct || 0}%`;
+        });
         el.querySelector("#btn-refresh-quota")?.addEventListener("click", () => {
             refreshHorizonQuota();
         });

@@ -66,26 +66,34 @@ pub async fn run_horizon_args(
     };
 
     let exe = horizon_exe();
-    if !exe.is_file() {
-        return Ok(json!({
-            "exitCode": -1,
-            "lastJson": { "type": "ERROR", "message": "Gens-Horizon non installé." },
-            "success": false,
-            "error": "Gens-Horizon non installé."
-        }));
-    }
-
-    if is_e2e
-        && let Some(local_ver) = super::install::read_local_horizon_version()
-        && !super::is_version_at_least(&local_ver, "1.4.3")
-    {
-        let msg = "Cette fonctionnalité requiert Horizon v1.4.3 ou supérieur.";
-        return Ok(json!({
-            "exitCode": -1,
-            "lastJson": { "type": "ERROR", "message": msg },
-            "success": false,
-            "error": msg
-        }));
+    let exe_check = exe.clone();
+    let preflight = tokio::task::spawn_blocking(move || -> Result<Option<Value>, String> {
+        if !exe_check.is_file() {
+            return Ok(Some(json!({
+                "exitCode": -1,
+                "lastJson": { "type": "ERROR", "message": "Gens-Horizon non installé." },
+                "success": false,
+                "error": "Gens-Horizon non installé."
+            })));
+        }
+        if is_e2e
+            && let Some(local_ver) = super::install::read_local_horizon_version()
+            && !super::is_version_at_least(&local_ver, "1.4.3")
+        {
+            let msg = "Cette fonctionnalité requiert Horizon v1.4.3 ou supérieur.";
+            return Ok(Some(json!({
+                "exitCode": -1,
+                "lastJson": { "type": "ERROR", "message": msg },
+                "success": false,
+                "error": msg
+            })));
+        }
+        Ok(None)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(early) = preflight {
+        return Ok(early);
     }
 
     if let Err(err) = verify_horizon_binary_integrity(client, &exe).await {
@@ -106,50 +114,56 @@ pub async fn run_horizon_args(
         Duration::from_secs(10 * 60)
     };
 
-    super::ensure_horizon_dirs();
     let cwd = horizon_dir();
-
-    // Check horizon.lock before write ops (symlink check + PID liveness + 10-min heartbeat staleness)
-    if write_op {
-        let lock_path = cwd.join("horizon.lock");
-        if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
-            if meta.file_type().is_symlink() {
-                return Ok(json!({
-                    "exitCode": -1,
-                    "lastJson": { "type": "ERROR", "message": "horizon.lock est un lien symbolique (bloqué)." },
-                    "success": false,
-                    "error": "horizon.lock est un lien symbolique."
-                }));
-            }
-            let lock_pid = std::fs::read_to_string(&lock_path).ok().and_then(|raw| {
-                let t = raw.trim();
-                if t.starts_with('{') {
-                    serde_json::from_str::<Value>(t)
-                        .ok()
-                        .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
-                        .map(|n| n as u32)
-                } else {
-                    t.parse::<u32>().ok()
+    let cwd_lock = cwd.clone();
+    let lock_early = tokio::task::spawn_blocking(move || -> Option<Value> {
+        super::ensure_horizon_dirs();
+        if write_op {
+            let lock_path = cwd_lock.join("horizon.lock");
+            if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
+                if meta.file_type().is_symlink() {
+                    return Some(json!({
+                        "exitCode": -1,
+                        "lastJson": { "type": "ERROR", "message": "horizon.lock est un lien symbolique (bloqué)." },
+                        "success": false,
+                        "error": "horizon.lock est un lien symbolique."
+                    }));
                 }
-            });
-            let recent = meta
-                .modified()
-                .ok()
-                .and_then(|m| std::time::SystemTime::now().duration_since(m).ok())
-                .map(|d| d < Duration::from_secs(10 * 60))
-                .unwrap_or(false);
-            let alive = lock_pid.map(is_pid_alive).unwrap_or(recent);
-            if recent && alive {
-                return Ok(json!({
-                    "exitCode": -1,
-                    "lastJson": { "type": "ERROR", "message": "Une opération Horizon est déjà en cours (horizon.lock actif)." },
-                    "success": false,
-                    "error": "ERR_ALREADY_RUNNING"
-                }));
+                let lock_pid = std::fs::read_to_string(&lock_path).ok().and_then(|raw| {
+                    let t = raw.trim();
+                    if t.starts_with('{') {
+                        serde_json::from_str::<Value>(t)
+                            .ok()
+                            .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+                            .map(|n| n as u32)
+                    } else {
+                        t.parse::<u32>().ok()
+                    }
+                });
+                let recent = meta
+                    .modified()
+                    .ok()
+                    .and_then(|m| std::time::SystemTime::now().duration_since(m).ok())
+                    .map(|d| d < Duration::from_secs(10 * 60))
+                    .unwrap_or(false);
+                let alive = lock_pid.map(is_pid_alive).unwrap_or(recent);
+                if recent && alive {
+                    return Some(json!({
+                        "exitCode": -1,
+                        "lastJson": { "type": "ERROR", "message": "Une opération Horizon est déjà en cours (horizon.lock actif)." },
+                        "success": false,
+                        "error": "ERR_ALREADY_RUNNING"
+                    }));
+                }
+                let _ = std::fs::remove_file(&lock_path);
             }
-            // Stale or dead-PID lock -> clean up automatically
-            let _ = std::fs::remove_file(&lock_path);
         }
+        None
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(early) = lock_early {
+        return Ok(early);
     }
 
     let instances_dir = safe_data_dir().join("instances");

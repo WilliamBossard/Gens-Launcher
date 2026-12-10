@@ -28,7 +28,7 @@ export const horizonApi = {
 };
 
 export const gameApi = {
-    launch: (data: unknown) => fireAndForget("launch", tauriInvoke("cmd_launch_game", { data })),
+    launch: (data: unknown) => tauriInvoke<any>("cmd_launch_game", { data }),
     getStillRunning: () => tauriInvoke<string[]>("cmd_get_still_running"),
     forceStop: (instanceId: string) =>
         tauriInvoke<any>("cmd_force_stop_game", { instanceId }),
@@ -73,6 +73,8 @@ export const gameApi = {
         }),
     runForgeInstaller: (opts: { javaPath: string; installerPath: string; rootPath: string }) =>
         tauriInvoke<any>("cmd_run_forge_installer", opts),
+    fetchForgeVersions: (mcVersion: string) =>
+        tauriInvoke<any>("cmd_fetch_forge_versions", { mcVersion }),
     hasInstanceLibraries: (instanceDir: string) =>
         tauriInvoke<boolean>("cmd_has_instance_libraries", { instanceDir }),
 };

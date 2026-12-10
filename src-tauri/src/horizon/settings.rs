@@ -219,7 +219,9 @@ pub async fn check_horizon_status_online(
     offline: bool,
     force_bypass_cache: bool,
 ) -> Value {
-    let mut status = check_horizon_status();
+    let mut status = tokio::task::spawn_blocking(check_horizon_status)
+        .await
+        .unwrap_or_else(|_| json!({ "installed": false }));
     if offline {
         if let Some(obj) = status.as_object_mut() {
             obj.insert("offline".into(), Value::Bool(true));
@@ -410,7 +412,7 @@ pub fn read_horizon_json(category: &str, file: &str) -> Result<Value, String> {
     let dir = horizon_dir();
     let legacy_bin = safe_data_dir().join("bin");
     let sub = match category {
-        "auth" | "cache" | "manifests" | "metadata" => Some(category),
+        "cache" | "manifests" | "metadata" => Some(category),
         "root" => None,
         _ => return Err(format!("Catégorie Horizon invalide: {}", category)),
     };
@@ -423,6 +425,11 @@ pub fn read_horizon_json(category: &str, file: &str) -> Result<Value, String> {
     candidates.push(legacy_bin.join(file));
 
     for path in candidates {
+        if crate::sandbox::assert_renderer_path_allowed(&path, crate::sandbox::AccessMode::Read)
+            .is_err()
+        {
+            continue;
+        }
         if path.is_file()
             && let Ok(txt) = fs::read_to_string(&path)
             && let Ok(parsed) = serde_json::from_str::<Value>(&txt)
@@ -442,7 +449,15 @@ pub fn write_horizon_json(category: &str, file: &str, data: &Value) -> Result<()
     let dir = horizon_dir();
     let target = match category {
         "cache" | "manifests" | "metadata" => dir.join(category).join(file),
-        "root" => dir.join(file),
+        "root" => {
+            if !file.eq_ignore_ascii_case("last_sync.json") {
+                return Err(format!(
+                    "Fichier racine Horizon non autorisé en écriture renderer: {}",
+                    file
+                ));
+            }
+            dir.join(file)
+        }
         _ => {
             return Err(format!(
                 "Catégorie d'écriture Horizon non autorisée: {}",
@@ -450,6 +465,7 @@ pub fn write_horizon_json(category: &str, file: &str, data: &Value) -> Result<()
             ));
         }
     };
+    crate::sandbox::assert_renderer_path_allowed(&target, crate::sandbox::AccessMode::Write)?;
     let txt = serde_json::to_string(data).map_err(|e| e.to_string())?;
     write_atomic(&target, txt.as_bytes())
 }

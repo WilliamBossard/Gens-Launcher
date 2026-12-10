@@ -474,6 +474,11 @@ fn copy_instance_dir_filtered(src: &Path, dst: &Path) -> Result<(), String> {
         if low == "instance.lock" || low.ends_with(".log") || low.ends_with(".tmp") {
             continue;
         }
+        if crate::sandbox::assert_renderer_path_allowed(&path, crate::sandbox::AccessMode::Read)
+            .is_err()
+        {
+            continue;
+        }
         let target = dst.join(entry.file_name());
         if meta.is_dir() {
             copy_instance_dir_filtered(&path, &target)?;

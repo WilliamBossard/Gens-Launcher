@@ -1,6 +1,7 @@
 import type { SkinViewer } from "skinview3d";
+import { appEvents } from "../events";
 import { store } from "../store";
-import { authApi, getBootInfo, pathUtils, toolsUtils, writeSecureJson } from "../tauri/client";
+import { authApi, getBootInfo, osUtils, pathUtils, shellUtils, toolsUtils, writeSecureJson } from "../tauri/client";
 import { escapeHTML, safeWriteJSONAsync, showCustomConfirm, showToast, t } from "../utils";
 import { closeManagedModal, openManagedModal } from "./ModalManager";
 import { renderUI } from "./InstancesUI";
@@ -114,6 +115,8 @@ async function saveCustomSkin(name: string, b64: string): Promise<void> {
 }
 
 export function setupAccountUI(): void {
+    appEvents.on("account:render", () => _renderAccountManager());
+    appEvents.on("account:dropdown", () => _updateAccountDropdown());
     const customSkinCacheFile = getCustomSkinCacheFile();
 
     _getCustomSkin = async (name: string) => {
@@ -230,18 +233,22 @@ export function setupAccountUI(): void {
             const imgSrc = cachedSkin || fallbackUrl;
             if (!cachedSkin && !acc._fetchingSkin && canFetchSkins) {
                 acc._fetchingSkin = true;
-                fetchSkinBase64(acc).then((b64) => {
-                    acc._fetchingSkin = false;
-                    if (b64) {
-                        saveSkin(acc.name, b64);
-                        const imgEl = document.getElementById(`acc-img-${i}`) as HTMLImageElement | null;
-                        if (imgEl) imgEl.src = b64;
-                        if (store.selectedAccountIdx === i) {
-                            const activeImg = document.getElementById("active-skin") as HTMLImageElement | null;
-                            if (activeImg) activeImg.src = b64;
+                fetchSkinBase64(acc)
+                    .then((b64) => {
+                        acc._fetchingSkin = false;
+                        if (b64) {
+                            saveSkin(acc.name, b64);
+                            const imgEl = document.getElementById(`acc-img-${i}`) as HTMLImageElement | null;
+                            if (imgEl) imgEl.src = b64;
+                            if (store.selectedAccountIdx === i) {
+                                const activeImg = document.getElementById("active-skin") as HTMLImageElement | null;
+                                if (activeImg) activeImg.src = b64;
+                            }
                         }
-                    }
-                });
+                    })
+                    .catch(() => {
+                        acc._fetchingSkin = false;
+                    });
             }
             const safeImgSrc =
                 typeof imgSrc === "string" && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(imgSrc)
@@ -361,6 +368,10 @@ export function setupAccountUI(): void {
         if (offlineContainer) offlineContainer.style.display = "none";
         renderAccountManager();
         updateAccountDropdown();
+        void migrateSkins().then(() => {
+            renderAccountManager();
+            updateAccountDropdown();
+        });
     };
 
     _closeAccountModal = () => {
@@ -391,13 +402,17 @@ export function setupAccountUI(): void {
             const activeSkin = await getCachedSkin(activeAcc.name);
             if (!activeSkin && !activeAcc._fetchingSkin && store.isTrulyOnline && !store.globalSettings.offlineMode) {
                 activeAcc._fetchingSkin = true;
-                fetchSkinBase64(activeAcc).then((b64) => {
-                    activeAcc._fetchingSkin = false;
-                    if (b64) {
-                        saveSkin(activeAcc.name, b64);
-                        if (skinImg) skinImg.src = b64;
-                    }
-                });
+                fetchSkinBase64(activeAcc)
+                    .then((b64) => {
+                        activeAcc._fetchingSkin = false;
+                        if (b64) {
+                            saveSkin(activeAcc.name, b64);
+                            if (skinImg) skinImg.src = b64;
+                        }
+                    })
+                    .catch(() => {
+                        activeAcc._fetchingSkin = false;
+                    });
             }
             skinImg.src = activeSkin || fallbackUrl;
             skinImg.style.display = "block";
@@ -431,8 +446,7 @@ export async function openSkinModal(): Promise<void> {
         const divider = document.getElementById("skin-divider");
         const titleName = document.getElementById("skin-modal-name");
         if (titleName) titleName.textContent = acc.name;
-        const modalSkin = document.getElementById("modal-skin");
-        if (modalSkin) modalSkin.style.display = "flex";
+        openManagedModal("modal-skin");
         if (acc.type === "offline") {
             if (btnUpload) {
                 btnUpload.style.display = "block";
@@ -585,8 +599,7 @@ export function updateSkinVariantPreview(select: HTMLSelectElement): void {
 
 export function closeSkinModal(): void {
     skinModalSeq++;
-    const modalSkin = document.getElementById("modal-skin");
-    if (modalSkin) modalSkin.style.display = "none";
+    closeManagedModal("modal-skin");
     if (fullscreenSkinViewer) {
         if (fullscreenSkinViewer.animation) {
             fullscreenSkinViewer.animation.paused = true;
@@ -641,14 +654,24 @@ export async function exportSkin(): Promise<void> {
             }
             const a = document.createElement("a");
             a.href = finalUrl;
-            a.download = `${acc.name}_skin.png`;
+            const fileName = `${acc.name}_skin.png`;
+            a.download = fileName;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
             if (!urlToExport.startsWith("data:")) {
                 URL.revokeObjectURL(finalUrl);
             }
-            showToast(t("msg_skin_exported", "Skin exporté avec succès !"), "success");
+            const homeDir = osUtils.userInfo().homedir;
+            const downloadsDir = homeDir ? pathUtils.join(homeDir, "Downloads") : "";
+            const destPath = downloadsDir ? pathUtils.join(downloadsDir, fileName) : fileName;
+            setTimeout(() => {
+                void shellUtils.showItemInFolder(destPath).catch(() => {});
+            }, 250);
+            showToast(
+                t("msg_skin_exported_path", "Skin exporté : {path}").replace("{path}", destPath),
+                "success",
+            );
         } catch (e) {
             console.error(e);
             showToast(t("msg_err_skin_export", "Erreur lors de l'exportation du skin."), "error");

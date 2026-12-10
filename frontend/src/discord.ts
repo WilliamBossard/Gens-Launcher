@@ -49,7 +49,7 @@ async function updateRPC(inst?: any, customState?: string): Promise<void> {
             activity = {
                 details: inst.name,
                 state: stateText,
-                startTimestamp: store.sessionStartTime > 0 ? store.sessionStartTime : new Date(),
+                startTimestamp: store.sessionStartTime > 0 ? store.sessionStartTime : Date.now(),
                 largeImageKey: "logo",
                 largeImageText: t("discord_playing_with", "Joue avec Gens Launcher !"),
                 buttons: [
