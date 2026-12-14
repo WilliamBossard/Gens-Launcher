@@ -24,14 +24,14 @@ The architecture separates responsibilities across three strict layers: the **Ru
 
 Compiled natively with Rust (edition 2024) and Tokio async runtime. It owns all filesystem, network, cryptographic, and child-process operations:
 
-- **`main.rs`**: Tauri v2 application entry point. Configures the system tray, single-instance lock, `--auto-launch=` deep-link parsing, `AppState`, and IPC command dispatchers (`ipc_invoke`, `ipc_send`, plus typed commands from `commands.rs`).
-- **`commands.rs`**: Typed `#[tauri::command]` handlers with compile-time Serde argument validation called directly by `frontend/src/tauri/*.ts`.
+- **`main.rs`**: Tauri v2 application entry point. Configures the system tray, single-instance lock, `--auto-launch=` deep-link parsing, `AppState`, and typed IPC command handlers from `commands/`.
+- **`commands/` (`mod.rs`, `app_window.rs`, `fs_archive.rs`, `game_java.rs`, `horizon.rs`, `network_auth.rs`, `system_ui.rs`)**: Typed `#[tauri::command]` handlers with compile-time Serde argument validation called directly by `frontend/src/tauri/*.ts`.
 - **`game/` (`mod.rs`, `launch.rs`, `download.rs`, `forge.rs`, `java.rs`, `rules.rs`)**: Full native Rust Minecraft launch engine (Vanilla / Fabric / Quilt / Forge / NeoForge), ForgeWrapper support, Mojang rule/arch evaluation, concurrent asset/library downloads with SHA-1 verification, Java scanner, SHA-256 verified Adoptium JRE installer, and Forge installer runner.
 - **`game_validation.rs`**: Security validators for launch overrides, Java executables, dangerous JVM arguments (`-javaagent`, `-agentlib`, `--add-opens`, etc.), sensitive Minecraft flags, and HTTPS download domain allowlists.
 - **`sandbox.rs`**: Dual-layer path confinement (lexical normalization + anti-symlink/junction canonicalization), UNC path blocking, renderer denylist (`.secret_key`, `.key_salt`, `horizon_seal.key`, `trusted_external_domains.json`, `github_release_cache.json`), protected delete roots, and atomic file writes with Windows lock retries.
 - **`fs_ops.rs`**: Confined filesystem IPC handlers (`fs:*`) enforcing `sandbox.rs`, encoding allowlists, and `MAX_IPC_READ_BYTES` (64 MiB anti-OOM) / `fs:readTail` bounds.
-- **`crypto.rs`**: Windows DPAPI (direct FFI to `crypt32.dll`), seamless Chromium/Electron `safeStorage:` (`Local State` + AES-256-GCM) decryption for Windows migration, `v2:` legacy support, PBKDF2 (600,000 iterations) + AES-256-GCM fallback, pure-Rust RFC 1321 MD5, and SHA-1 / SHA-256 / SHA-512 hashing.
-- **`network/` (`mod.rs`, `apis.rs`, `download.rs`, `ms_auth.rs`, `upload.rs`)**: Streaming file downloads (`reqwest` + `rustls`), Modrinth & CurseForge proxies, Microsoft OAuth2 Device Code authentication & token refresh, Mojang profile/skin proxy, and Magic Bytes validation (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) for sandboxed uploads.
+- **`crypto/` (`mod.rs`, `dpapi.rs`, `hash.rs`, `legacy_aes.rs`)**: Windows DPAPI (direct FFI to `crypt32.dll`), seamless Chromium/Electron `safeStorage:` (`Local State` + AES-256-GCM) decryption for Windows migration, `v2:` legacy support, PBKDF2 (600,000 iterations) + AES-256-GCM fallback, pure-Rust RFC 1321 MD5, and SHA-1 / SHA-256 / SHA-512 hashing.
+- **`network/` (`mod.rs`, `download.rs`, `modrinth_cf.rs`, `mojang.rs`, `ms_auth.rs`, `upload.rs`)**: Streaming file downloads (`reqwest` + `rustls`), Modrinth & CurseForge proxies, Microsoft OAuth2 Device Code authentication & token refresh, Mojang profile/skin proxy, and Magic Bytes validation (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `ICO`, `ZIP`) for sandboxed uploads.
 - **`archive.rs`**: Zip-Slip-safe ZIP extraction/compression and pure-Rust USTAR / GNU LongName / PAX `.tar.gz` extraction rejecting symlinks, hardlinks, path traversal, and Zip Bombs (> 4 GiB).
 - **`horizon/` (`mod.rs`, `install.rs`, `runner.rs`, `settings.rs`)**: Exclusive communication bridge with `Horizon.exe` / `Horizon`. Verifies SHA-256 integrity against official GitHub releases, enforces a strict CLI flag whitelist, and manages E2E / selective sync settings.
 - **`updater.rs`**: Native auto-updater compatible with `electron-updater` manifests (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) with mandatory SHA-512 verification, plus Linux APT `.deb` update support.
@@ -40,7 +40,7 @@ Compiled natively with Rust (edition 2024) and Tokio async runtime. It owns all 
 - **`ping.rs`**: Pure-Rust Minecraft Server List Ping (TCP + VarInt framing + anti-SSRF private/reserved IP blocking + XSS-safe MOTD HTML renderer).
 - **`nbt.rs`**: Pure-Rust binary NBT parser (GZIP & uncompressed) with nesting depth and size bounds.
 - **`encoding.rs`**: Zero-dependency base64 and hex codecs.
-- **`tests_suite.rs`**: Integrated unit & security test suite covering sandbox confinement, cryptography, archive extraction, NBT parsing, and Horizon argument validation.
+- **`tests_suite/` (`mod.rs`, `part_core_and_horizon.rs`, `part_network_fs.rs`, `part_parity.rs`)**: Integrated unit & security test suite covering sandbox confinement, cryptography, archive extraction, NBT parsing, and Horizon argument validation.
 
 ### 2.2 The Modular Tauri API Layer (`frontend/src/tauri/`)
 
@@ -63,7 +63,7 @@ The application follows the **Defense in Depth** principle:
 1. **Native WebView Isolation & Tauri Capabilities**: The WebView has no direct filesystem, shell, or Node.js access; every privileged operation is mediated by audited Rust handlers.
 2. **Anti-Traversal & Anti-Symlink Sandbox (`sandbox.rs`)**: All paths are validated lexically and via canonical `realpath` resolution to block symlink/junction escapes, UNC shares, and Zip/Tar Slip attacks. Writing is strictly confined to `$APPDATA/GensLauncher`.
 3. **Strict CSP (`tauri.conf.json`)**: Enforces `script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-src 'none'`, and explicit HTTPS allowlists for `img-src` and `connect-src`.
-4. **Encryption (`crypto.rs`)**: Local Microsoft tokens and CurseForge API keys are encrypted via Windows DPAPI or **PBKDF2 (600,000 iterations) + AES-256-GCM**, with automatic migration from Electron `safeStorage:` on Windows.
+4. **Encryption (`crypto/`)**: Local Microsoft tokens and CurseForge API keys are encrypted via Windows DPAPI or **PBKDF2 (600,000 iterations) + AES-256-GCM**, with automatic migration from Electron `safeStorage:` on Windows.
 5. **Direct Typed Commands & Event Whitelist**: Frontend callers invoke typed `#[tauri::command]` handlers directly via `frontend/src/tauri/api.ts`, while incoming backend events are statically whitelisted (`VALID_RECEIVE_CHANNELS` in `frontend/src/tauri/client.ts`) and typed in `frontend/src/types/ipc.ts`.
 6. **HTTPS & Domain Allowlists (`game_validation.rs`)**: Remote downloads enforce `https:` and domain allowlists; multi-tenant hosts (GitHub/GitLab) require hash verification.
 7. **Binary Magic Bytes Verification (`network/upload.rs`)**: Uploaded images and archives are verified by both extension and binary header signature before entering the sandbox.
