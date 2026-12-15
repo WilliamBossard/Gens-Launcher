@@ -327,13 +327,7 @@ impl GameManager {
             .filter(|s| !s.is_empty())
         {
             run_prelaunch_command(
-                app,
-                inst_id,
-                pre_cmd,
-                java_exe,
-                &game_dir,
-                &root,
-                abort_flag,
+                app, inst_id, pre_cmd, java_exe, &game_dir, &root, abort_flag,
             )
             .await?;
         }
