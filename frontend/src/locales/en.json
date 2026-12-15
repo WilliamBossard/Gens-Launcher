@@ -838,5 +838,12 @@
   "tab_logs": "Logs & Config",
   "btn_save_options_file": "Save options.txt",
   "modal_export_mrpack": "Modrinth Export (.mrpack)",
-  "txt_export_mrpack_desc": "Exports a standard Modrinth modpack (modrinth.index.json + overrides)."
+  "txt_export_mrpack_desc": "Exports a standard Modrinth modpack (modrinth.index.json + overrides).",
+  "lbl_launch_args": "Game Arguments (Advanced)",
+  "tt_launch_args": "Additional arguments passed to Minecraft on startup (e.g. --fullscreen).",
+  "lbl_prelaunch_cmd": "Pre-launch Command (Advanced)",
+  "tt_prelaunch_cmd": "Runs a command before the game starts (e.g. packwiz-installer-bootstrap.jar). Variables: $INST_JAVA (Java), $INST_MC_DIR and $INST_DIR (instance folder), $INST_NAME and $INST_ID (name).",
+  "msg_update_apt_instructions": "This installation uses the APT repository (.deb). To update, run in your terminal:",
+  "btn_copy_cmd": "Copy",
+  "msg_apt_cmd_copied": "APT command copied!"
 }

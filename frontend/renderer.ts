@@ -96,7 +96,8 @@ ipcOn("update-available-prompt", async (info: any) => {
     const tabBadge = $("updates-tab-badge");
     if (tabBadge) tabBadge.style.display = "block";
     renderUpdateTab();
-    if (store.globalSettings.autoDownloadUpdates) {
+    const isLinuxDeb = Boolean(info?.isDeb) || (getBootInfo().platform === "linux" && !store._isAppImage);
+    if (store.globalSettings.autoDownloadUpdates && !isLinuxDeb) {
         showToast(t("msg_update_found_bg", "Mise à jour trouvée ! Téléchargement en arrière-plan..."), "info");
         updaterApi.downloadUpdate();
     } else {

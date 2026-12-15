@@ -25,6 +25,8 @@ export interface MinecraftInstance {
   javaPath?: string;
   javaVersion?: number | string;
   jvmArgs?: string;
+  launchArgs?: string;
+  preLaunchCmd?: string;
   jvmProfile?: string;
   resW?: number | string;
   resH?: number | string;

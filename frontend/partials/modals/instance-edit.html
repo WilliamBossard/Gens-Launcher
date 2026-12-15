@@ -458,7 +458,7 @@
               >
                 Scanner
               </button>
-              <button type="button" id="btn-custom-edit-java-browse" class="btn-secondary">
+              <button type="button" id="btn-custom-edit-java-browse" class="btn-secondary" data-i18n="btn_browse">
                 Parcourir
               </button>
               <input
@@ -540,6 +540,40 @@
               type="text"
               id="edit-jvmargs"
               placeholder="-XX:HeapDumpPath=... "
+            />
+
+            <div class="u-s071">
+              <label data-i18n="lbl_launch_args"
+                 class="u-s072">Arguments du jeu (Avancé)</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_launch_args"
+              >
+                ?
+              </div>
+            </div>
+            <input
+              type="text"
+              id="edit-launchargs"
+              placeholder="--fullscreen"
+            />
+
+            <div class="u-s071">
+              <label data-i18n="lbl_prelaunch_cmd"
+                 class="u-s072">Commande de pré-lancement (Avancé)</label
+              >
+              <div
+                class="ram-help-icon custom-tooltip-trigger"
+                data-i18n-tooltip="tt_prelaunch_cmd"
+              >
+                ?
+              </div>
+            </div>
+            <input
+              type="text"
+              id="edit-prelaunch-cmd"
+              placeholder='"$INST_JAVA" -jar "$INST_MC_DIR/packwiz-installer-bootstrap.jar" https://...'
             />
           </div>
 

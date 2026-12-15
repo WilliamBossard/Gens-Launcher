@@ -838,5 +838,12 @@
   "tab_logs": "Logs & Config",
   "btn_save_options_file": "Enregistrer options.txt",
   "modal_export_mrpack": "Export Modrinth (.mrpack)",
-  "txt_export_mrpack_desc": "Exporte un modpack standard Modrinth (modrinth.index.json + overrides)."
+  "txt_export_mrpack_desc": "Exporte un modpack standard Modrinth (modrinth.index.json + overrides).",
+  "lbl_launch_args": "Arguments du jeu (Avancé)",
+  "tt_launch_args": "Arguments supplémentaires transmis à Minecraft au démarrage (ex: --fullscreen).",
+  "lbl_prelaunch_cmd": "Commande de pré-lancement (Avancé)",
+  "tt_prelaunch_cmd": "Exécute une commande avant le lancement du jeu (ex: packwiz-installer-bootstrap.jar). Variables : $INST_JAVA (Java), $INST_MC_DIR et $INST_DIR (dossier instance), $INST_NAME et $INST_ID (nom).",
+  "msg_update_apt_instructions": "Cette installation utilise le dépôt APT (.deb). Pour mettre à jour, exécutez dans votre terminal :",
+  "btn_copy_cmd": "Copier",
+  "msg_apt_cmd_copied": "Commande APT copiée !"
 }

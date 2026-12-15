@@ -210,6 +210,7 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             return tokens;
         };
         const customArgs = inst.jvmArgs?.trim() ? parseJvmArgs(inst.jvmArgs.trim()) : [];
+        const customLaunchArgs = inst.launchArgs?.trim() ? parseJvmArgs(inst.launchArgs.trim()) : [];
 
         const requiredJava = await detectRequiredJavaVersion(inst, instancePath);
         inst.javaVersion = requiredJava;
@@ -513,6 +514,8 @@ export async function launchInstance(inst: any, acc: any, ui: any, extraOpts: La
             memory: { max: ramMB + "M", min: "1024M" },
             javaPath: jPath,
             customArgs,
+            customLaunchArgs,
+            preLaunchCmd: inst.preLaunchCmd?.trim() || null,
             window: { width: resW, height: resH },
             overrides: { detached: false },
             spawnOptions: { detached: false, shell: false, windowsHide: true },

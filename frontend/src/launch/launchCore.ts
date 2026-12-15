@@ -13,6 +13,7 @@ const INSTANCE_CONFIG_KEYS = [
     "ram",
     "javaPath",
     "jvmArgs",
+    "launchArgs",
     "jvmProfile",
     "resW",
     "resH",
@@ -181,6 +182,18 @@ export async function mergeInstanceConfigFromDisk(instanceSafeName: string | nul
                             if (safeArgs === undefined) continue;
                             if (JSON.stringify(safeArgs) === JSON.stringify(inst.jvmArgs)) continue;
                             inst.jvmArgs = safeArgs;
+                            instChanged = true;
+                            changed = true;
+                            continue;
+                        }
+                        if (key === "launchArgs") {
+                            const raw = typeof cloudConfig.launchArgs === "string" ? cloudConfig.launchArgs.trim().split(/\s+/).filter(Boolean) : [];
+                            const safeLaunch = raw
+                                .slice(0, 32)
+                                .filter((a: string) => /^--?[A-Za-z0-9._-]+(?:=[A-Za-z0-9._-]+)?$/.test(a) && !/^--?(?:accessToken|uuid|username|userType|session|clientToken|xuid)$/i.test(a.split("=")[0]))
+                                .join(" ");
+                            if (safeLaunch === (inst.launchArgs || "")) continue;
+                            inst.launchArgs = safeLaunch;
                             instChanged = true;
                             changed = true;
                             continue;

@@ -56,6 +56,13 @@ export async function setupLang(): Promise<void> {
                 el.setAttribute("data-tooltip", store.currentLangObj[key]);
             }
         });
+        document.querySelectorAll("[data-i18n-placeholder]").forEach((element) => {
+            const el = element as HTMLInputElement | HTMLTextAreaElement;
+            const key = el.getAttribute("data-i18n-placeholder");
+            if (key && store.currentLangObj[key]) {
+                el.placeholder = store.currentLangObj[key];
+            }
+        });
 
         const cv = document.getElementById("current-app-version");
         if (cv) cv.textContent = `v${getBootInfo().version}`;

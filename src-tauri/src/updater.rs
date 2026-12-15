@@ -133,9 +133,11 @@ impl UpdateManager {
                             .trim_start_matches('v')
                             .to_string();
                         if !latest.is_empty() && is_semver_newer(&latest, current) {
-                            let _ =
-                                app.emit("update-available-prompt", json!({ "version": latest }));
-                            return json!({ "success": true, "version": latest, "updateAvailable": true });
+                            let _ = app.emit(
+                                "update-available-prompt",
+                                json!({ "version": latest, "isDeb": true }),
+                            );
+                            return json!({ "success": true, "version": latest, "updateAvailable": true, "isDeb": true });
                         }
                         if is_manual {
                             let _ = app.emit(

@@ -616,15 +616,37 @@ export function setupSettings(): void {
         const checkBtn = $("btn-check-launcher");
         const verBadge = $("new-version-badge");
         const changelog = $("update-changelog");
+        const startBtn = $("btn-start-update");
+        const aptContainer = $("update-apt-container");
         if (store.pendingLauncherUpdate) {
             if (container) container.style.display = "block";
             if (checkBtn) checkBtn.style.display = "none";
             if (verBadge) verBadge.textContent = "v" + store.pendingLauncherUpdate.version;
             if (changelog) changelog.textContent = (store.pendingLauncherUpdate.releaseNotes || "").replace(/<\/?[^>]+(>|$)/g, "");
             if (tabBadge) tabBadge.style.display = "block";
+            const isLinuxDeb =
+                Boolean(store.pendingLauncherUpdate.isDeb) ||
+                (getBootInfo().platform === "linux" && !store._isAppImage);
+            if (isLinuxDeb) {
+                if (startBtn) startBtn.style.display = "none";
+                if (aptContainer) aptContainer.classList.remove("is-hidden");
+                const copyBtn = $("btn-copy-apt-cmd");
+                if (copyBtn && !copyBtn.dataset.bound) {
+                    copyBtn.dataset.bound = "1";
+                    copyBtn.addEventListener("click", () => {
+                        clipboardUtils.writeText("sudo apt update && sudo apt upgrade");
+                        showToast(translate("msg_apt_cmd_copied", "Commande APT copiée !"), "success");
+                    });
+                }
+            } else {
+                if (startBtn) startBtn.style.display = "";
+                if (aptContainer) aptContainer.classList.add("is-hidden");
+            }
         } else {
             if (container) container.style.display = "none";
             if (tabBadge) tabBadge.style.display = "none";
+            if (startBtn) startBtn.style.display = "";
+            if (aptContainer) aptContainer.classList.add("is-hidden");
         }
     };
 
@@ -637,30 +659,14 @@ export function setupSettings(): void {
             return;
         }
 
-        const isLinuxDeb = getBootInfo().platform === "linux" && !store._isAppImage;
+        const isLinuxDeb =
+            Boolean(store.pendingLauncherUpdate?.isDeb) ||
+            (getBootInfo().platform === "linux" && !store._isAppImage);
         if (isLinuxDeb) {
-            if (statusDiv) statusDiv.textContent = translate("msg_update_apt_starting", "Installation APT en cours...");
-            try {
-                const result = await updaterApi.doDebUpdate() as any;
-                if (result?.success) {
-                    if (statusDiv) statusDiv.textContent = translate("msg_update_apt_done", "Mise à jour installée ! Relancement...");
-                    setTimeout(() => {
-                        appApi.relaunchApp();
-                    }, 1000);
-                } else if (result && result.errorCode === "NOT_DEB") {
-                    if (btn) btn.disabled = false;
-                    if (statusDiv) statusDiv.textContent = translate("msg_update_manual_linux", "Téléchargement manuel requis sur cette distribution Linux.");
-                    shellUtils.openExternal("https://github.com/WilliamBossard/Gens-Launcher/releases/latest");
-                } else {
-                    const errMsg = result?.error ? result.error : "Erreur inconnue";
-                    if (statusDiv) statusDiv.textContent = translate("msg_update_apt_error", "Erreur APT : ") + errMsg;
-                    if (btn) btn.disabled = false;
-                    showToast(translate("msg_update_apt_error", "Erreur lors de la mise à jour APT"), "error");
-                }
-            } catch (e: any) {
-                if (statusDiv) statusDiv.textContent = "Erreur : " + e.message;
-                if (btn) btn.disabled = false;
+            if (statusDiv) {
+                statusDiv.textContent = `${translate("msg_update_apt_instructions", "Cette installation utilise le dépôt APT (.deb). Pour mettre à jour, exécutez dans votre terminal :")} sudo apt update && sudo apt upgrade`;
             }
+            if (btn) btn.disabled = false;
             return;
         }
 

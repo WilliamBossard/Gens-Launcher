@@ -397,6 +397,8 @@ export function setupInstances(): void {
         $("edit-res-w").value = inst.resW || "";
         $("edit-res-h").value = inst.resH || "";
         $("edit-jvmargs").value = inst.jvmArgs || "";
+        $("edit-launchargs").value = inst.launchArgs || "";
+        $("edit-prelaunch-cmd").value = inst.preLaunchCmd || "";
         $("edit-jvm-profile").value = inst.jvmProfile || "none";
         updateJvmDesc();
         $("edit-notes").value = inst.notes || "";
@@ -659,6 +661,8 @@ export function setupInstances(): void {
             ram: String(rawRam),
             javaPath: "",
             jvmArgs: "",
+            launchArgs: "",
+            preLaunchCmd: "",
             jvmProfile: "none",
             notes: "",
             icon: "",
@@ -764,6 +768,8 @@ export function setupInstances(): void {
                             inst.group = $("edit-group").value.trim();
                             inst.javaPath = $("edit-javapath").value;
                             inst.jvmArgs = $("edit-jvmargs").value;
+                            inst.launchArgs = $("edit-launchargs").value;
+                            inst.preLaunchCmd = $("edit-prelaunch-cmd").value;
                             inst.jvmProfile = $("edit-jvm-profile").value;
                             inst.notes = $("edit-notes").value;
                             inst.backupMode = $("edit-backup-mode").value;
@@ -822,6 +828,8 @@ export function setupInstances(): void {
             inst.resH = Number.isNaN(h) ? "" : String(Math.max(240, Math.min(4320, h)));
         }
         inst.jvmArgs = $("edit-jvmargs").value;
+        inst.launchArgs = $("edit-launchargs").value;
+        inst.preLaunchCmd = $("edit-prelaunch-cmd").value;
         inst.jvmProfile = $("edit-jvm-profile").value;
         inst.notes = $("edit-notes").value;
         inst.backupMode = $("edit-backup-mode").value;

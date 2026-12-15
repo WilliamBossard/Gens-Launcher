@@ -320,6 +320,24 @@ impl GameManager {
             .await
             .map_err(|e| e.to_string())?;
 
+        if let Some(pre_cmd) = opts
+            .get("preLaunchCmd")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            run_prelaunch_command(
+                app,
+                inst_id,
+                pre_cmd,
+                java_exe,
+                &game_dir,
+                &root,
+                abort_flag,
+            )
+            .await?;
+        }
+
         let _ = app.emit(
             "mc-data",
             json!({ "instanceId": inst_id, "data": format!("[Gens-Core] Préparation de Minecraft {}...", ver_custom.unwrap_or(ver_number)) }),
@@ -1177,4 +1195,161 @@ impl GameManager {
         let _ = app.emit("mc-close", json!({ "instanceId": inst_id, "code": code }));
         Ok(())
     }
+}
+
+fn parse_prelaunch_tokens(raw: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\0' || ch == '\r' || ch == '\n' {
+            return Err("La commande de pré-lancement contient un caractère invalide.".into());
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else if q == '"' && ch == '\\' && chars.peek() == Some(&'"') {
+                cur.push('"');
+                chars.next();
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            in_token = true;
+        } else if ch.is_whitespace() {
+            if in_token {
+                tokens.push(std::mem::take(&mut cur));
+                in_token = false;
+            }
+        } else {
+            cur.push(ch);
+            in_token = true;
+        }
+    }
+    if quote.is_some() {
+        return Err("Guillemet non fermé dans la commande de pré-lancement.".into());
+    }
+    if in_token {
+        tokens.push(cur);
+    }
+    Ok(tokens)
+}
+
+fn substitute_prelaunch_vars(
+    token: &str,
+    java_exe: &str,
+    mc_dir: &str,
+    inst_dir: &str,
+    inst_id: &str,
+) -> String {
+    token
+        .replace("${INST_JAVA}", java_exe)
+        .replace("$INST_JAVA", java_exe)
+        .replace("${INST_MC_DIR}", mc_dir)
+        .replace("$INST_MC_DIR", mc_dir)
+        .replace("${INST_DIR}", inst_dir)
+        .replace("$INST_DIR", inst_dir)
+        .replace("${INST_NAME}", inst_id)
+        .replace("$INST_NAME", inst_id)
+        .replace("${INST_ID}", inst_id)
+        .replace("$INST_ID", inst_id)
+}
+
+async fn run_prelaunch_command(
+    app: &AppHandle,
+    inst_id: &str,
+    raw_cmd: &str,
+    java_exe: &str,
+    game_dir: &std::path::Path,
+    root_dir: &std::path::Path,
+    abort_flag: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let raw_tokens = parse_prelaunch_tokens(raw_cmd)?;
+    if raw_tokens.is_empty() {
+        return Ok(());
+    }
+    let mc_dir_str = game_dir.to_string_lossy();
+    let inst_dir_str = root_dir.to_string_lossy();
+    let mut tokens: Vec<String> = raw_tokens
+        .into_iter()
+        .map(|t| substitute_prelaunch_vars(&t, java_exe, &mc_dir_str, &inst_dir_str, inst_id))
+        .collect();
+
+    let program = tokens.remove(0);
+    if program.is_empty() || program.starts_with('-') {
+        return Err("Exécutable de pré-lancement invalide.".into());
+    }
+    if cfg!(target_os = "windows") && (program.starts_with("\\\\") || program.starts_with("//")) {
+        return Err("Chemin réseau UNC interdit dans la commande de pré-lancement.".into());
+    }
+
+    let _ = app.emit(
+        "mc-data",
+        json!({ "instanceId": inst_id, "data": format!("[Pre-launch] Exécution : {}", program) }),
+    );
+
+    let mut cmd = Command::new(&program);
+    cmd.args(&tokens)
+        .current_dir(game_dir)
+        .env("INST_JAVA", java_exe)
+        .env("INST_MC_DIR", mc_dir_str.as_ref())
+        .env("INST_DIR", inst_dir_str.as_ref())
+        .env("INST_NAME", inst_id)
+        .env("INST_ID", inst_id)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Échec commande de pré-lancement ({}): {}", program, e))?;
+
+    if let Some(stdout) = child.stdout.take() {
+        let app_out = app.clone();
+        let id_out = inst_id.to_string();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let _ = app_out.emit(
+                    "mc-data",
+                    json!({ "instanceId": id_out, "data": format!("[Pre-launch] {}", line) }),
+                );
+            }
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let app_err = app.clone();
+        let id_err = inst_id.to_string();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let _ = app_err.emit(
+                    "mc-data",
+                    json!({ "instanceId": id_err, "data": format!("[Pre-launch] {}", line) }),
+                );
+            }
+        });
+    }
+
+    let status = loop {
+        if abort_flag.load(Ordering::SeqCst) {
+            let _ = child.kill().await;
+            return Err("Lancement annulé pendant la commande de pré-lancement.".into());
+        }
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            break st;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    if !status.success() {
+        return Err(format!(
+            "La commande de pré-lancement a échoué (code {}).",
+            status.code().unwrap_or(-1)
+        ));
+    }
+    Ok(())
 }
