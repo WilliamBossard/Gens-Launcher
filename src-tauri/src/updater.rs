@@ -445,6 +445,7 @@ impl UpdateManager {
         {
             if self.deb_already_installed.swap(false, Ordering::SeqCst) {
                 app.restart();
+                return;
             }
             if let Ok(appimage_path) = std::env::var("APPIMAGE")
                 && let Some(downloaded) = self.downloaded_path.lock().ok().and_then(|g| g.clone())
@@ -471,6 +472,7 @@ impl UpdateManager {
                         .arg(&target)
                         .spawn();
                     app.exit(0);
+                    return;
                 }
             }
             app.restart();
@@ -484,6 +486,7 @@ impl UpdateManager {
                 && std::process::Command::new(&installer).spawn().is_ok()
             {
                 app.exit(0);
+                return;
             }
             app.restart();
         }
@@ -498,6 +501,7 @@ impl UpdateManager {
                     .opener()
                     .open_path(pkg.to_string_lossy().to_string(), None::<&str>);
                 app.exit(0);
+                return;
             }
             app.restart();
         }
